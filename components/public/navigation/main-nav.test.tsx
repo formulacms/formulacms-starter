@@ -357,7 +357,7 @@ test("ED3 menu panel uses equivalent logical end/start placement", () => {
 test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`,
   "/..//evil.com", "/.//evil.com", "/%2e%2e//evil.com", "/a/..//evil.com",
   "https:evil.com/x", "https:/..//evil.com", "http:/x"])(
-  "B77 renders an unsafe desktop menu href as plain text: %s", (url) => {
+  "renders an unsafe desktop menu href as plain text: %s", (url) => {
     const { container } = render(<MainNav items={[
       { id: "unsafe", label: "Unsafe destination", target: { type: "external", url } },
     ]} />)

@@ -2,7 +2,7 @@ import type { Doc } from "../../_generated/dataModel"
 import type { QueryCtx, MutationCtx } from "../../_generated/server"
 
 /**
- * Publishing pipeline: scheduled state transitions (plan 028 C0).
+ * Publishing pipeline: scheduled state transitions.
  *
  * The transition mutation itself lives in `convex/cms/pages.ts` because it
  * coordinates domain-specific machinery (revisions, checklists, webhooks,

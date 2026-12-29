@@ -477,7 +477,7 @@ async function extractOccurrenceSource(
   }
   const value = row as
     Doc<"pages"> | Doc<"pageStaging"> | Doc<"pageLocaleDrafts">
-  const content = !hasBlockBody(value as Doc<"pages">)
+  const content = !contentTypeDefs[value.pageType].capabilities.blockBody
     ? undefined
     : table === "pageLocaleDrafts"
       ? {

@@ -12,7 +12,7 @@ type SiteLabels = Record<string, Record<string, { singular: string; plural: stri
 const siteLabels = Reflect.get(generatedRegistry, "siteContentTypeLabels") as SiteLabels | undefined
 
 /**
- * Admin-surface facade over the content-type descriptor registry (plan 028 C4).
+ * Admin-surface facade over the content-type descriptor registry.
  *
  * Every registry-driven admin surface — the New-Page dialog, pages-list filter
  * chips, content-type catalog, and command palette "New <type>" entries —

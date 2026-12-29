@@ -257,7 +257,7 @@ test.each([
   }
 )
 
-test("B77 keeps an admitted external label as text when its raw href has whitespace", () => {
+test("keeps an admitted external label as text when its raw href has whitespace", () => {
   render(<Footer
     chrome={{ siteName: "Example" }} logoUrl={null} locale="en" defaultLocale="en"
     footerMenu={{ nav: [{ id: "spaced", label: "Spaced destination", target: { type: "external", url: " https://example.com" } }] }}

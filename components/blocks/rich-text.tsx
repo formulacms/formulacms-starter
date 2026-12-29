@@ -40,7 +40,7 @@ export function RichTextSection({
             fields={fields}
             fieldPath="primary.heading"
             id={headingId}
-            className="text-title font-medium tracking-tight text-balance text-on-surface"
+            className="font-public-heading text-title font-medium tracking-tight text-balance text-on-surface"
             ctx={ctx}
           />
         </header>

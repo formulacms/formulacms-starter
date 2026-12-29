@@ -6,8 +6,12 @@ import {
 export const PRIMARY_LIST_ROOT = "primary"
 export const DEFAULT_ACTION_LIST_PATH = `${PRIMARY_LIST_ROOT}.ctas`
 
-export const PRIMARY_LIST_AUTHORING_POLICY = [
-  "New repeating content belongs in descriptively named lists inside primary, not in the legacy items field.",
+export const PRIMARY_LIST_RULE =
+  "New repeating content belongs in descriptively named lists inside primary, not in the legacy items field."
+
+/** For writing pages with blocks that exist. A new block takes no relation field. */
+const PRIMARY_LIST_AUTHORING_POLICY = [
+  PRIMARY_LIST_RULE,
   "Content is block-owned by default. Model independent relations only when content needs its own URL, propagating reuse, set semantics, or independent lifecycle.",
 ].join(" ")
 

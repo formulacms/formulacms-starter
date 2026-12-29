@@ -1027,7 +1027,7 @@ describe("M05 P19a lifecycle intents", () => {
     ])
   })
 
-  test("B1: Push updates now also requeues failed intents, keeps running claims and stays bounded", async () => {
+  test("Push updates now also requeues failed intents, keeps running claims and stays bounded", async () => {
     const { t, owner } = await site(ORIGIN)
     const push = () =>
       owner.mutation(
@@ -1078,7 +1078,7 @@ describe("M05 P19a lifecycle intents", () => {
     expect(await push()).toEqual({ requeued: 1, moreRemain: false })
   })
 
-  test("B1: the failed requeue takes 32 per call", async () => {
+  test("the failed requeue takes 32 per call", async () => {
     const { t, owner } = await site(ORIGIN)
     for (let index = 0; index < 33; index += 1) {
       await insertIntent(t, `module_toggle:c${index + 1}`)

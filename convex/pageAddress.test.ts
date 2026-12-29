@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { currentBlocks } from "./lib/blocks/current"
 import { describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
 import { convexTest } from "../convexTestWithExplicitAdmin"
@@ -1506,7 +1507,7 @@ describe("unique page address: transactional policies", () => {
       }))!.page.content!.en!
       if (!("blocks" in localized))
         throw new Error("Expected the page block body")
-      const loaded = localized.blocks
+      const loaded = currentBlocks(localized.blocks)
       const body = JSON.parse(
         (loaded[0] as { primary: { body: string } }).primary.body
       ) as { content: Array<{ content?: Array<{ text: string }> }> }
@@ -1555,7 +1556,7 @@ const literalSplitCases: LiteralSplitCase[] = [
     shapes: [{ slug: "section/fiche" }, { slug: "fiche", parent: "/section" }],
   },
   {
-    // B610: a page under the Home page is "/item", never "//item", so the
+    // A page under the Home page is "/item", never "//item", so the
     // literal "//item" now needs the leading slash in both identifiers.
     name: "leading slash",
     locale: "en",

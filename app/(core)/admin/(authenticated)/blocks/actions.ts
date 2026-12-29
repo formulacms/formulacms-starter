@@ -377,8 +377,6 @@ export async function updateBlockAction({
       updateBlockModel(
         { specJson, expectedType, expectedSourceRevision },
         {
-          readUsage: (type) =>
-            fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }),
           runModelGate: (type) => runBlockGate(type),
         },
         process["cwd"]()

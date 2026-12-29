@@ -6,13 +6,13 @@ import {
   type PropertyValidators,
   type Validator,
 } from "convex/values"
-import { blockValidator } from "../blocks"
+import { storedBlockValidator } from "../blocks"
 import { contentTypeDefs, REGISTERED_CONTENT_TYPES } from "./index"
 import type { ContentTypeDescriptor, DescriptorFieldMap } from "./types"
 import { perLanguageFields } from "../pages/storageFields"
 
 /**
- * Schema derivation seam (plan 028 C7).
+ * Schema derivation seam.
  *
  * The pages-table union arm for a given content type is composed inline in
  * `convex/schema.ts` from system row fields + the descriptor's own
@@ -44,7 +44,7 @@ export function armLocalizedContentValidator<
   return v.object({
     ...descriptor.localizedValidator.fields,
     ...perLanguageFields,
-    blocks: v.array(blockValidator),
+    blocks: v.array(storedBlockValidator),
   })
 }
 
@@ -52,8 +52,7 @@ export function armLocalizedContentValidator<
  * `content[locale]` shape for a **pure-form** arm — descriptor's
  * `localizedValidator.fields` only, no `blocks` field.
  *
- * Dark-shipped for plan 029 C10 (first `blockBody:false` descriptor,
- * `testimonial`). Not consumed by any current schema arm; the union of
+ * For the first `blockBody:false` descriptor (`testimonial`). Not consumed by any current schema arm; the union of
  * `pagesTableValidator` still uses `armLocalizedContentValidator` for
  * every registered descriptor because all four have `blockBody:true`.
  * C10 activates this branch alongside the exposure-contract ADR.
@@ -74,7 +73,7 @@ export function armLocalizedContentValidatorNoBlocks<
 
 /**
  * Descriptor-derived permissive superset for a revision snapshot's per-locale
- * bag (plan 029 C9b). Every descriptor's `localizedFields` contributes its
+ * bag. Every descriptor's `localizedFields` contributes its
  * keys; each value is `v.optional(v.any())` because archived JSON is opaque
  * per ADR-0029 — it may carry values from a prior descriptor shape, a null
  * clear sentinel, or an unknown drifted key that the reader keeps for
@@ -103,7 +102,7 @@ export function buildRevisionLocalizedContentValidator() {
 
 /**
  * Descriptor-derived permissive superset for a revision snapshot's row-level
- * shared-field bag (plan 029 C9b). Same rationale as
+ * shared-field bag. Same rationale as
  * {@link buildRevisionLocalizedContentValidator}: unions every registered
  * descriptor's shared-field keys, each `v.optional(v.any())`. The writer
  * archives cleared values as an explicit `null` sentinel (distinct from

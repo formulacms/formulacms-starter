@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "convex/server"
 import { v, type Infer } from "convex/values"
-import { blockValidator, installedBlockValidator } from "./lib/blocks"
+import { storedBlockValidator } from "./lib/blocks"
 import { navItemValidator } from "./lib/menu"
 import {
   disclosureItemValidator,
@@ -53,6 +53,7 @@ import {
 } from "./lib/email/providerState"
 import { emailProviderMigrationReceiptFields } from "./lib/email/providerMigration"
 import { emailDeliveryEventFields } from "./lib/email/delivery"
+import { siteTables } from "./lib/siteTables.generated"
 
 export const aiJobRepairValidator = v.object({
   gaps: v.array(v.object({ code: v.union(v.literal("required_empty"), v.literal("parse_gap"), v.literal("list_overflow")), field: v.string() })),
@@ -73,7 +74,7 @@ export const aiPageJobContentValidator = v.object({
   ogTitle: v.optional(v.string()),
   ogDescription: v.optional(v.string()),
   cardExcerpt: v.optional(v.string()),
-  blocks: v.array(blockValidator),
+  blocks: v.array(storedBlockValidator),
   translatables: v.array(
     v.object({
       path: v.string(),
@@ -111,8 +112,8 @@ export const pageRevisionLocalizedContentValidator =
   buildRevisionLocalizedContentValidator()
 
 /**
- * Permissive superset for revision snapshots' row-level shared-field bag
- * (plan 029 C9b). Derived from every registered descriptor's `sharedFields`;
+ * Permissive superset for revision snapshots' row-level shared-field bag.
+ * Derived from every registered descriptor's `sharedFields`;
  * every key optional per ADR-0029 (archived JSON may pre-date any field).
  * Consumed only as a return-validator shape by `listRevisions`.
  */
@@ -120,7 +121,7 @@ export const pageRevisionSharedFieldsValidator =
   buildRevisionSharedFieldsValidator()
 
 /**
- * Descriptor-derived arm fields (plan 028 C7). Each arm =
+ * Descriptor-derived arm fields. Each arm =
  *   systemPageFields
  *   + descriptor's `sharedValidator.fields` (type-specific row-level fields)
  *   + `pageType: v.literal(<type>)`
@@ -134,7 +135,7 @@ export const pageRevisionSharedFieldsValidator =
  * Discriminated union for the `pages` table. Each arm carries a
  * `pageType: v.literal(<slug>)` so Convex + TypeScript both narrow off it.
  * Fields exclusive to one arm cannot leak onto another at the schema level —
- * this is the "junk drawer dissolved" mechanic (plan 028, ADR-0037 §4).
+ * this is the "junk drawer dissolved" mechanic (ADR-0037 §4).
  */
 
 /**
@@ -577,7 +578,7 @@ export const revalidationStatusValidator = v.union(
 )
 
 /**
- * Outbound webhook events (plan 023 Phase 4 #7). "test" exists so an admin
+ * Outbound webhook events. "test" exists so an admin
  * can fire a signed test delivery at an endpoint; subscriptions (the
  * `events` array on an endpoint) only ever hold the three real events.
  */
@@ -720,6 +721,7 @@ const publicationBlockReferenceValidator = v.union(
 )
 
 export default defineSchema({
+  ...siteTables,
   // ==========================================
   // CMS: Pages
   // ==========================================
@@ -756,6 +758,12 @@ export default defineSchema({
   // is now an object `{ pageId }` and Convex can't index into a nested
   // field, and (b) reverse lookups now go through the C2
   // `documentReferences.by_target` fan-in.
+
+  // The lines of `site/removed-fields.json` that this backend met. A line that
+  // is done never deletes again (convex/cms/removedFields.ts).
+  cmsRemovedFields: defineTable({
+    id: v.string(), block: v.string(), path: v.string(), date: v.string(), done: v.boolean(),
+  }),
 
   // Denormalized full-text search rows — one per (page, locale). Convex
   // search indexes read a single top-level string field, so the localized
@@ -1120,6 +1128,9 @@ export default defineSchema({
     attribution: publicationAttributionValidator,
     formatVersion: v.literal(1),
     payloadJson: v.string(),
+    // Values that stay out of the public answer: the code did not know their
+    // field at Publish, and they were not public before (`privateFields`).
+    privateFields: v.optional(v.array(v.array(v.string()))),
     payloadBytes: v.number(),
     digest: v.string(),
     createdAt: v.number(),
@@ -1372,7 +1383,7 @@ export default defineSchema({
   // ==========================================
   menus: defineTable(menuFields).index("by_slug", ["slug"]),
 
-  // Plan 035 A1b/C3 — exact materialized fan-out for live menu targets.
+  // Exact materialized fan-out for live menu targets.
   // `path` is ID-addressed and reorder-stable; repeated targets at distinct
   // paths intentionally produce distinct rows. A1c reads `by_target` for
   // page-delete impact and blocks permanent deletion while a live menu links
@@ -1413,7 +1424,7 @@ export default defineSchema({
       v.literal("block-image"),
       v.literal("block-media-link"),
       v.literal("card-image"),
-      // Plan 029 C10 — descriptor-level `image()` fields on shared /
+      // Descriptor-level `image()` fields on shared /
       // localized field maps (e.g. testimonial.personImage). Emitted by
       // `collectMediaReferences`'s descriptor walk.
       v.literal("descriptor-image")
@@ -1813,7 +1824,7 @@ export default defineSchema({
     address: v.optional(v.string()),
     segmentKind: v.optional(v.union(v.literal("text"), v.literal("richText"))),
     input: v.optional(v.string()),
-    output: v.optional(v.union(installedBlockValidator, v.string())),
+    output: v.optional(v.union(storedBlockValidator, v.string())),
     // Persisted retry budget; optional so pre-change units remain valid.
     repair: v.optional(aiJobRepairValidator),
     state: v.union(
@@ -1949,7 +1960,7 @@ export default defineSchema({
   // it before matching). `locale` scopes a redirect to one language; omitting it
   // means "apply across every locale" — the common case for slug renames.
   // ==========================================
-  // Outbound webhooks (plan 023 Phase 4 #7)
+  // Outbound webhooks
   // ==========================================
   webhookEndpoints: defineTable({
     url: v.string(),

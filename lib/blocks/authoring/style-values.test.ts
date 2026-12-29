@@ -29,7 +29,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
 
-describe("B688 pasted Tailwind text sizes", () => {
+describe("pasted Tailwind text sizes", () => {
   const small = "--text-sm: 0.875rem; --text-sm--line-height: calc(1.25 / 0.875);"
   const check = (declarations = small, pasteText = '<p className="text-sm" />', rendererBody = "") =>
     buildBlockStyleFile({ type: "offer-cards", declarations, pasteText, rendererBody })
@@ -143,7 +143,7 @@ describe("B688 pasted Tailwind text sizes", () => {
   })
 })
 
-describe("B713 own-named pasted Tailwind text sizes", () => {
+describe("own-named pasted Tailwind text sizes", () => {
   const pairs = [
     ["--offers-label-size", "0.875rem"],
     ["--offers-title-size", "2.25rem"],
@@ -212,7 +212,7 @@ const errorsOf = (declarations: string, rendererBody = "", pasteText = GRIDWORK_
 }
 
 describe("buildBlockStyleFile: the Gridwork Services design", () => {
-  test("B596 writes the 6xl wrapper and 2xl copy at the matching site widths", async () => {
+  test("writes the 6xl wrapper and 2xl copy at the matching site widths", async () => {
     const globals = await readFile(join(process.cwd(), "app/globals.css"), "utf8")
     const body = '<div className="max-w-(--wrap-width)"><p className="max-w-(--copy-width)">Short copy</p></div>'
     const result = build("--wrap-width: 72rem; --copy-width: 42rem;", body, OFFER_PASTE)
@@ -377,7 +377,7 @@ describe("buildBlockStyleFile: refusals (damaged or hostile input)", () => {
     // B-minus (Sol 2): the minus sign belongs to the pasted number; a value that starts with one still matches.
     expect(errorsOf("--title-size: 12px;", "", "margin-left: -12px;")).toMatch(/not in the pasted design/)
     expect(build("--shift: -12px;", "", "margin-left: -12px;").ok).toBe(true)
-    // Bare numbers are matched anywhere (supported-limits.md): `7` from `text-base/7` passes, `2` from `grid-cols-2` does not.
+    // Bare numbers are matched anywhere (a known limit): `7` from `text-base/7` passes, `2` from `grid-cols-2` does not.
     expect(build("--title-line-height: 7;", "", "text-base/7").ok).toBe(true)
     expect(errorsOf("--title-line-height: 2;", "", "grid-cols-2")).toMatch(/not in the pasted design/)
   })

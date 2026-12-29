@@ -168,7 +168,7 @@ describe("a saved side changes only its range in the compiled Tailwind CSS", () 
     expect(await computed(after, widths, "top")).toEqual([0, 0, 40, 40, 40, 0, 0, 0, 0])
   })
 
-  // B645: the Hero lays out by its own width, so its classes are container variants.
+  // The Hero lays out by its own width, so its classes are container variants.
   test("accepts and beats a container-width variant such as the Hero's @min-[44.0625rem]:px-8", async () => {
     const before = source("px-4 @min-[44.0625rem]:px-8 @min-[60.0625rem]:py-24")
     const after = save(before, [["mobile", "pl", "2"], ["tablet", "pl", "10"], ["desktop", "pl", "6"]])
@@ -312,6 +312,21 @@ describe("font size and line height of one text", () => {
     expect(list).toContain(next)
     const own = "min(var(--text-display), 11.25cqi)"
     expect(await computed(source(list), at, "size", css)).toEqual(["var(--text-display)", own, "40px", "40px", own, own])
+  })
+
+  test("the words of a formatted text have a size for each screen, and the size stays before the line height", () => {
+    const rich = (classes: string) => `import { RichText } from "@/components/block-kit"; export function Example(){return <RichText className="${classes}" fieldPath="primary.body" />}`
+    let saved = rich("text-body lg:[&&&]:pt-[8px]")
+    for (const change of [["desktop", "rich:leading", "1.6"], ["desktop", "rich:text", "14"], ["mobile", "rich:text", "12"], ["tablet", "rich:text", "13"]] as Change[]) saved = save(saved, [change], css)
+    expect(classes(saved).filter((token) => token.startsWith("lg:[&>"))).toEqual(["lg:[&>.prose]:text-[14px]!", "lg:[&>.prose]:leading-[1.6]!"])
+    expect(classes(saved)).toEqual(expect.arrayContaining(["text-body", "lg:[&&&]:pt-[8px]", "max-md:[&>.prose]:text-[12px]!", "md:max-lg:[&>.prose]:text-[13px]!"]))
+    expect(new Set(mergeTailwindClasses(classes(saved).join(" ")).split(" "))).toEqual(new Set(classes(saved)))
+    const other = save(saved, [["mobile", "rich:text", null], ["tablet", "rich:text", null], ["desktop", "rich:text", null], ["desktop", "rich:leading", null]], css)
+    expect(other).toBe(rich("text-body lg:[&&&]:pt-[8px]"))
+    // Only a formatted text takes them, and an `!` that somebody else wrote stays refused.
+    expect(apply(source("p-4"), [["desktop", "rich:text", "14"]], css)).toMatchObject({ ok: false })
+    for (const token of ["[&>.prose]:text-lg!", "[&_p]:text-lg", "prose-p:text-lg"])
+      expect(apply(rich(token), [["desktop", "rich:text", "14"]], css), token).toMatchObject({ ok: false, code: "unsafe-spacing" })
   })
 
   test("refuses a size that cannot win and reads back only the classes the cells write", () => {

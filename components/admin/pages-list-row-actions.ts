@@ -146,7 +146,8 @@ export function usePageRowActions() {
   function failureMessage(
     error: unknown,
     fallback: string,
-    pageType?: string
+    pageType?: string,
+    publishing = false
   ): string {
     const address = addressMessages.publish(error, fallback, pageType)
     if (address !== fallback) return address
@@ -164,7 +165,7 @@ export function usePageRowActions() {
         // are not published in this language, and so on). An empty address
         // refuses Publish as PAGE_PUBLISH_BLOCKED (missing_address), worded
         // by the checklist copy before this fallback.
-        return pageSaveErrorMessage(error, displayError(error, fallback), {
+        return pageSaveErrorMessage(error, displayError(error, fallback, false, publishing), {
           PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE: tSave(
             "publication.targetLocaleUnavailable"
           ),
@@ -274,7 +275,7 @@ export function usePageRowActions() {
     } catch (error) {
       toast.error(
         publishBlockerMessage(error, readiness.itemMessage) ??
-          failureMessage(error, t("toast.publishFailed"), target.pageType)
+          failureMessage(error, t("toast.publishFailed"), target.pageType, true)
       )
     }
     end(key)

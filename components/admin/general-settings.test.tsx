@@ -193,7 +193,7 @@ describe("General settings: site description per language", () => {
     act(() => french!.blur())
     act(() => english!.focus())
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole("tooltip")).not.toBeInTheDocument())
   })
 
   test("the selected tab keeps its active state and primary colours even when its tooltip is open", async () => {
@@ -560,14 +560,14 @@ const SITE_NAME_MESSAGE = {
   fr: "Nom du site : ce champ est obligatoire.",
 } as const
 
-describe("General settings: Site name check (B905)", () => {
+describe("General settings: Site name check", () => {
   test.each([
     ["en", "empty", ""],
     ["en", "spaces only", "   "],
     ["fr", "empty", ""],
     ["fr", "spaces only", "   "],
   ] as const)(
-    "B905 %s: a name that is %s is refused under the field and nothing saves until corrected",
+    "%s: a name that is %s is refused under the field and nothing saves until corrected",
     async (locale, _case, typed) => {
       mocks.settings = settingsDoc()
       renderGeneral(locale)
@@ -604,7 +604,7 @@ describe("General settings: Site name check (B905)", () => {
     }
   )
 
-  test("B905: a site whose stored name is already empty saves its new name with another change", async () => {
+  test("a site whose stored name is already empty saves its new name with another change", async () => {
     mocks.settings = settingsDoc({ siteName: "" })
     renderGeneral()
     const labels = generalLabels("en")
@@ -643,7 +643,7 @@ describe("General settings: Site name check (B905)", () => {
       message: false,
     },
   ] as const)(
-    "B905: $edit, changed while a save is running, stays after the answer",
+    "$edit, changed while a save is running, stays after the answer",
     async ({ label, typed, message }) => {
       let answer!: (value: null) => void
       mocks.updateSettings.mockReturnValue(
@@ -712,7 +712,7 @@ describe("General settings: Site name check (B905)", () => {
       typed: "  Bakery  ",
     },
   ])(
-    "B905: $name, saved with nothing more typed, leaves nothing unsaved and shows the stored name",
+    "$name, saved with nothing more typed, leaves nothing unsaved and shows the stored name",
     async ({ stored, typed }) => {
       const save = holdBackSave()
       mocks.settings = settingsDoc({ siteName: stored })
@@ -749,7 +749,7 @@ describe("General settings: Site name check (B905)", () => {
       during: ["", "Bakery"],
     },
   ])(
-    "B905: $edit while a save is running leaves nothing unsaved after the answer",
+    "$edit while a save is running leaves nothing unsaved after the answer",
     async ({ sent, during }) => {
       const save = holdBackSave()
       mocks.settings = settingsDoc()
@@ -783,7 +783,7 @@ describe("General settings: Site name check (B905)", () => {
     },
     { edit: "changed", during: ["Bonjour à tous"], kept: true },
   ])(
-    "B905: a localized description $edit while a save is running is kept only if it still differs",
+    "a localized description $edit while a save is running is kept only if it still differs",
     async ({ during, kept }) => {
       const save = holdBackSave()
       mocks.settings = settingsDoc({
@@ -828,7 +828,7 @@ describe("General settings: Site name check (B905)", () => {
       error: new ConvexError({ code: "SITE_NAME_REQUIRED" }),
     },
   ])(
-    "B905: a save that $outcome keeps the draft, also after a change typed and undone",
+    "a save that $outcome keeps the draft, also after a change typed and undone",
     async ({ error }) => {
       const save = holdBackSave()
       mocks.settings = settingsDoc()
@@ -853,7 +853,7 @@ describe("General settings: Site name check (B905)", () => {
   )
 
   test.each(["en", "fr"] as const)(
-    "B905 %s: a server refusal of the Site name shows the same field message",
+    "%s: a server refusal of the Site name shows the same field message",
     async (locale) => {
       mocks.settings = settingsDoc()
       mocks.updateSettings.mockRejectedValue(

@@ -117,6 +117,7 @@ vi.mock("./page-live-preview-canvas", () => ({
         data-paths={JSON.stringify(renderContext.pagePaths)}
         data-module-availability={JSON.stringify(renderContext.moduleAvailability)}
         data-relations={JSON.stringify(renderContext.relationCards)}
+        data-time-zone={renderContext.timeZone}
         data-catalog={renderContext.presentationCatalog?.revision}
         data-public-path={presentationLocale.publicPath ?? ""}
         data-media={JSON.stringify(renderBlocksTransform(blocks))}
@@ -233,6 +234,14 @@ function setup(
   return { ...view, bridge, callbacks, props, input: runtimeInput }
 }
 describe("child frame context and generation", () => {
+  it("shows dates in the zone of the site and follows a change of it", blockProfile([]), () => {
+    const view = setup()
+    for (const timezone of ["America/Montreal", "Asia/Tokyo"]) {
+      setQuery("cms/settings:getSiteConfig", {}, { ...configResult, timezone })
+      view.rerender(<LivePreviewFrameRuntime {...view.props} />)
+      expect(view.getByText("Title")).toHaveAttribute("data-time-zone", timezone)
+    }
+  })
   it("preview subscribes to descriptor-required modules and follows toggles", blockProfile([]), () => {
     const original = blockDefs[bannerType]
     Reflect.set(blockDefs, bannerType, { ...original, requiresModule: "form" })
@@ -732,8 +741,8 @@ it("NEW child keyboard Save ignores repeats and dispatches exactly once", blockP
   expect(view.callbacks.save).toHaveBeenCalledOnce()
 })
 
-// B2 fail-first: the real runtime must reach query hooks; action mocks alone cannot satisfy this.
-it("NEW B2 subscribes to authorized current Page/config without a Server Action read", blockProfile([]), async () => {
+// The real runtime must reach query hooks; action mocks alone cannot satisfy this.
+it("subscribes to authorized current Page/config without a Server Action read", blockProfile([]), async () => {
   controls.query.mockClear()
   controls.resolve.mockClear()
   setup()
@@ -776,8 +785,8 @@ const imageBlock = (id: string): Block => ({
 const setQuery = (name: string, args: unknown, value: unknown) =>
   controls.overrides.set(queryKey(name, args), value)
 
-describe("NEW B2 query safety", () => {
-  it("NEW B2 waits for authenticated provider readiness, then scopes the Page read", blockProfile([]), () => {
+describe("query safety", () => {
+  it("waits for authenticated provider readiness, then scopes the Page read", blockProfile([]), () => {
     controls.auth = { isLoading: true, isAuthenticated: false }
     const view = setup()
     expect(activeQueryArgs()).toEqual([])
@@ -791,7 +800,7 @@ describe("NEW B2 query safety", () => {
     ])
     expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
   })
-  it("NEW B2 retains the draft and bridge when authenticated access is lost", blockProfile([]), () => {
+  it("retains the draft and bridge when authenticated access is lost", blockProfile([]), () => {
     const view = setup()
     const title = view.getByText("Title")
     controls.auth = { isLoading: false, isAuthenticated: false }
@@ -804,7 +813,7 @@ describe("NEW B2 query safety", () => {
     expect((window as LiveFrameWindow).__formulacmsLiveFrame).toBe(view.bridge)
   })
   it.each(["pageLoading", "configLoading"])(
-    "NEW B2 keeps %s distinct from access refusal", blockProfile([]),
+    "keeps %s distinct from access refusal", blockProfile([]),
     (kind) => {
       setQuery(
         kind === "pageLoading"
@@ -826,7 +835,7 @@ describe("NEW B2 query safety", () => {
     "defaultLocale",
     "languageVersion",
   ])(
-    "NEW B2 stops context on live %s invalidation of a valid parent input", blockProfile([]),
+    "stops context on live %s invalidation of a valid parent input", blockProfile([]),
     (kind) => {
       const view = setup()
       const before = JSON.stringify(input)
@@ -859,7 +868,7 @@ describe("NEW B2 query safety", () => {
       )
     }
   )
-  it("NEW B2 updates preview paths/media/cards without replacing parent title or public path ownership", blockProfile([]), () => {
+  it("updates preview paths/media/cards without replacing parent title or public path ownership", blockProfile([]), () => {
     const view = setup()
     const title = view.getByText("Title")
     controls.relations = ["related" as Id<"pages">]
@@ -1015,7 +1024,7 @@ describe("NEW B2 query safety", () => {
     "cms/pages:getLocalizedPathsByIds",
     "cms/pages:getRelationCardsByIds",
   ])(
-    "NEW B2 catches %s error while retaining bridge and draft for parent Retry", blockProfile([]),
+    "catches %s error while retaining bridge and draft for parent Retry", blockProfile([]),
     (name) => {
       const view = setup()
       controls.relations = ["related" as Id<"pages">]
@@ -1057,7 +1066,7 @@ describe("NEW B2 query safety", () => {
       }
     }
   )
-  it("NEW B2 carries only the pinned server presentation catalog into display context", blockProfile([]), () => {
+  it("carries only the pinned server presentation catalog into display context", blockProfile([]), () => {
     const view = setup()
     const catalog = {
       version: "block-presentations-v1" as const,

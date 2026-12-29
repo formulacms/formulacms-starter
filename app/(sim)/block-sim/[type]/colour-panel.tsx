@@ -67,7 +67,7 @@ function readCanvas(target: TargetInfo | undefined, store: ReturnType<typeof use
   const sides = wide.filter((side) => drawnColour(part, side))
   const locked = !!target?.metrics?.border?.locked || !!target?.metrics?.border?.divided
   const rows = !target ? blockRows(store.targets, store.colourEdits, dark, (target) => find(target.loc))
-    : part ? partRows(part, store.targets, store.colourEdits, dark, target.loc, target.metrics?.border && { sides, locked }) : []
+    : part ? partRows(part, store.targets, store.colourEdits, dark, target.loc, target.metrics?.border && { sides, locked }, target.rich) : []
   const valueOn = (element: Element | undefined, value: string) => {
     const style = element && getComputedStyle(element)
     return value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => style?.getPropertyValue(name).trim() ?? "")
@@ -115,7 +115,7 @@ export function ColourPanel({ target, width }: { target?: TargetInfo; width?: Re
   const { rows, site: shown, at, unseen, holds } = readCanvas(target, store, useSyncExternalStore(onCanvasChange, () => changes, () => 0))
   if (!rows.length) return null
   /** "Text, Background": each word once, also of "Background, hover". */
-  const words = ({ places }: (typeof rows)[number]) => [...new Set(places.flatMap(({ use }) => t(isSide(use) ? "border-color" : use).split(", ")))].join(", ")
+  const words = ({ places }: (typeof rows)[number]) => [...new Set(places.flatMap(({ use }) => t(isSide(use) ? "border-color" : use === "rich:color" ? "color" : use).split(", ")))].join(", ")
   const colours = store.siteColours.map((colour, at) => ({ ...colour, shown: shown[at] })).filter(({ second }) => !second)
   const offered = (row: (typeof rows)[number], own: boolean) => own && !takesOwn(row, store.colourEdits, at) ? []
     : colours.filter((colour) => !!colour.own === own && (!own || holds(colour, row.places.map(({ target }) => target))) && row.places.every(({ use }) => takesColour(use, colour.name)))

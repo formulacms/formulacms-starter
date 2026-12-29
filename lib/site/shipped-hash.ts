@@ -44,7 +44,7 @@ export function shippedHash(root: string, path: string): string | null | "unsupp
     if (tracked.status === 0 && status.stdout.length === 0) {
       // `HEAD:./path` is relative to the child's own folder. Plain `HEAD:path` is
       // relative to the top of the repository, which is wrong for a child that
-      // sits in a subfolder of a larger repository (B576).
+      // sits in a subfolder of a larger repository.
       const blob = git(["show", `HEAD:./${path}`])
       if (blob.status !== 0) throw new Error(`Cannot read committed file ${path}`)
       bytes = blob.stdout

@@ -177,7 +177,7 @@ test.each(["mother", "child"])(
   async (place) => {
     const root = await fixture(place)
     // A recovery that keeps a file also syncs the lists of the site.
-    for (const path of ["lib/blocks/blocks.manifest.json", "lib/blocks/builder.ts", "convex/lib/blocks/index.ts", "components/blocks/block-registry.tsx", "lib/site/parts.generated.tsx", "app/site-styles.generated.css", "lib/site/chrome.generated.tsx", "lib/site/fonts.generated.ts", "lib/site/text.generated.ts"])
+    for (const path of ["lib/blocks/blocks.manifest.json", "lib/blocks/builder.ts", "convex/lib/blocks/index.ts", "components/blocks/block-registry.tsx", "lib/site/parts.generated.tsx", "app/site-styles.generated.css", "lib/site/chrome.generated.tsx", "lib/site/fonts.generated.ts", "lib/site/text.generated.ts", "convex/lib/siteTables.generated.ts"])
       await write(root, path, await readFile(join(sourceRoot, path), "utf8"))
     await write(root, "old.ts", "before")
     await write(root, "kept.ts", "before")

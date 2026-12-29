@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
+import { storedBlockValidator } from "./lib/blocks"
 import schema from "./schema"
 import type { Block } from "./lib/blocks"
 import { fixtureButtonsDef, fixtureButtonsType } from "@/test-utils/fixture-blocks"
@@ -543,9 +544,12 @@ afterEach(() => {
 describe("schema closure", () => {
   test("every table with a media or storage id is classified", () => {
     const found = new Set<string>()
+    const openBlock = JSON.stringify((storedBlockValidator as unknown as { json: unknown }).json)
     const walk = (node: unknown, table: string) => {
       if (!node || typeof node !== "object") return
       const json = node as Record<string, unknown>
+      // The fields of a stored block are open: they can hold an id of any table.
+      if (JSON.stringify(json) === openBlock) { found.add(table); return }
       if (
         json.type === "id" &&
         (json.tableName === "media" || json.tableName === "_storage")
@@ -1198,7 +1202,7 @@ describe("review round 1 fixes", () => {
   )
 })
 
-describe("B26 stale media picker admission", () => {
+describe("stale media picker admission", () => {
   test("a trashed image in French content does not block an English-only save", blockProfile(PROFILE), async () => {
     const f = await setup(), m = await media(f, "french-only.png")
     await f.t.run(async (ctx) => {

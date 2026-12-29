@@ -124,7 +124,7 @@ export type ApplyVisualTweakResult =
  * Reads the one renderer `.tsx`, computes the before/after diff, performs the
  * byte-level string edit, and writes it. Only spacing reaches this point —
  * site-wide token edits are refused and belong to `/admin/design-system`
- * (Plan 033 Phase 2, ADR-0046).
+ * (ADR-0046).
  *
  * **Spacing skips the heavy gate by design (ADR-0030 addendum):**
  * - A spacing tweak is a single Tailwind
@@ -152,7 +152,7 @@ export async function applyVisualTweakAction(
       return { ok: false, error: `Unknown block type: ${input.type}` }
     }
 
-    // Site-wide token edits left this action in Plan 033 Phase 2 (ADR-0046).
+    // Site-wide token edits are no longer part of this action (ADR-0046).
     // A stale client is refused and told where the work moved, rather than
     // served by a writer that cannot name what it would change.
     if (input.kind !== "spacing") {

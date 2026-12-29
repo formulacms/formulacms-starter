@@ -57,7 +57,7 @@ export function MenuTargetField({
   const [localType, setLocalType] = useState<TargetType>(value?.type ?? "none")
   const activeType = panelSelected
     ? "panel"
-    : // Save can turn a typed address of this site into a page link (B901).
+    : // Save can turn a typed address of this site into a page link.
       value?.type === "internal"
       ? "internal"
       : (validation.intents[key] ?? localType)

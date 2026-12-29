@@ -172,7 +172,7 @@ const LazyRichTextEditor = dynamic(
 )
 
 /** Code that is there already is drawn directly: through `dynamic` its first
- * draw is a placeholder that React keeps for 300 ms (B1162). A field keeps the
+ * draw is a placeholder that React keeps for 300 ms. A field keeps the
  * way it started with, so its editor is never made anew. */
 function RichTextEditor(props: ComponentProps<RichTextEditorComponent>) {
   const [Editor] = useState(() => loadedRichTextEditor ?? LazyRichTextEditor)
@@ -1024,7 +1024,8 @@ function NumberWidget({
         }}
         onBlur={(event) => {
           if (event.currentTarget.value === "") {
-            onChange(optional ? undefined : cfg.default)
+            // An empty number stays empty, never 0. Only a list entry needs a value.
+            onChange(!optional && /\.\d+$/.test(fieldPath ?? "") ? cfg.default : undefined)
           }
           setEditing(null)
         }}
@@ -1142,6 +1143,7 @@ function LinkWidget({
         {link.type === "anchor" && (
           <input
             type="text"
+            data-field-focus=""
             value={link.anchor ?? ""}
             onChange={(event) => patch({ anchor: event.target.value })}
             placeholder={t("link.anchorPlaceholder")}
@@ -1186,6 +1188,16 @@ function LinkWidget({
   )
 }
 
+/** A stored moment on the clock of this browser, which also reads what the person types.
+ *  Not the zone of next-intl: that one falls back to the server's when its lookup is slow,
+ *  and a change of the day would then write another time. A value without a zone is shown as written. */
+function localDateTime(stored: string): string {
+  const at = new Date(/(?:Z|[+-]\d\d:?\d\d)$/i.test(stored) ? stored : NaN)
+  if (Number.isNaN(at.getTime())) return stored.slice(0, 16)
+  const two = (part: number) => String(part).padStart(2, "0")
+  return `${String(at.getFullYear()).padStart(4, "0")}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`
+}
+
 function DateWidget({
   label,
   fieldPath,
@@ -1197,8 +1209,7 @@ function DateWidget({
 }: WidgetProps) {
   const isDateTime = def.kind === "datetime"
   const str = typeof value === "string" ? value : ""
-  const inputValue =
-    isDateTime && str ? str.replace(/Z$/, "").slice(0, 16) : str
+  const inputValue = isDateTime ? localDateTime(str) : str
   return (
     <Field label={label} fieldPath={fieldPath} required={required}>
       {(controlId) => (<>
@@ -1212,6 +1223,8 @@ function DateWidget({
             onChange(optional ? undefined : "")
             return
           }
+          // A year of five digits cannot be read: the last good value stays.
+          if (isDateTime && Number.isNaN(Date.parse(next))) return
           onChange(isDateTime ? new Date(next).toISOString() : next)
         }}
         placeholder={(def.config as { placeholder?: string }).placeholder}
@@ -1724,7 +1737,7 @@ function FieldEditor({
  * render `descriptor.sharedFields` / `descriptor.localizedFields` through the
  * same code path that walks a block's `primary` group.
  *
- * `dir` is future-proofing for the i18n hardening chunk (plan 029): stamped on
+ * `dir` is future-proofing for the i18n hardening chunk: stamped on
  * the wrapper so child inputs inherit RTL visual direction via CSS. Widget-
  * level `dir` threading (TipTap etc.) is deferred there. Default `"ltr"` keeps
  * every current call-site unchanged.
@@ -1924,7 +1937,7 @@ export function ListItemsEditor({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" data-block-field-path={basePath}>
       <div className="flex items-center justify-between">
         <label className="block text-sm font-medium">
           {label}

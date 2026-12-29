@@ -1,6 +1,6 @@
 import type { GenerationAccounting } from "@/lib/ai/accounting-contract"
 import { assertLocalToolRoute } from "@/lib/assert-local-dev"
-// AIEngine seam for the build-lane block-authoring scripts (ADR-0032, Plan 026).
+// AIEngine seam for the build-lane block-authoring scripts (ADR-0032).
 //
 // Two lanes exist in formulacms. The RUNTIME lane (Convex actions) is BYOK-only and
 // lives elsewhere; it never imports this file. This is the BUILD lane: local
@@ -10,7 +10,7 @@ import { assertLocalToolRoute } from "@/lib/assert-local-dev"
 // "openrouter" — and never appears in Settings, onboarding, or any
 // Convex/deployment config.
 //
-// Phase 0 finding (plans/026-phase0-findings.md): `claude -p` has no image flag;
+// Measured: `claude -p` has no image flag;
 // images go in via the Read tool from an ISOLATED cwd (a repo-rooted run makes
 // the CLI agentic and it refuses to emit a spec). The seam therefore takes image
 // FILE PATHS, and each engine delivers them its own way: API engines

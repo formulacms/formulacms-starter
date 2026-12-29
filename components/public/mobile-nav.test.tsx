@@ -397,7 +397,7 @@ test.each([
 test.each(["javascript:void(0)", "javascript:alert(1)", "data:text/html,code", "//evil.example", String.raw`/\evil.example`,
   "/..//evil.com", "/.//evil.com", "/%2e%2e//evil.com", "/a/..//evil.com",
   "https:evil.com/x", "https:/..//evil.com", "http:/x"])(
-  "B77 renders an unsafe mobile menu href as plain text: %s", async (url) => {
+  "renders an unsafe mobile menu href as plain text: %s", async (url) => {
     render(<MobileNav items={[
       { id: "unsafe", label: "Unsafe destination", target: { type: "external", url } },
     ]} />)

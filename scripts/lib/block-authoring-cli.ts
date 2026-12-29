@@ -1015,17 +1015,6 @@ async function modelCommand(
         ? await service.updateBlockModel(
             { ...reviewed, specJson: normalizedSpecJson! },
             {
-              readUsage: async (target) => {
-                if (!transport.usage) refuse("backend")
-                return authoritativeUsage(
-                  await transport.usage(
-                    options.backendUrl,
-                    await token(),
-                    target,
-                    false
-                  )
-                )
-              },
               runModelGate: (target, selectedRoot) =>
                 gate.runBlockGate(target, selectedRoot),
             },
@@ -1113,7 +1102,7 @@ async function modelCommand(
         expectedType: type,
         result: { status: "refused" as const, reason: "stale_source" as const },
       }
-    if (error instanceof service.BlockArchiveNotTakenError)
+    if (error instanceof service.BlockArchiveNotTakenError || error instanceof service.FieldChangeRefusedError)
       throw new BlockAuthoringCliRefusal("operation", error.message)
     if (error instanceof BlockAuthoringCliRefusal) throw error
     throw asBlockWriteRefusal(error) ?? new BlockAuthoringCliRefusal("operation")

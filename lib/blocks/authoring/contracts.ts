@@ -1,9 +1,11 @@
 import { BLOCK_GROUPS } from "@/lib/blocks/builder"
 import { BLOCK_NAME_LIMIT } from "./admission-feedback"
+import { UNSUPPORTED_KIT_KINDS } from "./field-coverage"
+import { ITEM_DIFFERENCE_RULES, MAP_OR_VIDEO_RULE, NO_SWITCH_RULE, SAME_FORM_LIST_RULE, SELF_FILLING_LIST_RULE } from "./scope-rules"
 import { SYSTEM_ICON_NAMES } from "@/convex/lib/blocks/iconNames"
 import {
   DEFAULT_ACTION_LIST_PATH,
-  PRIMARY_LIST_AUTHORING_POLICY,
+  PRIMARY_LIST_RULE,
   primaryListTagExample,
   primaryScalarTagExample,
 } from "@/convex/lib/blocks/repeating"
@@ -233,7 +235,7 @@ ${SPEC_END}
 The JSON block must be strict JSON, not TypeScript. Use only the BlockSpec shape
 compatible with lib/blocks/authoring/scaffold.ts.
 
-${PRIMARY_LIST_AUTHORING_POLICY}
+${PRIMARY_LIST_RULE}
 
 The optional "preview" object contains complete stored field values for the
 simulator under "primary", including any named primary-list arrays.
@@ -279,8 +281,7 @@ For aiHint.fields, describe scalar content with fenced tags and each named
 primary list as a full-path JSON-array block. For example,
 ${primaryListTagExample(DEFAULT_ACTION_LIST_PATH, "...JSON array rows...")}.
 Nested list arrays belong inside their parent JSON rows. Use the full field path
-and preserve the block-owned default; use relations only for independently
-addressable or independently reusable content.
+and keep the content in the block.
 
 Primitive spelling is exact:
 - New repeating content belongs in descriptively named lists inside "primary";
@@ -290,21 +291,22 @@ Primitive spelling is exact:
 - Rich text config must use { "profile": "inline" | "basic" | "full" }, never
   { "inline": true }.
 - Rich text config may include "placeholder" for readable snapshot copy.
-- Use "relation" for cards/lists of other content (articles, testimonials,
-  team members, related pages). Relation config must be
-  { "pageTypes": ["page"], "tag"?: "optional-tag" }.
-- Relation aiHint guidance must say content agents may search and link existing
-  pages, never fabricate targets or copy referenced content inline.
-- Use "date" for calendar dates, "datetime" for event timestamps, "geopoint"
-  for latitude/longitude, "embed" for URL-only external embeds, and "table" for
-  editor-controlled rows/columns with plain-text cells.
-- Table decision rule: known/card-like columns belong in list(group); tables in
-  flowing prose belong in full rich text; editor-controlled grids use table.
-- "select" config is { "options": ["a", "b"], "default": "a", "labels"?: { "a": "A" } }.
-  "options" is a FLAT array of string values — never [{ "label", "value" }] objects,
-  and "default" is REQUIRED and must be one of the options.
-- "boolean" config is { "default": true|false, "label"?: "…", "description"?: "…" }.
-  "number" config is { "default": 0, "min"?, "max"?, "step"? }. Both require "default".
+- A new block never has a field of the kind ${UNSUPPORTED_KIT_KINDS.join(", ")}.
+  The check refuses the block. The kinds boolean and select stand only in the shared
+  button ref, as the item of a list. Write in their place:
+- A date, a time or a number, such as a price or a rating, is a text field with the
+  words that the design shows.
+- ${NO_SWITCH_RULE}
+- ${SAME_FORM_LIST_RULE}
+- ${ITEM_DIFFERENCE_RULES}
+- ${MAP_OR_VIDEO_RULE}
+  In "preview" a picture is
+  {"url":"/block-placeholders/placeholder.png","width":1200,"height":800,"alt":"What belongs there"}.
+- ${SELF_FILLING_LIST_RULE} Cards for articles, team members
+  or related pages are such a list too.
+- A table is a list with one item for each row and one field for each column. The
+  column titles are text fields beside the list. A table in flowing prose belongs in
+  full rich text.
 - Editorial icons (one per row in a feature/benefit list, or one in the block) are an
   "icon" field: { "kind": "icon" } with no config. Its value is one name from this
   full system list, spelled PascalCase exactly as written:

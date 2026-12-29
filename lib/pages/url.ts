@@ -37,7 +37,7 @@ export function buildLocalizedPath(parts: {
  * non-canonical path 308-redirects here. The designated home page → "/".
  *
  * Delegates the `pageType`-aware body build to
- * `convex/lib/contentTypes/routing.ts` (plan 028 C3) so this Next.js consumer,
+ * `convex/lib/contentTypes/routing.ts` so this Next.js consumer,
  * `localizedUrlsForPage` in `convex/cms/pages.ts`, `urlForPageInLocale` in
  * `convex/cms/redirects.ts`, and `publicPathForPage` in `convex/cms/menus.ts`
  * share one source of truth for pathPrefix + ancestry rules.

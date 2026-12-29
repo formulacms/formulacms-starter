@@ -1,3 +1,5 @@
+import { currentBlocks } from "@/convex/lib/blocks/current"
+import type { StoredBlock } from "@/convex/lib/blocks/keptFields"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import type { Doc } from "../../_generated/dataModel"
@@ -18,7 +20,7 @@ import { toFieldShape } from "../richtext/shape"
 import { getStagingByPageId, overlayStagingOnPage } from "./staging"
 
 /**
- * Page search denormalization (plan 023 Phase 4 #2).
+ * Page search denormalization.
  *
  * Convex search indexes read one top-level string field, but everything an
  * editor or visitor would search for lives inside `pages.content.<locale>`
@@ -30,7 +32,7 @@ import { getStagingByPageId, overlayStagingOnPage } from "./staging"
  * Invariant: `pageSearch` rows exist iff the page exists and is not
  * soft-deleted; one row per locale present in `page.content`.
  *
- * Plan 029 C10 — descriptor localized + shared text/richText fan into the
+ * Descriptor localized + shared text/richText fan into the
  * same `text` blob so a future faq answer or testimonial quote is searchable.
  * Admin-only fields (default per ADR-0038, opt-in with `.public()`) are
  * excluded via the canonical `publicFieldsOf` gate at top-level field
@@ -42,7 +44,7 @@ import { getStagingByPageId, overlayStagingOnPage } from "./staging"
 
 /** Walk a descriptor field map and collect leaf text values (text +
  *  richText). Called once for shared, once per locale for localized —
- *  matches the checklist / doc-refs walker discipline (plan 029 C9a).
+ *  matches the checklist / doc-refs walker discipline.
  *  Applies the exposure gate at top-level field iteration (ADR-0038 §3). */
 function extractDescriptorFieldMapText(
   fields: Record<string, Primitive>,
@@ -124,13 +126,13 @@ export function buildPageSearchText(input: {
   slug: string
   cardExcerpt?: string
   blocks: Block[]
-  /** Plan 029 C9a — descriptor shared bag (row-level, one pass across all
+  /** Descriptor shared bag (row-level, one pass across all
    *  locales). Undefined = no descriptor or type not registered. */
   descriptorShared?: {
     values: Record<string, unknown>
     fields: Record<string, Primitive>
   }
-  /** Plan 029 C9a — descriptor localized bag for THIS locale. Undefined
+  /** Descriptor localized bag for THIS locale. Undefined
    *  when the type has no localized descriptor fields. */
   descriptorLocalized?: {
     values: Record<string, unknown>
@@ -253,7 +255,7 @@ export async function syncPageSearch(
         settingsRows[0]!.defaultLocale)
       : ""
 
-  // Plan 029 C9a — descriptor bags fed into each locale's search blob.
+  // Descriptor bags fed into each locale's search blob.
   // Shared is row-level (one bag for all locales); localized reads
   // `content[locale]` per iteration. Missing descriptor (unknown type)
   // silently skips — matches the doc-refs scanner's fallthrough.
@@ -291,11 +293,11 @@ export async function syncPageSearch(
         title: string
         metaTitle?: string
         metaDescription?: string
-        blocks?: Block[]
+        blocks?: StoredBlock[]
       }
       // ADR-0038 §Q9.b — descriptor-classified admin-only fields never cross
       // the public search seam. When the descriptor marks localized `title`
-      // as admin-only (testimonial — plan 029 C10 §Q9.b), fall back to a
+      // as admin-only (such as testimonial), fall back to a
       // public-safe display label and omit the admin-only title from the
       // tokenized `text` blob. Block-body arms (page/post/author)
       // mark `title.public()`, so the public path is behavior-preserving there.
@@ -331,7 +333,7 @@ export async function syncPageSearch(
           cardExcerpt:
             (content as { cardExcerpt?: string }).cardExcerpt ??
             (locale === legacyLocale ? workingCopy.cardExcerpt : undefined),
-          blocks: contentBag.blocks ?? [],
+          blocks: currentBlocks(contentBag.blocks ?? []),
           descriptorShared,
           descriptorLocalized,
         }),

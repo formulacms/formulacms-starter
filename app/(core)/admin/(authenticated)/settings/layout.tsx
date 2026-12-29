@@ -104,7 +104,7 @@ export default function SettingsLayout({
         </nav>
       </aside>
 
-      {/* B162 backstop: a failed section keeps the Settings navigation. */}
+      {/* A failed section keeps the Settings navigation. */}
       <div className="min-w-0 flex-1 lg:pl-6">
         <PartErrorBoundary>{children}</PartErrorBoundary>
       </div>

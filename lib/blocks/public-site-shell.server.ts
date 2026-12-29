@@ -62,7 +62,7 @@ export async function loadPublicSiteShell(
       null,
       [CMS_TAGS.settings]
     ),
-    // B223: the switcher's links for visitors without JavaScript.
+    // The switcher's links for visitors without JavaScript.
     config.enabledLocales.length > 1
       ? cachedCmsRead(
           () =>

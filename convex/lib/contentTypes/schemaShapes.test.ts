@@ -17,8 +17,8 @@ import schema, {
 } from "../../schema"
 
 /**
- * Synthetic pure-form descriptor — the shape plan 029 §C10 introduced
- * (`blockBody:false`, single localized `quote` field). Built here
+ * Synthetic pure-form descriptor (`blockBody:false`, single localized `quote`
+ * field). Built here
  * so the pure-form path is exercised without shipping the real descriptor.
  */
 const localizedFields = {
@@ -51,7 +51,7 @@ const pureFormDescriptor: ContentTypeDescriptor<
   }),
 }
 
-describe("armLocalizedContentValidatorNoBlocks (plan 029 C8 dark-ship)", () => {
+describe("armLocalizedContentValidatorNoBlocks", () => {
   it("omits `blocks` from the produced object shape", () => {
     const arm = armLocalizedContentValidatorNoBlocks(pureFormDescriptor)
     // Convex `v.object({...})` exposes its shape via `.fields`.

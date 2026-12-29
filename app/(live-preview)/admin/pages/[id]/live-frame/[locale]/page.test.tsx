@@ -68,7 +68,7 @@ beforeEach(() => {
   reads.shell.mockReset().mockResolvedValue({})
   reads.catalog.mockReset().mockResolvedValue({ revision: "source-catalog" })
 })
-it("NEW B2 bootstraps the canonical Page path anonymously while preserving private Page and catalog reads", async () => {
+it("bootstraps the canonical Page path anonymously while preserving private Page and catalog reads", async () => {
   render(await LiveFramePage(request("fr")))
   expect(reads.anonymous).toHaveBeenCalledOnce()
   expect(getFunctionName(reads.anonymous.mock.calls[0][0])).toBe(
@@ -92,7 +92,7 @@ it("NEW B2 bootstraps the canonical Page path anonymously while preserving priva
     "source-catalog"
   )
 })
-it("NEW B2 suppresses an unpublished current Page path instead of borrowing an authenticated draft path", async () => {
+it("suppresses an unpublished current Page path instead of borrowing an authenticated draft path", async () => {
   reads.anonymous.mockResolvedValue({})
   render(await LiveFramePage(request()))
   expect(screen.getByRole("main")).toHaveAttribute("data-public-path", "")
@@ -102,7 +102,7 @@ it("NEW B2 suppresses an unpublished current Page path instead of borrowing an a
     )
   ).toBe(false)
 })
-it("NEW B2 retries the anonymous bootstrap against fresh language authority rather than mixing versions", async () => {
+it("retries the anonymous bootstrap against fresh language authority rather than mixing versions", async () => {
   reads.auth.mockImplementation(async (ref) =>
     getFunctionName(ref) === "cms/pages:getForEdit"
       ? { page: { pageType: "page" } }
@@ -135,7 +135,7 @@ it.each(["page"])(
   }
 )
 it.each(["session", "page-access", "unregistered-type", "locale"])(
-  "NEW B2 performs %s bootstrap refusal before an anonymous Page path read",
+  "performs %s bootstrap refusal before an anonymous Page path read",
   async (kind) => {
     if (kind === "page-access" || kind === "unregistered-type")
       reads.auth.mockImplementation(async (ref) =>

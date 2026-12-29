@@ -75,9 +75,9 @@ describe.each([
   })
 })
 
-// B645 case 3: the Hero lays out with container-width utilities. An owner's value in the
+// The Hero lays out with container-width utilities. An owner's value in the
 // block style file (layer site-blocks, after utilities) must beat them without !important.
-describe("an owner value in a block style file beats a container-width utility (B645)", () => {
+describe("an owner value in a block style file beats a container-width utility", () => {
   it("emits the container rule inside layer utilities, before layer site-blocks", async () => {
     const { compile } = await import("tailwindcss")
     // The block style file reaches the public pages, so the order is that of app/site.css.

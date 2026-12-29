@@ -46,7 +46,7 @@ export interface TranslationTraversal {
   validateRichText?: (json: string) => void
   /**
    * Assembly only: whether a stored output exists for an address. A job
-   * started before image alt text was translated has no alt output (B350).
+   * started before image alt text was translated has no alt output.
    */
   hasOutput?: (address: string) => boolean
 }
@@ -281,7 +281,7 @@ export async function translatePrimitiveValue(
       )
     }
     case "image": {
-      // B350: the alt text is plain text; every other image key stays as stored.
+      // The alt text is plain text; every other image key stays as stored.
       if (!value || typeof value !== "object" || Array.isArray(value))
         return value
       const imageValue = value as Record<string, unknown>

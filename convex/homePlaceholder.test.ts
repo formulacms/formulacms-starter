@@ -116,7 +116,7 @@ async function add(owner: Caller, command: "addLanguage" | "addSiteLanguage", pr
   })
 }
 
-describe("B52 empty published Home", () => {
+describe("empty published Home", () => {
   test("fresh setup resolves Home publicly and exact retry does not publish twice", async () => {
     const { t, owner, homeId } = await installed()
     const before = await rows(t, homeId, "en")
@@ -149,7 +149,7 @@ describe("B52 empty published Home", () => {
     expect(await publicHome(t, "en")).toMatchObject({ _id: homeId, content: { en: { title: "Atelier Lune", blocks: [] } } })
   })
 
-  test("resuming a pre-B52 draft setup publishes exactly once", async () => {
+  test("resuming an older setup whose Home is a draft publishes exactly once", async () => {
     const { t, owner } = app()
     await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
     const homeId = await owner.mutation(api.cms.pages.create, {

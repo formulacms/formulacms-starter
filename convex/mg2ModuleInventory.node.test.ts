@@ -3,7 +3,7 @@ import { join } from "node:path"
 import ts from "typescript"
 import { expect, test } from "vitest"
 
-// Exact seat-reviewed C6 list (resume 1 A–C); new entries require classification.
+// The exact reviewed list; new entries require classification.
 export const C6_INVENTORY = {
   "convex/cms/modules.ts": {
     effective: "core module state",

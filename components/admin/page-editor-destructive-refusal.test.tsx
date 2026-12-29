@@ -191,7 +191,7 @@ describe("PageEditor destructive refusals", () => {
     { locale: "en" as const, slugs: ["primary", "footer"], description: "It will also be removed from: Main navigation, Footer navigation." },
     { locale: "fr" as const, slugs: ["footer"], description: "Elle sera aussi retirée de : Navigation du pied de page." },
     { locale: "en" as const, slugs: [], description: undefined },
-  ])("Trash names the live menus the page leaves ($locale, $slugs.length menus) (B230)", async (fixture) => {
+  ])("Trash names the live menus the page leaves ($locale, $slugs.length menus)", async (fixture) => {
     mocks.liveMenus = fixture.slugs
     mocks.confirm.mockResolvedValue(false)
     render(<PageEditor page={page("page")} hasStaging={false} stagingUpdatedAt={undefined} publication={publication()} />, { locale: fixture.locale })
@@ -207,7 +207,7 @@ describe("PageEditor destructive refusals", () => {
   it.each([
     { slugs: ["primary"], description: ["It will be archived in every language.", "Its link is hidden from: Main navigation."] },
     { slugs: [], description: ["It will be archived in every language."] },
-  ])("Archive names the page and the menus that hide its link ($slugs.length menus) (B251)", async (fixture) => {
+  ])("Archive names the page and the menus that hide its link ($slugs.length menus)", async (fixture) => {
     mocks.liveMenus = fixture.slugs
     render(<PageEditor page={{ ...page("page"), status: "draft" }} publication={publication()} hasStaging={false} stagingUpdatedAt={undefined} />)
     fireEvent.pointerDown(screen.getByRole("button", { name: en.editor.page.moreActions }), { button: 0, ctrlKey: false })
@@ -220,7 +220,7 @@ describe("PageEditor destructive refusals", () => {
   it.each([
     { locale: "en" as const, more: 0, description: ["It will be archived in every language.", "Still used by: Team."], confirmText: "Archive anyway" },
     { locale: "fr" as const, more: 2, description: ["Elle sera archivée dans toutes les langues.", "Encore utilisée par : Team et 2 autres."], confirmText: "Archiver quand même" },
-  ])("Archive names the published pages that still use the page ($locale) (B251)", async (fixture) => {
+  ])("Archive names the published pages that still use the page ($locale)", async (fixture) => {
     mocks.convex.query.mockImplementation(async (reference) => {
       const name = getFunctionName(reference as never)
       if (name === "cms/menuMembership:listPageLiveMenus") return { slugs: [], truncated: false }

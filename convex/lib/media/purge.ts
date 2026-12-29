@@ -128,7 +128,7 @@ export const MEDIA_STRING_KEYED: Array<{ where: string; safe: string }> = [
   {
     where:
       "pages.content and pageStaging.content rich-text `src` on a legacy-authority site",
-    safe: "NOT covered: `mediaReferences` never tracked rich-text images and the backfill only reaches snapshot-authority sources. Permanent media delete on a legacy-authority site can therefore break a rich-text image. Legacy authority is not the shipped path; reported to the seat.",
+    safe: "NOT covered: `mediaReferences` never tracked rich-text images and the backfill only reaches snapshot-authority sources. Permanent media delete on a legacy-authority site can therefore break a rich-text image. Legacy authority is not the shipped path.",
   },
 ]
 

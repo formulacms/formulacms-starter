@@ -1,4 +1,6 @@
+import { currentBlocks } from "./lib/blocks/current"
 import { archiveBlockTypes } from "@/test-utils/archived-blocks"
+import type { StoredBlock } from "./lib/blocks/keptFields"
 import { asFixtureCards, fixtureCardsType, fixtureCardsDef, fixtureAsBlock } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
@@ -531,7 +533,7 @@ describe("whole-page saved-content duplication", () => {
     await owner.mutation(api.cms.publication.saveLocaleDraft, {
       pageId: result.pageId, locale: "en", slug: loaded.page.slug,
       expectedDraftGeneration: 1, expectedLifecycleGeneration: 1,
-      draft: { pageType: "page", localized, blocks: blocks ?? [] },
+      draft: { pageType: "page", localized, blocks: currentBlocks(blocks ?? []) },
     })
     const reloaded = await owner.query(api.cms.pages.getForEdit, { id: result.pageId })
     expect(reloaded?.page.content).toEqual(loaded.page.content)
@@ -818,7 +820,7 @@ describe("duplicate presentation metadata", () => {
           draft: {
             pageType: "page",
             localized: { title: "Owner edited title" },
-            blocks: (english.content as { blocks: Block[] }).blocks,
+            blocks: currentBlocks((english.content as { blocks: StoredBlock[] }).blocks),
           },
         },
       })

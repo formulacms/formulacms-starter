@@ -1,4 +1,4 @@
-# Module catalog owned by the formulacms release (ADR-0059). On a merge conflict, save your local changes, then restore the files listed in the release notes from the release tag: git checkout <release-tag> -- <listed files>
+# Module catalog owned by the formulacms release. On a merge conflict, save your local changes, then restore the files listed in the release notes from the release tag: git checkout <release-tag> -- <listed files>
 lib/modules/catalog.generated.ts -merge linguist-generated
 # Content-type outputs belong to the site: merge the manifest, sync, then typecheck.
 convex/lib/contentTypes/registry.generated.ts -merge linguist-generated

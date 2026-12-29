@@ -1,4 +1,5 @@
 import { readBlockDefinition } from "@/convex/lib/blocks"
+import type { StoredBlock } from "./keptFields"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import { toDescriptorComparisonForm } from "../richtext/comparison"
 // convex/lib/blocks/permissions.ts
@@ -27,11 +28,11 @@ import {
 
 // Deliberately permissive — `diffBlockMutations` only cares about `blocks`,
 // but the concrete `Doc<"pages">["content"]` union contains arms without a
-// `blocks` field (testimonial, plan 029 C10). `[key: string]: unknown`
+// `blocks` field (such as testimonial). `[key: string]: unknown`
 // dodges TS's weak-type rule so a pure-form arm passes through as "no block
 // changes", which is the correct semantic — it has none.
 type LocaleContent =
-  | { readonly blocks?: readonly Block[]; readonly [key: string]: unknown }
+  | { readonly blocks?: readonly (Block | StoredBlock)[]; readonly [key: string]: unknown }
   | undefined
 type ContentMap = Record<string, LocaleContent> | undefined
 
@@ -86,7 +87,7 @@ export function diffBlockMutations(
   for (const locale of locales) {
     const oldBlocks = before?.[locale]?.blocks ?? []
     const newBlocks = after?.[locale]?.blocks ?? []
-    const oldById = new Map<string, Block>()
+    const oldById = new Map<string, Block | StoredBlock>()
     for (const s of oldBlocks) oldById.set(readBlock(s).id, s)
     for (const s of newBlocks) {
       const prev = oldById.get(readBlock(s).id)
@@ -110,8 +111,8 @@ export function diffBlockMutations(
 }
 
 function sameBlockIgnoringInitializedItemIds(
-  before: Block,
-  after: Block
+  before: Block | StoredBlock,
+  after: Block | StoredBlock
 ): boolean {
   const def = readBlockDefinition(readBlock(after).type)
   if (!def) return JSON.stringify(before) === JSON.stringify(after)
@@ -129,16 +130,16 @@ function sameBlockIgnoringInitializedItemIds(
       readBlock(after).items
     )
   }
-  const comparison = (block: Block) =>
+  const comparison = (block: { type?: unknown; primary?: unknown; items?: unknown }) =>
     Object.assign(
       {},
       block,
       {
         primary: toDescriptorComparisonForm(
           def.primary,
-          readBlock(block).primary,
+          block.primary,
           {
-            blockType: readBlock(block).type,
+            blockType: def.type,
             fieldPath: "primary",
           }
         ),
@@ -147,9 +148,9 @@ function sameBlockIgnoringInitializedItemIds(
         ? {
             items: toDescriptorComparisonForm(
               def.items,
-              readBlock(block).items,
+              block.items,
               {
-                blockType: readBlock(block).type,
+                blockType: def.type,
                 fieldPath: "items",
               }
             ),
@@ -158,7 +159,7 @@ function sameBlockIgnoringInitializedItemIds(
     )
   return (
     JSON.stringify(comparison(before)) ===
-    JSON.stringify(comparison(normalized as Block))
+    JSON.stringify(comparison(normalized))
   )
 }
 

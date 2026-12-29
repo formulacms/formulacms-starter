@@ -8,7 +8,7 @@ import fr from "@/messages/admin/fr.json"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { Page, PrePublishChecklist } from "./page-editor/lib/types"
 
-// FR2c row C (audit B9): the page editor offers no Scheduling. A page that
+// The page editor offers no Scheduling. A page that
 // still carries the `scheduledAt` / `expiresAt` compatibility fields opens
 // without a Schedule command, menu item, dialog, or schedule badge.
 
@@ -424,7 +424,7 @@ describe("PageEditor shared header action semantics", () => {
       } else if (scenario.status === "archived") {
         fireEvent.keyDown(singleAction(copy.moreActions), { key: "Enter" })
         const menu = within(screen.getByRole("menu"))
-        // Phone-only Copy opener (B190) comes first; sm and up show 2 items.
+        // Phone-only Copy opener comes first; sm and up show 2 items.
         const [phoneCopy, ...items] = menu.getAllByRole("menuitem")
         expect(phoneCopy).toHaveAccessibleName(copy.copyBetweenLocales)
         expect(phoneCopy).toHaveClass("sm:hidden")

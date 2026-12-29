@@ -3,6 +3,7 @@ import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Id } from "@/convex/_generated/dataModel"
+import { BOUNDED_PILOT_MAX_PAGE_COUNT } from "@/convex/lib/pilotEnvelope"
 import { LinkPagePicker } from "./link-page-picker"
 
 type PageRow = {
@@ -70,6 +71,20 @@ describe("LinkPagePicker", () => {
     expect(screen.getByText("/equipe/services-fr")).toBeVisible()
   })
 
+  it("shows every page of a site with 120 pages, also the last title", () => {
+    mocks.pages = Array.from({ length: 120 }, (_, index) => ({
+      _id: `page_${index}` as Id<"pages">,
+      slug: `event-${index}`,
+      localizedTitles: { en: `Event ${String(index + 1).padStart(3, "0")}` },
+      status: "published",
+      pageType: "page",
+    }))
+    render(<LinkPagePicker value={undefined} onChange={() => {}} locale="en" />)
+    fireEvent.click(screen.getByRole("button"))
+    expect(screen.getByText("Event 001")).toBeInTheDocument()
+    expect(screen.getByText("Event 120")).toBeInTheDocument()
+  })
+
   it("searches localized titles and slugs, then emits the selected page id", () => {
     const onChange = vi.fn()
     render(<LinkPagePicker value={undefined} onChange={onChange} locale="fr" />)
@@ -78,7 +93,7 @@ describe("LinkPagePicker", () => {
     expect(mocks.useQuery).toHaveBeenCalledWith(expect.anything(), {
       locale: "fr",
       includeDrafts: true,
-      limit: 100,
+      limit: BOUNDED_PILOT_MAX_PAGE_COUNT,
     })
     fireEvent.click(screen.getByRole("button", { name: /select a page/i }))
     fireEvent.change(screen.getByRole("textbox", { name: /search pages/i }), {
@@ -132,7 +147,7 @@ describe("LinkPagePicker", () => {
     expect(mocks.useQuery).toHaveBeenCalledWith(expect.anything(), {
       locale: "fr",
       includeDrafts: false,
-      limit: 100,
+      limit: BOUNDED_PILOT_MAX_PAGE_COUNT,
     })
   })
 

@@ -37,7 +37,7 @@ describe("effective admin time preferences", () => {
     expect(formatRetirementDate(format, Date.UTC(2026, 11, 16))).toBe("December 16, 2026")
     expect(formatLocalDayAndTime(format, Date.parse("2026-12-04T04:55Z"))).toEqual({ date: "Thu, Dec 3", time: "11:55 PM" })
   })
-  // Seat, 2026-12-04 (owner: "the  yes keep am/pm"): 12-hour has no leading zero in
+  // Owner, 2026-12-04 ("the  yes keep am/pm"): 12-hour has no leading zero in
   // every admin language; 24-hour keeps two digits; the date part keeps its dateStyle.
   test.each([
     ["en", "short", "12/4/26, 7:10 AM", "12/4/26, 07:10"],
@@ -74,7 +74,7 @@ describe("effective admin time preferences", () => {
     expect(twelve.replace(numeric, "")).toBe(own.includes(padded) && padded !== numeric ? own.replace(padded, "") : own.replace(numeric, ""))
     expect(formatLocalDateTime(format("h23"), at)).toBe(intl({ dateStyle, timeStyle: "short", hourCycle: "h23" }))
   })
-  // Documented limit (coordinator, 2026-12-04): where Intl itself prints a
+  // Documented limit: where Intl itself prints a
   // two-digit 12-hour hour for the numeric request (hr), the language's own
   // output is kept, leading zero included. By design, not a defect.
   test("hr keeps Intl's own 12-hour output", () => {

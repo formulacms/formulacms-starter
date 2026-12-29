@@ -130,7 +130,7 @@ async function preserveCurrentSnapshot(
 
 /**
  * Replace the stored design for one block variant. Dev-only. Goes through the
- * single ingestion path (block-fidelity plan §5 B2), so the comparison
+ * single ingestion path, so the comparison
  * baseline, the preserved upload, and the tracked width contract are replaced
  * together or not at all. The returned URL embeds a cache-buster so the
  * on-page <Image> picks up the new bytes immediately.

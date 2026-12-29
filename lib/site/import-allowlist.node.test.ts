@@ -106,6 +106,10 @@ describe("the list", () => {
     }
   })
 
+  test("accepts the typed names of the owner's Convex functions and the hook that gives a sample", () => {
+    ok("site/parts/booked-seats.tsx", 'import { api } from "@/convex/_generated/api"\nimport { useLiveData } from "@/lib/site/live-data"\nexport const a = [api, useLiveData]')
+  })
+
   test("accepts site imports, packages, assets and every import syntax with a plain string", () => {
     ok(FILE, [
       'import { helper } from "./helper"',
@@ -154,6 +158,8 @@ describe("the list", () => {
     expect(refused(FILE, 'import x from "@/components/block-kit/accordion"')).toHaveLength(1)
     expect(refused(FILE, 'import x from "@/convex/lib/blocks/hero"')).toHaveLength(1)
     expect(refused(FILE, 'import x from "@/app/globals.css"')).toHaveLength(1)
+    // With this provider a part would show its sample to visitors for ever.
+    expect(refused(FILE, 'import { SampleDataProvider } from "@/lib/site/sample-data"')).toHaveLength(1)
   })
 
   test("refuses a relative path that leaves site/; names the @/ form when the module is listed", () => {

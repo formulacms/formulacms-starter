@@ -110,7 +110,7 @@ test.each(["replacement", "dismissed", "reverse completion"] as const)("one bloc
   expect(mocks.publish).not.toHaveBeenCalled()
 })
 
-// An empty address refuses Publish with the shared checklist code (B310): the
+// An empty address refuses Publish with the shared checklist code: the
 // row says what to do in Settings, never the Save wording "before saving".
 test.each([
   ["en", "Add a URL identifier in Settings."],

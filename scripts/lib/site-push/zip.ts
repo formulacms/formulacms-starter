@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
 import { isDeepStrictEqual } from "node:util"
+import { PAUSE_TEXT } from "./pause"
+import { localTime, versionName } from "./store"
 
 export type BackupRow = Record<string, unknown> & { _id: string; _creationTime: number }
 export type BackupTables = Map<string, Map<string, BackupRow>>
@@ -137,25 +139,26 @@ export function diffBackups(chosen: BackupTables, fresh: BackupTables): RestoreD
 // Titles and filenames may be editor input: do not allow terminal control codes.
 const label = (text: string) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").slice(0, 160)
 const summary = (items: string[]) => `${items.length}${items.length ? ` (${items.slice(0, 2).map(label).join(", ")}${items.length > 2 ? ", …" : ""})` : ""}`
-const localTime = (value: string | number) => {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
-  }).formatToParts(new Date(value))
-  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)!.value
-  return `${part("weekday")} ${part("month")} ${part("day")}, ${part("hour")}:${part("minute")} ${part("dayPeriod")}`
-}
-export function restoreWarning(record: { number: number; utcTime: string; commitSha: string }, diff: RestoreDiff): string {
+/** One line for each own table of the site with other rows. Never a value of a row. */
+export const ownTableLines = ({ tables }: RestoreDiff, own: readonly string[]) => own.flatMap((name) => {
+  const { added, changed, removed } = tables[name] ?? { added: 0, changed: 0, removed: 0 }
+  return added || changed || removed ? [`  Your table ${name}: ${added} added, ${changed} changed, ${removed} removed`] : []
+})
+export function restoreWarning(record: { number: number; utcTime: string; commitSha: string }, diff: RestoreDiff, own: readonly string[] = []): string {
   const content = diff.hasChanges ? [
-    "Restoring will remove or undo this content, which is newer than that push:",
+    "Restoring will remove or undo this content, which is newer than that version:",
     `  Pages added: ${summary(diff.pagesAdded)}`,
     `  Pages changed since then (their changes will be lost): ${summary(diff.pagesChanged)}`,
     `  Contact messages: ${diff.messages}${diff.newestMessage === null ? "" : ` (newest ${localTime(diff.newestMessage)})`}`,
     `  Images: ${summary(diff.images)}`,
-  ].join("\n") : "Nothing was added or changed since that push."
+    ...ownTableLines(diff, own),
+    "  Everything else that you changed in the admin since then also goes back, such as menus and settings.",
+  ].join("\n") : "Nothing was added or changed since that version."
   return [
-    `Restore code and data to push ${record.number} (${localTime(record.utcTime)}, commit ${record.commitSha.slice(0, 7)})?`,
+    `Restore the code and data of the ${versionName(record)}, commit ${record.commitSha.slice(0, 7)}?`,
     "", content, "",
-    "Sign-in: the password from that push comes back. If you changed it since then, sign in with the old one.", "",
+    "Sign-in: the password from that version comes back. If you changed it since then, sign in with the old one.",
+    PAUSE_TEXT.before, "",
     ...(diff.hasChanges ? ["  d  Download them first: save a full backup now, show where it is, then stop"] : []),
     "  r  Restore anyway", "  c  Cancel", "",
   ].join("\n")

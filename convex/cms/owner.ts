@@ -106,7 +106,7 @@ export const getOwnerClaimAvailability = query({
     const claimHash = await configuredOwnerClaimHash()
     // Only a fresh installation can create the owner: a rotated code with an
     // owner already present is no longer a recovery path here (ADR-0056 rule
-    // 4 moves recovery to a one-time link in B1b).
+    // 4 moves recovery to a one-time link).
     return {
       available:
         claimHash !== null &&

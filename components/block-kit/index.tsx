@@ -42,6 +42,7 @@ import { isSystemIconName } from "@/convex/lib/blocks/iconNames"
 import { HeadingSlot, TITLE_STYLE } from "./heading-slot"
 export { HeadingSlot } from "./heading-slot"
 export { Accordion, type AccordionRow } from "./accordion"
+export { formatSiteDate } from "@/lib/i18n/site-date"
 
 type StampProps = {
   "data-tweak-loc"?: string

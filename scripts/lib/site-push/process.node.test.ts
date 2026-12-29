@@ -40,6 +40,12 @@ test("exports inherit a private umask and child output is captured, never replay
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+test("the long answer of convex function-spec stays whole", async () => {
+  const answer = "process.stdout.write(JSON.stringify({ url: 1, functions: Array(6e6).fill(0) }))"
+  const { stdout } = await runCommand(process.execPath, ["-e", answer], { cwd: process.cwd(), env: { NODE_ENV: "test" } })
+  expect(JSON.parse(stdout).url).toBe(1)
+})
+
 test("a failed child exposes only the step and exit, never its output", async () => {
   const options = { cwd: process.cwd(), env: { NODE_ENV: "test" as const } }
   await expect(checkedCommand(async () => ({ code: 1, stdout: "private fixture output" }), "Backup", "fixture", [], options))
@@ -58,13 +64,31 @@ test.each([
   { name: "characters outside the diagnostic filter", key: "cms-pageid:fr:équipe?draft=1#intro &more\n", label: "cms-pageid:fr:équipe_draft_1_intro__more_" },
 ])("the strict-build read key $name and instruction reach the owner without raw provider errors", async ({ key, label }) => {
   const instruction = strictPushBuildReadError(key, new Error("private provider failure")).message
-  expect(instruction).toBe(`Push build could not read ${label}. Push in two steps: first push the new backend function without using it in pages, then push the pages that use it.`)
+  expect(instruction).toBe(`The build could not read ${label} from the live site. Put your site online in two steps: first with the new backend function but without a page that uses it, then with the pages that use it.`)
   const options = { cwd: process.cwd(), env: { NODE_ENV: "test" as const } }
   const args = ["-e", "process.stderr.write('private fixture before\\n' + process.argv[1] + '\\nprivate fixture after'); process.exitCode = 1", instruction]
   const result = await runCommand(process.execPath, args, options)
   expect(result.diagnostic).toBe(instruction)
   await expect(checkedCommand(async () => result, "Build", "fixture", [], options))
     .rejects.toThrow(`Build failed (exit 1). ${instruction}`)
+})
+
+const place = "\n    at site/blocks/price-list/renderer.tsx:11"
+const log = (sentence: string) => `${sentence} Error: No mark for Vera's order\n    at ad (components/ui/badge.tsx:4:2)\n    at x (site/blocks/price-list/renderer.tsx:11:38)\n    at y (site/blocks/price-list/renderer.tsx:30:1)\n`
+const onPrices = 'The block "price-list" on the page /en/prices is not shown, because it has an error.'
+test.each([
+  { name: "a block on two pages, one of them twice", code: 0, stderr: log(onPrices) + log(onPrices) + log(onPrices.replace("/en/prices", "/fr/équipe")), names: [onPrices + place, onPrices.replace("/en/prices", "/fr/équipe") + place] },
+  { name: "the footer", code: 0, stderr: "The footer of the site is not shown, because it has an error. Error: Vera's order\n    at a (site/footer/index.tsx:7:3)\n", names: ["The footer of the site is not shown, because it has an error.\n    at site/footer/index.tsx:7"] },
+  { name: "a block that fails for every value", code: 1, stderr: "Block field coverage unverified: site/blocks/price-list/renderer.tsx (block price-list, presentation default) could not render.\n  Vera's order\n", names: ['The block "price-list" is not shown, because it has an error.'] },
+])("a page build without $name stops and names it, never the message of the error", async ({ code, stderr, names }) => {
+  const options = { cwd: process.cwd(), env: { NODE_ENV: "test" as const } }
+  const args = (text: string) => ["-e", "process.stderr.write(process.argv[1]); process.exitCode = Number(process.argv[2])", text]
+  const stop = (text: string, exit: number) => checkedCommand(runCommand, "Build", process.execPath, [...args(text), String(exit)], options).then(() => "", (error: Error) => error.message)
+  const message = await stop(stderr, code)
+  expect(message.split("\nThe live site was not changed.")[0]).toBe(["The new pages have an error.", ...names].join("\n"))
+  // `convex deploy` passes on what our build script prints: site:prod reads the same names in it.
+  expect(await stop(`The build of your pages failed: ${message}\n`, 1)).toBe(message)
+  expect(message).not.toContain("Vera")
 })
 
 // Assert our environment adapter only; Next/Vercel's dotenv loading is upstream.

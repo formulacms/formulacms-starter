@@ -1,6 +1,6 @@
 /**
  * Shared TypeScript/TSX reading helpers for the design-system workspace
- * (Plan 033 Phase 0, ADR-0046).
+ * (ADR-0046).
  *
  * Both the inventory and the styling-system classifier need the same three
  * facts out of React source — what it imports, which class tokens it writes

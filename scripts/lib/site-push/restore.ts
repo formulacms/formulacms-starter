@@ -1,19 +1,23 @@
 import { unlinkSync } from "node:fs"
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, rename, rmdir, unlink, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
+import { setTimeout } from "node:timers/promises"
 import { readPlace } from "../../../lib/place"
 import { LIBRARY_BLOCK_MANIFEST, SITE_BLOCK_MANIFEST } from "../../../lib/site/list-source"
+import { tableOfFile } from "../../../lib/site/own-tables"
 import { assertBlocksInstalled, failureLine, parseBlockList } from "./block-uses"
 import { checkedCommand, pageBuildEnvironment, runCommand, type CommandRunner } from "./process"
 import { deploymentUrl, readVercelProject, type PushOptions } from "./push"
-import { PushStore, readKeepBackups, RESTORE_PENDING, type PushRecord, type StepResult } from "./store"
+import { PushStore, readKeepBackups, RESTORE_PENDING, versionName, type PushRecord, type StepResult } from "./store"
 import { assertPushIdentity, convexSelector, readBackendIdentity, selectPushTarget } from "./target"
-import { diffBackups, readBackup, restoreWarning } from "./zip"
+import { diffBackups, ownTableLines, readBackup, restoreWarning, type BackupTables } from "./zip"
 import { schemaValidation } from "./schema"
+import { assertPaused, PAUSE_TEXT, pausedServer } from "./pause"
 import { readMarker, removeMarker, writeMarker, type RestoreMarker } from "./marker"
 import { checkPages, PageCheckError, type PageCheckOptions } from "./checks"
 
 export const RESTORE_INTERRUPTED = "The backend may still be working. Run `pnpm site:restore` to finish the restore or undo it."
+type SiteCode = Record<"sha" | "path" | "schema" | "off" | "on" | "server" | "paused", string>
 const reportedFailures = new WeakSet<Error>()
 
 export function reportRestoreFailure(error: unknown, print: (line: string) => void = console.error): void {
@@ -26,6 +30,7 @@ export type RestoreOptions = PushOptions & {
   number?: number
   choose: (question: string) => Promise<string>
   pageChecks?: (options: PageCheckOptions) => Promise<void>
+  pauseCheck?: (backendUrl: string) => Promise<void>
   signals?: Pick<NodeJS.Process, "on" | "removeListener">
 }
 export type RestoreResult = { outcome: "restored" | "undone" | "cancelled" | "downloaded"; record?: PushRecord }
@@ -33,7 +38,7 @@ export type RestoreResult = { outcome: "restored" | "undone" | "cancelled" | "do
 export function parseRestoreArgs(args: string[]): number | undefined {
   if (!args.length) return undefined
   if (args.length !== 1 || !/^[1-9][0-9]*$/.test(args[0]) || !Number.isSafeInteger(Number(args[0]))) {
-    throw new Error("Usage: pnpm site:restore [<push number>]")
+    throw new Error("Usage: pnpm site:restore [<number of a version>]")
   }
   return Number(args[0])
 }
@@ -50,15 +55,24 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
   }
   const env: NodeJS.ProcessEnv = { ...options.env, FORMULACMS_PUSH_BUILD: "" }
   const run = (label: string, command: string, args: string[], cwd = root, privateFiles = false, childEnv = env) =>
-    checkedCommand(runner, label, command, args, { cwd, env: childEnv, privateFiles })
+    checkedCommand(runner, label, command, args, { cwd, env: childEnv, privateFiles, onFaults: (faults) => faults.forEach((fault) => print(fault)) })
   if (await run("Git status", "git", ["status", "--porcelain", "--untracked-files=all"])) {
-    throw new Error("The working tree has uncommitted changes. Commit them before running pnpm site:restore.")
+    throw new Error("Some changes are not saved in Git yet. Commit them, then run pnpm site:restore again.")
   }
   const vercelProjectId = await readVercelProject(root, env)
   const target = selectPushTarget(env)
-  const backend = readBackendIdentity(await run("Backend identity check", "pnpm", [
-    "exec", "convex", "function-spec", ...convexSelector(target, "function-spec"),
-  ]), target)
+  /** Only a question, so it is asked again: for some time after an import the backend can be too busy to answer. */
+  const identityOf = async (label: string, cwd: string, tries = 5): Promise<ReturnType<typeof readBackendIdentity>> => {
+    let answer: string
+    try { answer = await run(label, "pnpm", ["exec", "convex", "function-spec", ...convexSelector(target, "function-spec")], cwd) }
+    catch (error) {
+      if (tries === 1) throw error
+      await setTimeout(6000)
+      return identityOf(label, cwd, tries - 1)
+    }
+    return readBackendIdentity(answer, target)
+  }
+  const backend = await identityOf("Backend identity check", root)
   const store = await PushStore.create({ root, vercelProjectId, backend, home: options.home })
   // Kept outside backups/: listing and retention can never treat it as one.
   const comparisonPath = join(store.directory, "restore-comparison.tmp")
@@ -84,6 +98,7 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
     discardComparisonSync()
     if (marker && !interruptWarningPrinted) {
       interruptWarningPrinted = true
+      if (marker.backendState && marker.phase !== "opening") print(PAUSE_TEXT.unfinished)
       print(RESTORE_INTERRUPTED)
     }
   }
@@ -104,11 +119,12 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
     const chosen = chosenNumber === undefined
       ? records.findLast((row) => row.kind === "push" && row.steps.backend === "passed")
       : records.find((row) => row.number === chosenNumber && row.kind !== "backup" && row.steps.backend === "passed")
-    if (!chosen) throw new Error("That push record is not available. Nothing was restored.")
+    if (!chosen) throw new Error(`${chosenNumber === undefined ? "There is no version to restore yet."
+      : `There is no version with the number ${chosenNumber} that can be restored.`} Nothing was restored.`)
     const live = marker
       ? records.findLast((row) => row.kind !== "backup" && row.commitSha === marker!.liveCommitSha && row.steps.backend === "passed")
       : records.findLast((row) => row.kind !== "backup" && row.steps.backend === "passed")
-    if (!live) throw new Error("The code live before restore has no push record. Nothing was restored.")
+    if (!live) throw new Error("The code that was live before this restore is not in the list of your versions. Nothing was restored.")
     const keep = await readKeepBackups(root)
     const readZip = options.readZip ?? readBackup
     const pageChecks = options.pageChecks ?? checkPages
@@ -122,6 +138,8 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       privacy(backupPath, size)
       await store.retainBackups(keep, [chosen.backupPath, backupPath])
     }
+    let listed: BackupTables | undefined
+    let ownTables: string[] = []
     const saveBackup = async () => {
       const backupPath = store.newBackupPath()
       let size: number
@@ -131,14 +149,14 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
         size = await store.finishBackup(backupPath)
       } catch (error) { await store.discardIncompleteBackup(backupPath); throw error }
       await recordBackup(backupPath, size)
-      return { backupPath, size }
+      return backupPath
     }
 
     if (!marker) {
       await store.finishBackup(chosen.backupPath)
       // Read/validate the chosen layout before taking any new backup.
       const chosenTables = await readZip(chosen.backupPath)
-      // The code of that push comes back with its data, so today's list does not count.
+      // The code of that version comes back with its data, so today's list does not count.
       const siteList = await run("Block list lookup", "git", ["ls-tree", "--name-only", chosen.commitSha, SITE_BLOCK_MANIFEST])
       const list = await run("Block list lookup", "git", ["show", `${chosen.commitSha}:${siteList || LIBRARY_BLOCK_MANIFEST}`])
       assertBlocksInstalled("restore", chosenTables, parseBlockList(list))
@@ -146,12 +164,17 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       await run("Pre-restore backup", "pnpm", ["exec", "convex", "export", ...convexSelector(target, "export"),
         "--include-file-storage", "--path", comparisonPath], root, true)
       assertRunning()
-      if (!(await lstat(comparisonPath)).isFile()) throw new Error("A push record or backup must be a regular file, not a link.")
+      if (!(await lstat(comparisonPath)).isFile()) throw new Error("The list of your versions and each backup must be a file, not a link.")
       await chmod(comparisonPath, 0o600)
       const size = (await lstat(comparisonPath)).size
       if (!size) throw new Error("The backend export produced an empty backup.")
-      const diff = diffBackups(chosenTables, await readZip(comparisonPath))
-      print(restoreWarning(chosen, diff))
+      listed = await readZip(comparisonPath)
+      const diff = diffBackups(chosenTables, listed)
+      // The two versions can have other tables, and the rows of both are replaced.
+      const files = await Promise.all([chosen, live].map(({ commitSha }) =>
+        run("Table list lookup", "git", ["ls-tree", "--name-only", commitSha, "site/tables/"])))
+      ownTables = [...new Set(files.join("\n").split("\n").flatMap((path) => tableOfFile(basename(path.trim())) ?? []))].sort()
+      print(restoreWarning(chosen, diff, ownTables))
       const answer = (await options.choose(diff.hasChanges ? "Choose d, r or c [c]: " : "Choose r or c [c]: ")).trim().toLowerCase()
       assertRunning()
       if (answer === "d" && diff.hasChanges) {
@@ -161,29 +184,22 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
         return { outcome: "downloaded" }
       }
       if (answer !== "r") { print("Restore cancelled."); return { outcome: "cancelled" } }
-      // The warning may wait indefinitely. Only this post-confirmation export
-      // is recent enough to be the undo source.
-      const fresh = await saveBackup()
-      assertRunning()
       marker = {
-        chosenRecordNumber: chosen.number, freshBackupPath: fresh.backupPath, liveCommitSha: live.commitSha,
-        phase: "restoring", lastStep: "confirmed", worktrees: [],
-        backendState: { commitSha: live.commitSha, validation: "on" }, dataBackupPath: fresh.backupPath,
+        chosenRecordNumber: chosen.number, liveCommitSha: live.commitSha, phase: "restoring", lastStep: "confirmed", worktrees: [],
       }
       await writeMarker(store, marker, true)
     } else {
-      await store.finishBackup(marker.freshBackupPath)
+      if (marker.freshBackupPath) await store.finishBackup(marker.freshBackupPath)
       if (marker.phase === "restoring") await store.finishBackup(chosen.backupPath)
-      print(`Resuming the ${marker.phase === "undoing" ? "undo" : "restore"}.`)
+      print(`Resuming the ${marker.phase === "undoing" || marker.opens === "live" ? "undo" : "restore"}.`)
     }
     const state: RestoreMarker = marker
     const steps: Record<string, StepResult> = {}
-    let backendTouched = false
     const step = async <T>(name: string, work: () => Promise<T>): Promise<T> => {
       assertRunning()
       state.lastStep = name
       await writeMarker(store, state)
-      print(`${state.phase === "undoing" ? "Undo" : "Restore"}: ${name}…`)
+      print(`${state.phase === "undoing" || state.opens === "live" ? "Undo" : "Restore"}: ${name}…`)
       try {
         const result = await work()
         steps[`${state.phase}.${name}`] = "passed"
@@ -194,10 +210,10 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
         return result
       } catch (error) { steps[`${state.phase}.${name}`] = "failed"; throw error }
     }
+    let settingsPath: string | undefined
     const prepareSettings = async (path: string) => {
-      await run("Vercel settings", "vercel", ["pull", "--yes", "--environment=production"], path, true)
-      state.settingsPrepared = { checkoutPath: path, ready: true }
-      await writeMarker(store, state)
+      if (settingsPath !== path) await run("Vercel settings", "vercel", ["pull", "--yes", "--environment=production"], path, true)
+      settingsPath = path
     }
     const checkout = async (sha: string): Promise<string> => {
       const work = join(store.directory, "work")
@@ -215,73 +231,104 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       if (!(await lstat(join(path, ".vercel"))).isDirectory()) throw new Error("Checkout .vercel must be a real directory.")
       await copyFile(join(root, ".vercel/project.json"), join(path, ".vercel/project.json"))
       await chmod(join(path, ".vercel/project.json"), 0o600)
-      state.settingsPrepared = { checkoutPath: path, ready: false }
-      await writeMarker(store, state)
-      try { await prepareSettings(path) }
-      catch (error) {
-        assertRunning()
-        // Undo's backend target is supplied by the owner env and explicit flags.
-        // A hosting settings failure must not prevent recovering code and data.
-        if (state.phase !== "undoing") throw error
-      }
       return path
     }
     const verifyCheckoutTarget = async (path: string) => {
-      const actual = readBackendIdentity(await run("Checkout backend identity", "pnpm", [
-        "exec", "convex", "function-spec", ...convexSelector(target, "function-spec"),
-      ], path), target)
+      const actual = await identityOf("Checkout backend identity", path)
       assertPushIdentity({ backend: actual, vercelProjectId: await readVercelProject(path, env) }, chosen)
     }
-    const backendSequence = async (record: PushRecord, backup: string): Promise<string> => {
-      const path = await step("checkout", () => checkout(record.commitSha))
-      if (!(await lstat(join(path, "convex"))).isDirectory()) throw new Error("Checkout convex must be a real directory.")
-      const schemaPath = join(path, "convex/schema.ts")
-      if (!(await lstat(schemaPath)).isFile()) throw new Error("Checkout convex/schema.ts must be a regular file, not a link.")
-      const schema = await readFile(schemaPath, "utf8")
-      // Proof: typed ROOT tables only. Published payload text is checked by
-      // real page responses below. Component schema changes are NOT supported.
-      // https://docs.convex.dev/database/schemas#schemavalidation-boolean
-      const off = schemaValidation(schema, false)
-      const on = schemaValidation(schema, true)
-      await step("validation-off", async () => {
-        await verifyCheckoutTarget(path)
-        await writeFile(schemaPath, off)
-        backendTouched = true
-        state.backendState = { commitSha: record.commitSha, validation: "unknown" }
-        await writeMarker(store, state)
-        await run("Validation-off backend push", "pnpm", ["deploy:backend", ...convexSelector(target, "deploy"), "-y"], path)
-        state.backendState.validation = "off"
+    const codes = new Map<string, SiteCode>()
+    /** A temporary checkout with its changed files, all checked here: before the site is touched. */
+    const codeOf = async (sha: string): Promise<SiteCode> => {
+      const ready = codes.get(sha)
+      if (ready) return ready
+      const path = await step("checkout", () => checkout(sha))
+      const read = async (file: string) => {
+        if (!(await lstat(join(path, file))).isFile()) throw new Error(`Checkout ${file} must be a regular file, not a link.`)
+        return readFile(join(path, file), "utf8")
+      }
+      for (const folder of ["convex", "convex/_generated"]) {
+        if (!(await lstat(join(path, folder))).isDirectory()) throw new Error(`Checkout ${folder} must be a real directory.`)
+      }
+      const schema = await read("convex/schema.ts"), server = await read("convex/_generated/server.js")
+      const code: SiteCode = {
+        sha, path, schema, server, paused: pausedServer(server),
+        // Proof: typed ROOT tables only. Published payload text is checked by
+        // real page responses below. Component schema changes are NOT supported.
+        // https://docs.convex.dev/database/schemas#schemavalidation-boolean
+        // "on" also when an owner had validation disabled in the saved source.
+        off: schemaValidation(schema, false), on: schemaValidation(schema, true),
+      }
+      // Here only: right after an import a busy backend can miss this question,
+      // and that would undo a restore that went well.
+      await verifyCheckoutTarget(path)
+      codes.set(sha, code)
+      return code
+    }
+    const updateBackend = async (code: SiteCode, validation: "off" | "on", server: string, schema: string) => {
+      const write = async (server: string, schema: string) => {
+        await writeFile(join(code.path, "convex/_generated/server.js"), server)
+        await writeFile(join(code.path, "convex/schema.ts"), schema)
+      }
+      await write(server, schema)
+      state.backendState = { commitSha: code.sha, validation: "unknown" }
+      await writeMarker(store, state)
+      // Without codegen: Convex would write server.js again.
+      await run(`Update of the backend with validation ${validation}`, "pnpm",
+        ["deploy:backend", ...convexSelector(target, "deploy"), "-y", "--codegen", "disable"], code.path)
+      state.backendState.validation = validation
+      // The recorded source again, for the page build and the opening.
+      await write(code.server, code.schema)
+    }
+    /** Close, back up, replace, check. The live code closes: only it knows every block of today's content. */
+    const replaceContent = async (record: PushRecord) => {
+      const now = await codeOf(live.commitSha), next = await codeOf(record.commitSha)
+      // Hosting settings can be missing in an undo: only its pages need them.
+      if (state.phase === "restoring") await prepareSettings(next.path)
+      await step("close", async () => {
+        await updateBackend(now, "off", now.paused, now.off)
+        await (options.pauseCheck ?? assertPaused)(backend.url)
+        print(PAUSE_TEXT.closed)
       })
+      if (!state.freshBackupPath) await step("backup", async () => {
+        const backupPath = await saveBackup()
+        if (listed) {
+          const late = diffBackups(listed, await readZip(backupPath))
+          state.late = { pages: late.pagesAdded.length + late.pagesChanged.length, messages: late.messages, ownTables: ownTableLines(late, ownTables) }
+        }
+        state.freshBackupPath = backupPath
+      })
+      const backup = state.phase === "restoring" ? chosen.backupPath : state.freshBackupPath!
       await step("import", async () => {
-        state.dataBackupPath = undefined // An interrupted CLI does not cancel an import.
+        // An interrupted CLI does not cancel an import. Convex does imports one
+        // after the other, so the same import again also waits for the first.
+        state.importStarted = true
+        state.dataBackupPath = undefined
         await writeMarker(store, state)
         await run("Backup import", "pnpm", [
           "exec", "convex", "import", ...convexSelector(target, "import"), "--replace-all", "-y", backup,
-        ], path)
+        ], next.path)
         state.dataBackupPath = backup
       })
       await step("validation-on", async () => {
-        // Set true even if an owner had validation disabled in the saved source.
-        await writeFile(schemaPath, on)
-        await verifyCheckoutTarget(path)
-        await run("Validation-on backend push", "pnpm", ["deploy:backend", ...convexSelector(target, "deploy"), "-y"], path)
-        state.backendState = { commitSha: record.commitSha, validation: "on" }
-        // Preserve the recorded source for the page build and clean removal.
-        await writeFile(schemaPath, schema)
-        state.backendComplete = { phase: state.phase, checkoutPath: path }
-        await writeMarker(store, state)
+        await updateBackend(next, "on", next.paused, next.on)
+        state.backendComplete = true
       })
-      return path
     }
-    const pages = async (path: string): Promise<string> => {
+    const pages = async (record: PushRecord): Promise<void> => {
+      const { path } = await codeOf(record.commitSha)
       await step("pages-build", async () => {
-        if (state.settingsPrepared?.checkoutPath !== path || !state.settingsPrepared.ready) {
-          await prepareSettings(path)
-        }
+        await prepareSettings(path)
         const buildEnv = await pageBuildEnvironment(root, env, backend.url, path)
         await run("Page build", "vercel", ["build", "--prod", "--yes"], path, false, buildEnv)
       })
-      const url = deploymentUrl(await step("pages-deploy", () => run("Page deployment", "vercel", ["deploy", "--prebuilt", "--prod"], path)))
+      const url = deploymentUrl(await step("pages-deploy", async () => {
+        // Written first, and kept after a failure: Vercel can finish a deployment that got no answer here.
+        state.pagesOnline ??= "unknown"
+        await writeMarker(store, state)
+        return run("Page deployment", "vercel", ["deploy", "--prebuilt", "--prod"], path)
+      }))
+      state.pagesOnline = url
       await step("page-checks", async () => {
         try { await pageChecks({ backendUrl: backend.url, env, deploymentUrl: url }) }
         catch (error) {
@@ -293,17 +340,19 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
         state.failedPageCheck = undefined
         await writeMarker(store, state)
       })
-      return url
     }
-    const undo = async (): Promise<string> => {
+    /** Before an import can have started there is nothing to put back but code. */
+    const undo = async (error: unknown): Promise<void> => {
       assertRunning()
-      print("Restore did not pass. Undoing it with the pre-restore backup…")
+      print(error instanceof Error ? error.message : String(error))
+      print(`Restore did not pass. Undoing it${state.importStarted ? " with the pre-restore backup" : ""}…`)
+      state.failedPageCheck = undefined
+      if (!state.importStarted) { state.opens = "live"; return }
       state.phase = "undoing"
       state.backendComplete = undefined
-      state.failedPageCheck = undefined
       state.lastStep = "starting-undo"
       await writeMarker(store, state)
-      return backendSequence(live, state.freshBackupPath)
+      await replaceContent(live)
     }
     const removeCheckout = async (path: string) => {
       try { await lstat(path) } catch (error) {
@@ -318,52 +367,42 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       }
     }
     try {
-      let path: string
-      if (state.backendComplete) {
-        // Reuse the completed backend for pages. Only a failed check below can
-        // require the one-time undo over writes made since it finished.
-        path = state.backendComplete.checkoutPath
-        let exists = false
-        try { exists = (await lstat(path)).isDirectory() }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error }
-        if (!exists) {
-          path = await step("checkout", () => checkout(state.phase === "restoring" ? chosen.commitSha : live.commitSha))
-          state.backendComplete.checkoutPath = path
-          await writeMarker(store, state)
-        }
-      } else if (state.phase === "restoring") {
-        try { path = await backendSequence(chosen, chosen.backupPath) }
-        catch (error) {
+      if (state.phase === "restoring") {
+        try {
+          if (!state.backendComplete) await replaceContent(chosen)
+          await pages(chosen)
+        } catch (error) {
           assertRunning()
-          if (!backendTouched) throw error
-          // One undo, including an import failure; never clear tables or loop.
-          path = await undo()
+          if (!state.backendState) throw error
+          // Nothing was touched in this run, and an undo needs the same preparation.
+          if (state.importStarted && state.lastStep === "checkout") throw error
+          if (state.backendComplete) {
+            // The first failure of the pages stops, the same one again undoes.
+            const check = error instanceof PageCheckError ? error.check : state.lastStep
+            if (!(error instanceof PageCheckError && error.kind === "non-public") && !(resuming && state.failedPageCheck === check)) {
+              state.failedPageCheck = check
+              await writeMarker(store, state)
+              throw error
+            }
+          }
+          await undo(error)
         }
-      } else { path = await backendSequence(live, state.freshBackupPath) }
-      let url: string
-      try { url = await pages(path) }
-      catch (error) {
-        assertRunning()
-        if (state.phase !== "restoring" || state.lastStep !== "page-checks") throw error
-        const check = error instanceof PageCheckError ? error.check : "page-checks"
-        if ((error instanceof PageCheckError && error.kind === "non-public") ||
-          (resuming && state.failedPageCheck === check)) {
-          print(error instanceof Error ? error.message : String(error))
-          path = await undo()
-          // Outside the restoring catch: undo pages can stop, never undo again.
-          url = await pages(path)
-        } else {
-          state.failedPageCheck = check
-          await writeMarker(store, state)
-          throw error
-        }
-      }
-      const restored = state.phase === "restoring" ? chosen : live
+      } else if (state.phase === "undoing" && !state.backendComplete) await replaceContent(live)
+      // Outside the restoring catch: undo pages can stop, never undo again. Pages
+      // that never changed need nothing, so the site also opens without Vercel.
+      if (state.phase === "undoing" && state.pagesOnline) await pages(live)
+      // From here on the site can take new messages: going on only opens it.
+      state.opens ??= state.phase === "undoing" ? "live" : "chosen"
+      state.phase = "opening"
+      const opened = state.opens === "live" ? live : chosen
+      const code = await codeOf(opened.commitSha)
+      await step("open", () => updateBackend(code, "on", code.server, code.schema))
       const result = await step("record", async () => {
-        const record = await store.append({
-          kind: "restore", utcTime: new Date().toISOString(), commitSha: restored.commitSha, backend, vercelProjectId,
-          backupPath: state.phase === "restoring" ? chosen.backupPath : state.freshBackupPath,
-          deploymentUrl: url, steps: { ...steps, backend: "passed", pages: "passed", pageChecks: "passed" },
+        const record = state.opens === "live" && !state.importStarted ? undefined : await store.append({
+          kind: "restore", utcTime: new Date().toISOString(), commitSha: opened.commitSha, backend, vercelProjectId,
+          backupPath: state.opens === "chosen" ? chosen.backupPath : state.freshBackupPath!,
+          deploymentUrl: state.pagesOnline ?? live.deploymentUrl, steps: { ...steps, backend: "passed",
+            ...(state.pagesOnline ? { pages: "passed", pageChecks: "passed" } : { pages: live.steps.pages ?? "not_run" }) },
         })
         await removeMarker(store)
         completed = true
@@ -375,20 +414,27 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
         try { await removeCheckout(worktree) }
         catch { print(`Warning: temporary checkout left at ${worktree}.`) }
       }
-      try { await store.retainBackups(keep, [state.freshBackupPath, chosen.backupPath]) }
+      try { await store.retainBackups(keep, [state.freshBackupPath ?? chosen.backupPath, chosen.backupPath]) }
       catch { print(`Pre-restore backup: ${state.freshBackupPath}`) }
-      print(state.phase === "restoring" ? `Restore ${result.number} finished.` : "The restore was undone. The pre-restore code and data are back.")
-      return { outcome: state.phase === "restoring" ? "restored" : "undone", record: result }
+      if (result && state.opens === "chosen") {
+        print(`Restore finished. ${PAUSE_TEXT.finished(versionName(chosen))} This restore is saved as the ${versionName(result)}.`)
+        if (state.late && (state.late.pages || state.late.messages)) print(PAUSE_TEXT.late(state.late, state.freshBackupPath!))
+        if (state.late?.ownTables?.length) [PAUSE_TEXT.lateTables(state.freshBackupPath!), ...state.late.ownTables].forEach(print)
+        return { outcome: "restored", record: result }
+      }
+      print(result ? `The restore was undone. The pre-restore code and data are back. ${PAUSE_TEXT.undone} ${PAUSE_TEXT.signIn}`
+        : `The restore was undone. Your content was not replaced. ${PAUSE_TEXT.undone}`)
+      return { outcome: "undone", record: result }
     } catch (error) {
-      // A first-run preparation refusal has changed no backend. Do not strand
-      // the owner behind a marker that can only repeat that same refusal.
-      if (!interrupted && !resuming && !backendTouched) {
+      // A preparation refusal has changed no backend. Do not strand the owner
+      // behind a marker that can only repeat that same refusal.
+      if (!interrupted && !state.backendState) {
         await removeMarker(store)
         for (const path of state.worktrees) {
           try { await removeCheckout(path) }
           catch { print(`Warning: temporary checkout left at ${path}.`) }
         }
-        print("Restore stopped before changing the site. The pre-restore backup was kept.")
+        print("Restore stopped before changing the site.")
         throw error
       }
       if (interrupted) throw error
@@ -396,10 +442,11 @@ export async function restoreSite(options: RestoreOptions): Promise<RestoreResul
       reportRestoreFailure(failure, print)
       print(`Restore stopped at ${state.phase}: ${state.lastStep}.`)
       if (state.phase === "undoing") {
-        const code = state.backendState?.validation === "unknown" ? "unknown (a backend push did not finish)" : state.backendState?.commitSha ?? "unknown"
+        const code = state.backendState?.validation === "unknown" ? "unknown (an update of the backend did not finish)" : state.backendState?.commitSha ?? "unknown"
         print(`Undo did not finish. Last confirmed code: ${code}, schema validation ${state.backendState?.validation ?? "unknown"}; data = ${state.dataBackupPath ?? "unknown (an interrupted import may still be running)"}.`)
       } else print("The restore is not complete. The backend may still be working; pages may still show the previous code.")
-      print(`Pre-restore backup: ${state.freshBackupPath}`)
+      if (state.freshBackupPath) print(`Pre-restore backup: ${state.freshBackupPath}`)
+      if (state.phase !== "opening") print(PAUSE_TEXT.unfinished)
       print(state.phase === "undoing" && ["pages-build", "pages-deploy", "page-checks"].includes(state.lastStep)
         ? "Run `pnpm site:restore` to try the pages again."
         : "Run `pnpm site:restore` to finish it.")

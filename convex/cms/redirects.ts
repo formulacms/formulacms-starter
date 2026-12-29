@@ -268,7 +268,7 @@ const paginatedRedirectsValidator = v.object({
 })
 
 /**
- * Cursor-paginated admin redirects list (plan 023 Phase 4 #2) for
+ * Cursor-paginated admin redirects list for
  * `usePaginatedQuery`, sorted by source path via `by_fromPath`.
  */
 export const listPaginated = query({

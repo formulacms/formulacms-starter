@@ -1,3 +1,4 @@
+import en from "@/messages/admin/en.json"
 import { bannerType, formType } from "@/test-utils/screen-blocks"
 import { fixtureAsBlock, asFixtureCards, fixtureCardsType } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
@@ -376,7 +377,7 @@ describe("Save feedback lifetime", () => {
     vi.clearAllMocks()
   })
 
-  it("B137 live locale return skips recovery adoption without deleting the reload copy", () => {
+  it("live locale return skips recovery adoption without deleting the reload copy", () => {
     const live = new Set<Locale>()
     const hook = renderSaveHook({
       hasLiveLocaleBuffer: (locale) => live.has(locale),
@@ -402,7 +403,7 @@ describe("Save feedback lifetime", () => {
     expect(reload.result.current.recoveryDraft?.title).toBe(later.title)
   })
 
-  it("B137 an unanswered recovery offer survives a buffered locale round trip", () => {
+  it("an unanswered recovery offer survives a buffered locale round trip", () => {
     const base = { draftGeneration: 2, sharedDraftGeneration: 4, lifecycleGeneration: 3 }
     writeRecoveryDraft(pageId, {
       ...makeDraft({ title: "Unrestored stored copy" }),
@@ -2351,6 +2352,14 @@ describe("usePageSave (ADR-0041 Deploy 2 — staging seams)", () => {
     )
   })
 
+  it("says that the page was not published while the site is being restored", async () => {
+    const hook = renderSaveHook({
+      publishPage: vi.fn(async () => { throw new ConvexError({ code: "SITE_PAUSED" }) }),
+    })
+    await act(async () => { await hook.result.current.publish() })
+    expect(toast.error).toHaveBeenCalledWith(en.caughtErrors.sitePausedPublish)
+  })
+
   it.each([
     "constructor",
     "__proto__",
@@ -2705,8 +2714,8 @@ describe("stale publication action recovery", () => {
     vi.clearAllMocks()
   })
   const allowList: Record<string, string> = {
-    withdrawLocale: "B532",
-    restoreSnapshotAsDraft: "B533",
+    withdrawLocale: "a page that changed elsewhere: only a reload helps today",
+    restoreSnapshotAsDraft: "a page that changed elsewhere: only a reload helps today",
   }
   const unclassifiedStaleProducers = (producers: string[]) =>
     producers.filter((name) => name !== "publishLocale" && !Object.hasOwn(allowList, name))

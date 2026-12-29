@@ -13,7 +13,7 @@ if (PREVIEW_ENTRY_CASES.some(({ kind }) => kind === "contactForm")) {
   vi.doMock("./contact-form-client", () => ({ ContactFormClient: ({ slots }: { slots: { submitLabel: React.ReactNode } }) => <div data-public-contact-form="">{slots.submitLabel}</div> }))
 }
 
-describe("B178 public markup parity", () => {
+describe("public markup parity", () => {
   it("compares only the example blocks; an owner's own block of the same kind is left out", () => {
     // An owner copy of the Hero example has the same fields but no baseline.
     const withOwnerBlock = [...REGISTERED_BLOCK_TYPES, "hero-copy-01"]

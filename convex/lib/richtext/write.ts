@@ -5,6 +5,7 @@ import { contentTypeDefs } from "../contentTypes"
 import type { ContentTypeDescriptor } from "../contentTypes/types"
 import { writePageHeading } from "../contentTypes/pageHeading"
 import { type Block, type Primitive } from "../blocks"
+import type { StoredBlock } from "../blocks/keptFields"
 import { resolveFieldContract, type ResolvedFieldContract } from "./contracts"
 import { toFieldShape, type RemovedRichTextLink } from "./shape"
 import { validateLegacy, validateStrict } from "./strict"
@@ -343,7 +344,7 @@ export function writePrimitive(
   return converted.value
 }
 
-function writeBlockFields<T extends BlockStructure>(
+function writeBlockFields<T extends BlockStructure | StoredBlock>(
   block: T,
   locale = "",
   options: WriteOptions = {}
@@ -401,11 +402,11 @@ function writeBlockFields<T extends BlockStructure>(
   return { value, reports }
 }
 
-const writeAdmittedBlockFields: (
-  block: Block,
+const writeAdmittedBlockFields: <B extends Block | StoredBlock>(
+  block: B,
   locale?: string,
   options?: WriteOptions
-) => { value: Block; reports: TitleWriteReport[] } = writeBlockFields
+) => { value: B; reports: TitleWriteReport[] } = writeBlockFields
 
 export { writeAdmittedBlockFields as writeBlockFields }
 

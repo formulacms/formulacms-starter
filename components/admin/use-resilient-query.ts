@@ -31,7 +31,7 @@ export type ResilientQuery<Data> = {
 const readers = new Map<string, Set<(skip: boolean) => void>>()
 
 /**
- * `useQuery` that never throws during render (B162). A failed or timed-out
+ * `useQuery` that never throws during render. A failed or timed-out
  * query returns `error` instead, so only the part that reads it shows a local
  * error and the rest of the screen stays mounted.
  */
@@ -56,7 +56,7 @@ export function useResilientQuery<Query extends FunctionReference<"query">>(
   ) {
     setLastGood({ id, data: result.data })
   }
-  // B162 fix round 5: Try again renders once with "skip", then pending, then
+  // Try again renders once with "skip", then pending, then
   // the Convex client hands back the old error before the server answers. Only
   // data ends a failure, so the error (and its Try again) never leaves and
   // comes back while a retry runs.

@@ -1106,7 +1106,7 @@ describe("Pages list row Unpublish", () => {
   it.each([
     { menus: ["primary"], body: "La version anglaise reste publiée. Son lien est masqué du menu français." },
     { menus: [], body: "La version anglaise reste publiée." },
-  ])("names the French version, what stays published and the French menu ($menus.length menus) (B225)", async ({ menus, body }) => {
+  ])("names the French version, what stays published and the French menu ($menus.length menus)", async ({ menus, body }) => {
     liveMenus(menus)
     rows.push(bilingual())
     mount({ admin: "fr" })
@@ -1117,7 +1117,7 @@ describe("Pages list row Unpublish", () => {
     expect(dialog.querySelector('[data-slot="alert-dialog-description"]')).toHaveTextContent(new RegExp(`^${body}$`))
   })
 
-  it("lists every other published version (B225)", async () => {
+  it("lists every other published version", async () => {
     rows.push(
       page("about", [
         { locale: "en", state: "published", title: "About us", path: "/about" },
@@ -1135,7 +1135,7 @@ describe("Pages list row Unpublish", () => {
     expect(dialog).not.toHaveTextContent("menu")
   })
 
-  it("a one-language site keeps today's question and reads nothing (B225)", async () => {
+  it("a one-language site keeps today's question and reads nothing", async () => {
     liveMenus(["primary"])
     rows.push(about())
     mount({ config: { enabledLocales: ["en"] } })

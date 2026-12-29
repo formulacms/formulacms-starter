@@ -9,7 +9,7 @@ import { MODULE_PARTICIPATION_FAILED } from "@/lib/modules/containment"
 import { render } from "@/test-utils/admin-i18n"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
 
-// M01c-P5, client half (recovery design B5): the real Redirects route. A Convex
+// The client half: the real Redirects route. A Convex
 // hook call counts as a mounted reader or bound mutation.
 
 const mocks = vi.hoisted(() => ({
@@ -530,7 +530,7 @@ describe("admin Redirects route (M01c)", () => {
     }
   )
 
-  test("B399: delete asks in the shared confirm; Cancel keeps the redirect, Delete removes it", async () => {
+  test("delete asks in the shared confirm; Cancel keeps the redirect, Delete removes it", async () => {
     const browserConfirm = vi.spyOn(window, "confirm")
     mocks.status = { enabled: true }
     mocks.redirects = [

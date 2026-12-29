@@ -70,7 +70,7 @@ export interface DefaultModelCandidate {
  *   word) are not the tier's model.
  * The effort is the lowest the model declares at or above Low (owner: "mid
  * tier low", "cheapest low"); below Low only when it declares nothing at or
- * above Low, and None only when it is the only one (seat, review 10). A model
+ * above Low, and None only when it is the only one. A model
  * that declares none (Effort hidden) keeps `fallbackEffort`, as when the owner
  * picks it. No candidate: undefined; the card's Model stays empty and its line
  * says "Choose a model".

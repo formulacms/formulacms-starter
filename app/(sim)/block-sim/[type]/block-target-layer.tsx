@@ -2,8 +2,9 @@
 
 import { BORDER_AXES } from "@/lib/blocks/visual-tweak/map-target"
 import { givesBorder, spacingScopeAtWidth, type SpacingScreenSizes } from "@/lib/blocks/visual-tweak/responsive-spacing"
-import { borderProperties, isBorder } from "@/lib/blocks/visual-tweak/spacing-operation"
-import { UNSEEN } from "./colour-rows"
+import { borderProperties, isBorder, isRich } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { CLOSED_PART } from "./block-preview-frame"
+import { proseOf, UNSEEN } from "./colour-rows"
 import { gapAxesForElement } from "./gap-layout"
 import {
   currentSimBridge,
@@ -53,6 +54,13 @@ type Part = {
 const FIELD = "[data-tweak-path],[data-sim-field]"
 const fieldPath = (el: HTMLElement) => el.dataset.tweakPath ?? el.dataset.simField
 const visible = (el: Element) => el.getClientRects().length > 0
+
+/** The control that opens the closed part of the block at this place; never a link or a button that sends a form. */
+function closedControl(at: Element) {
+  const control = at.closest<HTMLElement>("a,button,summary,[role=tab],[aria-expanded]")
+  const sends = control instanceof HTMLButtonElement && control.form && control.type !== "button"
+  return control?.matches(CLOSED_PART) && !control.closest("a") && !sends ? control : null
+}
 
 type Fiber = { return: Fiber | null; alternate: Fiber | null; memoizedProps: Record<string, unknown> | null }
 /** The component tag in the code that put its mark on this element, one for each
@@ -204,6 +212,16 @@ const AXIS_STYLE_PROP: Record<string, string> = {
 }
 /** The unit of the saved class: spacing in rem, a font size in px, a line height none. */
 const AXIS_UNIT: Record<string, string> = { text: "px", leading: "" }
+/** The words of a formatted text are drawn anew when it opens for typing, so its draft is a rule and no inline
+ *  style. In the first layer an `!important` wins over a saved class with one. */
+const richRules = new Map<string, string>()
+let richStyle: HTMLStyleElement | undefined
+function drawRichRules() {
+  richStyle ??= document.createElement("style")
+  richStyle.textContent = `@layer theme { ${[...richRules.values()].join(" ")} }`
+  if (richRules.size) document.head.append(richStyle)
+  else richStyle.remove()
+}
 
 /** Every optimistic inline style this layer has applied (element → CSS props),
  *  so the batch reconcile can clear the previous batch before applying the next
@@ -229,8 +247,15 @@ function setAxisStyle(
   axis: string,
   valueRem: number
 ): boolean {
-  const cssProp = axisCssProp(axis)
+  const name = axis.replace("rich:", "")
+  const cssProp = axisCssProp(name)
   if (!cssProp) return false
+  if (isRich(axis)) {
+    const { tweakLoc } = el.dataset
+    richRules.set(`${axis} ${tweakLoc}`, `[data-tweak-loc=${JSON.stringify(tweakLoc)}] > .prose { ${cssProp}: ${valueRem}${AXIS_UNIT[name]} !important; }`)
+    drawRichRules()
+    return true
+  }
   el.style.setProperty(cssProp, isBorder(axis) ? `${valueRem * 16}px` : `${valueRem}${AXIS_UNIT[axis] ?? "rem"}`)
   const props = appliedStyles.get(el) ?? new Set<string>()
   props.add(cssProp)
@@ -246,6 +271,8 @@ function clearAppliedStyles(): void {
     for (const prop of props) el.style.removeProperty(prop)
   }
   appliedStyles.clear()
+  richRules.clear()
+  drawRichRules()
   for (const [el, tokens] of removedClassTokens)
     for (const token of tokens) el.classList.add(token)
   removedClassTokens.clear()
@@ -463,9 +490,15 @@ export function BlockTargetLayer({
       return part
     }
 
+    /** Whether this tag is the one of a formatted text of the kit, with words to change. */
+    function isFormatted(el: Element, tag: string, path: string) {
+      const contract = currentSimBridge(window)?.fields.find((field) => canonicalPath(field.path) === canonicalPath(path))?.contract
+      return tag === "RichText" && (contract === "basic" || contract === "full") && !!proseOf(el)
+    }
+
     // Font size and line height count on the element that carries the words: a
-    // title, a short text, a label. A box would change other parts, and a basic
-    // or full text is drawn in `.prose`, which sets its own sizes.
+    // title, a short text, a label. A box would change other parts. A basic or
+    // full text is drawn in a `.prose` inside its tag, which carries the words.
     function hasOwnText(el: HTMLElement, { tag, component }: TweakTargetMetadata, path: string) {
       if (component === "part" || (tag === "Buttons" && !component)) return false
       const own = canonicalPath(path)
@@ -473,7 +506,8 @@ export function BlockTargetLayer({
         .some(({ dataset }) => dataset.tweakLoc || canonicalPath(dataset.tweakPath ?? dataset.simField ?? "") !== own)
       if (holdsOthers) return false
       const contract = currentSimBridge(window)?.fields.find((field) => canonicalPath(field.path) === own)?.contract
-      if (contract) return contract !== "basic" && contract !== "full"
+      if (contract === "basic" || contract === "full") return isFormatted(el, tag, own)
+      if (contract) return true
       return [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())
     }
 
@@ -496,6 +530,9 @@ export function BlockTargetLayer({
       const textEl = words && locElement(words) === words && target.component !== "part" ? words : el
       const textTarget = targetFor(textEl.dataset.tweakLoc ?? "") ?? target
       const name = nameOf(resolved)
+      const rich = isFormatted(textEl, textTarget.tag, resolved.path)
+      const box = measured(el)
+      const inner = rich ? measureTarget(proseOf(textEl)!).metrics : undefined
       post({
         type,
         path: resolved.path,
@@ -510,9 +547,11 @@ export function BlockTargetLayer({
         twins: resolved.key === target.loc
           ? elementsForLoc(target.loc).filter((twin) => twin !== el && visible(twin)).map((twin) => measureTarget(twin).rect) : [],
         text: resolved.content?.text ?? "",
-        ...measured(el),
+        ...box,
+        rich,
         ownText: hasOwnText(textEl, target.component === "part" ? target : textTarget, resolved.path),
-        ...(textEl === el ? {} : { textPart: { ...textTarget, ...measured(textEl) } }),
+        ...(inner ? { textPart: { rich, metrics: { ...box.metrics, fontSize: inner.fontSize, lineHeight: inner.lineHeight } } }
+          : textEl === el ? {} : { textPart: { ...textTarget, ...measured(textEl) } }),
         parentLoc: above(resolved)?.path ?? null,
         gapAxes: gapAxesForElement(resolved.el, resolved.target, targetFor),
         ...resolved.target,
@@ -652,6 +691,18 @@ export function BlockTargetLayer({
       post({ type: "target-out" })
     }
 
+    /** The click that selected, once more for the part itself: it passes as in Preview. An open part stays open. */
+    function openPart(control: HTMLElement) {
+      if (!live || !closedControl(control)) return
+      const { dataset } = document.documentElement
+      const mode = dataset.simMode
+      dataset.simMode = "preview"
+      control.click()
+      if (mode) dataset.simMode = mode
+      else delete dataset.simMode
+      refreshSelection()
+    }
+
     function onClick(event: MouseEvent) {
       // The preview is a picker, not a live page. Make EVERY click inert up
       // front — before resolving a target — so a click on a link/button whose
@@ -662,17 +713,19 @@ export function BlockTargetLayer({
       // and stops the block's own click handlers from firing on a pick.
       if (document.documentElement.dataset.simMode === "preview") return
       if (event.target instanceof Element) {
-        const summary = event.target.closest("summary")
-        // Space writes a space in a text inside a `summary`, and on release the
-        // browser also clicks the summary (detail 0). Neither that click nor
-        // one that places the caret opens or closes the part.
-        if (
-          event.target.closest("[data-preview-inline-editor]") ||
-          (event.detail === 0 && summary?.querySelector("[data-preview-inline-editor]"))
-        ) {
-          if (summary) event.preventDefault()
+        const control = event.target.closest("summary,button")
+        // Space writes a space in a text inside a `summary` or a button, and on
+        // release the browser also clicks that control (detail 0). Neither that
+        // click nor one that places the caret opens or closes the part.
+        const typed = event.detail === 0 && control?.querySelector("[data-preview-inline-editor]")
+        if (typed || event.target.closest("[data-preview-inline-editor]")) {
+          if (control) event.preventDefault()
+          if (typed) event.stopPropagation()
           return
         }
+        // After this click, so that the editor of a clicked text opens first.
+        const closed = closedControl(event.target)
+        if (closed) setTimeout(openPart, 0, closed)
       }
       event.preventDefault()
       if (!(

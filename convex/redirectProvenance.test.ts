@@ -165,7 +165,7 @@ describe("cms.redirects provenance", () => {
       expect(redirectRuleOrigin(row!)).toBe("unresolved")
     }
 
-    // B77 withholds external destinations regardless of provenance; rows stay intact.
+    // The resolver withholds external destinations regardless of provenance; rows stay intact.
     await expect(
       t.query(api.cms.redirects.resolve, {
         languageVersion: 0,

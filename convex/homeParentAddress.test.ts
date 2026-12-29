@@ -10,7 +10,7 @@ import {
   serializeLocalePublicationCandidate,
 } from "./lib/publishing/localeCandidate"
 
-// B610. The Home page's address is "/". A page whose parent is the Home page
+// The Home page's address is "/". A page whose parent is the Home page
 // must get "/about", never "//about". Old code stored "//about" and the page
 // could not be reached. The tests cover first publish, a parent change, child
 // pages, a second language, the repair of rows that old code left, and the

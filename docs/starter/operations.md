@@ -1,27 +1,7 @@
 # formulacms Starter Operations
 
-This guide is the Phase 15 handoff for running, configuring, and upgrading the
-starter without private project context.
-
-> **Modular Community successor notice (2026-09-11):**
-> ADR-0053 (internal decision record) defines the
-> accepted fresh Community target as one durable owner with one fixed `admin`
-> role. Member, invitation, Editor/Viewer, role-policy, entitlement, and related
-> procedures below describe preserved pre-successor behavior; they are not
-> fresh Community operating instructions. R01/R03 must reconcile this guide
-> with the proven released artifact before customer use.
-
-> **Email successor notice (2026-09-21):**
-> ADR-0054 is the current email authority in the private source repository.
-> E01-E08 are source-integrated, the sole generated FormulaCMS starter
-> projection is locally verified, and the capabilities present in the
-> authorized Community owner application are runtime-verified. SDA01 retired
-> the obsolete Team artifact and recipe lock.
-> This does not prove inbox delivery, production-backend readiness, live
-> migration or cleanup, a published release, or production promotion. The
-> legacy database-stored SMTP setup is retired authority. SMTP returns only as
-> a registered provider whose values live in the Convex environment (see Email
-> Setup); stored SMTP rows and the old `SMTP_*` variables never activate it.
+This guide is for the person who runs the site: settings, email, owner recovery,
+backups and updates.
 
 ## Release Readiness Boundary
 
@@ -100,10 +80,14 @@ Release 0.5.9 also supports fresh installs only: the v0.5.8 to v0.5.9 hop is
 `unsupported`, and the checker refuses it
 with exit 1. Start a new site and a new Convex deployment from v0.5.9; do not
 merge or pull it into a 0.5.8 site or reuse that site’s backend.
+Release 0.5.10 also supports fresh installs only: the v0.5.9 to v0.5.10 hop is
+`unsupported`, and the checker refuses it
+with exit 1. Start a new site and a new Convex deployment from v0.5.10; do not
+merge or pull it into a 0.5.9 site or reuse that site’s backend.
 From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
 the major version. Per-hop transitions may be non-composable.
 
-`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8 and 0.5.9) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9 and 0.5.10) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
 The separate `starter.transitions.json` is the
 machine-readable authority for exact tagged source-to-target paths. Validate a
 named hop before merging it:
@@ -118,8 +102,7 @@ Use `node --import tsx`, not `pnpm exec tsx`. Under pnpm 11, `pnpm exec`
 first installs dependencies, which can start an install in the middle of a
 merge.
 
-During an upgrade, the content-type registry holds your entries and
-formulacms entries; follow the shared-registry rule in step 4 of the
+For your own content types during an upgrade, follow step 4 of the
 [Fork Upgrade Playbook](#fork-upgrade-playbook).
 
 ### What is and is not shipped for existing forks
@@ -129,7 +112,7 @@ formulacms entries; follow the shared-registry rule in step 4 of the
 | Fresh starter generation                                                   | Shipped for new projects. It creates a new artifact only.                                                                                        |
 | Engine fixes and compatible dependency changes                             | May be proposed through a reviewed manual fork upgrade after the target release declares its transition. They are never silently applied.        |
 | New presentation, Pages, media, and reference Block Types                  | New-install or optional adoption only. They do not enter existing forks automatically.                                                           |
-| Migrations and required administrator actions                              | Only part of a declared guided or breaking upgrade. Never run on deploy. A declared repeat-safe backfill may start by itself from a cron job or from a save, publish or purge after the push; its upgrade file names it. |
+| Migrations and required administrator actions                              | Only part of a declared guided or breaking upgrade. Never run on deploy. A declared repeat-safe backfill may start by itself from a cron job or from a save, publish or purge after the deploy; its upgrade file names it. |
 | Owner code, dependencies, integrations, content, assets, and configuration | Owner-controlled. formulacms never silently replaces them.                                                                                       |
 | Release tags and exact transition manifests                                | Shipped for declared Community hops. The manual workflow rehearses a clean fork and records evidence; it never deploys or updates an owner fork. |
 | Compatibility planner, PR generation, and automated integration            | Deferred. Unknown and skipped paths stop explicitly.                                                                                             |
@@ -422,44 +405,8 @@ Next.js environment and in Convex, and the two values must be equal. If you set 
 as a command argument. `pnpm check:preflight` fails when either side is
 missing or the values differ.
 
-For a fresh hosted site, first sign in to both CLIs and link the owner application's
-folder to its Vercel project. Use Vercel CLI 64.6.0 or later. After checking that
-Convex `--prod` selects that application's production deployment, run this block
-once from that folder in Bash or Zsh. It creates each secret once and sends the
-same value to the Next.js host and Convex over stdin. Values never become command
-arguments, files or terminal output; provider output is captured, including on
-failure. This follows the local setup's paired-secret convention.
-
-```bash
-node --input-type=module <<'NODE'
-import { randomBytes } from "node:crypto"
-import { spawnSync } from "node:child_process"
-
-for (const name of ["CONTACT_IP_PROOF_SECRET", "REVALIDATE_SECRET"]) {
-  const value = randomBytes(32).toString("hex")
-  const commands = [
-    ["pnpm", ["exec", "convex", "env", "set", name, "--prod"]],
-    ["vercel", ["env", "add", name, "--environment", "production", "--type", "secret", "--force", "--yes"]],
-  ]
-  for (const [command, args] of commands) {
-    const result = spawnSync(command, args, {
-      input: value,
-      stdio: ["pipe", "pipe", "pipe"],
-    })
-    if (result.error || result.status !== 0) {
-      throw new Error(`${command} failed setting ${name}; fix CLI access and rerun this whole block before deploying.`)
-    }
-  }
-}
-NODE
-```
-
-Use this only for initial hosted setup: rerunning replaces both production secrets.
-If a write fails, stop before deploying and rerun the whole block after fixing CLI
-access. Build/deploy the Next.js app after both writes succeed so its environment
-matches Convex. Keep an existing site's values unless deliberately rotating them.
-See [Vercel environment commands](https://vercel.com/docs/cli/env) and
-[Convex environment commands](https://docs.convex.dev/cli/overview#read-and-write-environment-variables).
+For a fresh hosted site, step 11 of [Put your site online](hosting.md#steps)
+makes both secrets and sends each one to Vercel and Convex.
 
 The owner setup code (`FORMULACMS_OWNER_CLAIM`) lives in Convex only. Never put
 it in a URL, a file or a command argument. Until the site has an owner,
@@ -568,67 +515,25 @@ visible page.
 
 ## Email Setup
 
-Fresh onboarding collects no provider, sender, credential, or test-email data
-and creates no email settings row. Absence resolves to the **Console fallback**.
-Console sends nothing, returns `not_configured`, and is not production-ready;
-it must not log recipients, subjects, bodies, URLs or tokens.
+[Email](../../README.md#email) in the README says how to set the values, turn a
+provider on and send the test. This part adds what else is true.
 
-FormulaCMS owns the provider contract and build-time static registry:
-
-- a **bundled provider** ships in the official starter; today these are SMTP
-  and Resend, listed in that order;
-- a **registered provider** has reviewed metadata, server factory, typed non-
-  secret configuration, readiness instructions, and contract tests in the
-  current application build; and
-- exactly one registered provider may be the **active provider** for real
-  delivery.
-
-For the bundled SMTP adapter, place `EMAIL_SMTP_HOST`, `EMAIL_SMTP_USER` and
-`EMAIL_SMTP_PASSWORD` (and, optionally, `EMAIL_SMTP_PORT`) only in the Convex
-deployment environment. Never enter them in Settings, persist them in Convex,
-or return any part of them to the browser. The server reports only each
-variable's name and whether it is present. For the bundled Resend adapter, do
-the same with `RESEND_API_KEY`:
-
-```bash
-npx convex env set EMAIL_SMTP_HOST
-npx convex env set EMAIL_SMTP_USER
-npx convex env set EMAIL_SMTP_PASSWORD
-npx convex env set RESEND_API_KEY
-```
-
-Each command reads the value from its interactive input. After the server
-reports the values as detected, set the sender identity
-in Settings -> Email, check the configuration, enable a provider and send the
-owner-restricted test. The provider becomes active when the mail server accepts
-the test. Changing the sender makes an active provider inactive until a new
-test is accepted. Enabling another provider turns email off until that
-provider passes its own test. Readiness is checked before every send; it means
-the variables are present, not that the credentials work.
-
-SMTP is always encrypted. Port 465 (the default) uses TLS from the first byte;
-any other port must upgrade with STARTTLS and is refused otherwise. The server
-certificate must be publicly trusted and match the host name. FormulaCMS never
-turns certificate checks off. A failed SMTP send carries one of five bounded
-reasons, decided from typed error fields and never from server text: sign-in
-refused, could not connect, could not make a secure connection, sender
-refused, or message refused. Supported limits: one message per send, one
-sender identity, one active provider. Not supported: OAuth sign-in, connection
-pools, delivery webhooks, servers that need no sign-in, and self-signed or
-mismatched certificates.
-
-Configure the sending domain according to the registered provider's reviewed
-instructions. SPF, DKIM, DMARC, or other required records are provider-specific
-and are not inferred by FormulaCMS. A provider-accepted test is not final inbox
-delivery.
-
-In Settings -> Email, the owner enables a registered provider with its
-checkbox. **More providers** lists other services and opens developer
-documentation for registering an OpenCore-supported adapter or private
-implementation through reviewed application code, tests, and a release. It
-does not download packages, change schema, mutate the running application, or
-promise that FormulaCMS will bundle the provider. The retired database-stored
-SMTP setup is not a fallback.
+- Setup asks nothing about email. Until a provider is active, the **Console
+  fallback** is in use: it sends nothing and returns `not_configured`. It never
+  logs recipients, subjects, bodies, URLs or tokens.
+- One provider is active at a time. Each message is sent on its own, with one
+  sender.
+- The values live only in the Convex environment. The admin shows the name of
+  each variable and whether it is there, never the value.
+- "Ready" means that the variables are there, not that the credentials work.
+  formulacms checks this before every send.
+- When you change the sender, an active provider becomes inactive until a new
+  test is accepted.
+- formulacms never turns certificate checks off. A failed SMTP send has one of
+  five reasons: sign-in refused, could not connect, could not make a secure
+  connection, sender refused, or message refused.
+- **More providers** only lists other services and links to this guide. It
+  installs nothing.
 
 ### Register another email provider
 
@@ -808,21 +713,21 @@ git switch -c upgrade/<version>
 | Engine paths                 | Prefer upstream. Conflicts here usually mean the release needs a migration note.                      |
 | Starter paths                | Three-way merge deliberately; preserve starter rendering behavior unless release notes say otherwise. |
 | Client paths                 | Preserve the fork. On a conflict, keep yours; review upstream changes that merged without a conflict. |
-| Shared content-type registry | Keep both sides' entries, then regenerate. Never take the whole file from one side.                   |
+| List of content types        | Keep your entries, then run `pnpm content-types:sync`. See below.                                     |
 
-The content-type registry is shared: it holds entries from formulacms and
-from you. The rule "Engine paths: prefer upstream" does not apply to it. The
-registry is the manifest
-`convex/lib/contentTypes/content-types.manifest.json` and the files generated
-from it: `convex/schema.ts`, `convex/lib/contentTypes/index.ts`,
-`convex/lib/contentTypes/inputShapes.ts`,
-`convex/lib/contentTypes/starterSelection.ts`, `convex/lib/pages/types.ts`
-and `components/content-types/index.ts`. On a conflict in the manifest, keep
-the entries from both sides. Do not edit the generated files by hand. Run
-`pnpm content-types:sync` to regenerate them, then run
-`pnpm content-types:sync --check` and the checks in step 7. If you take the
-starter's manifest, regeneration deletes your own content types without an
-error. Every other engine path keeps the rule "prefer upstream".
+The list of your content types is `site/content-types.manifest.json`. It is
+yours: on a conflict, keep your entries. If you take the list of the starter
+instead, the next step removes your own content types without an error.
+`pnpm content-types:sync` writes six files from the list:
+`convex/lib/contentTypes/registry.generated.ts`,
+`convex/lib/pages/pageTypes.generated.ts`,
+`convex/lib/contentTypes/schemaArms.generated.ts`,
+`convex/lib/contentTypes/inputShapes.generated.ts`,
+`convex/lib/contentTypes/starterSelection.generated.ts` and
+`components/content-types/renderers.generated.ts`. Do not edit them or merge
+them by hand. Run `pnpm content-types:sync`, then
+`pnpm content-types:sync --check` and the checks in step 7. For every other
+engine path, prefer upstream.
 
 5. Record fork applicability separately as `clean`, `compatible divergence`,
    `manual integration`, or `blocked`. A customized fork can require manual
@@ -848,27 +753,8 @@ Check your blocks, parts and words with `pnpm typecheck`, `pnpm lint` and
 `pnpm check:tokens` lists the colour pairs of your site that are hard to read and
 stops only for the admin colours of formulacms.
 
-Run the browser services in one terminal. Bind the production server to
-`localhost` so the local serving origin matches Next's loopback URL handling:
-
-```bash
-pnpm exec playwright install chromium
-pnpm exec convex dev --tail-logs disable --start "pnpm exec next start --hostname localhost -p 3001"
-```
-
-Install Chromium once for the Playwright version pinned in the project before a
-browser gate. `pnpm check:preflight` reports the same command when its managed
-Chromium executable is missing; package installation intentionally does not
-download a platform-specific browser.
-
-Then run the browser checks in another terminal:
-
-```bash
-pnpm check:public
-PUBLIC_BASE_URL=http://localhost:3001 pnpm check:e2e
-```
-
-`PUBLIC_BASE_URL` is the local server under test.
+For the checks in a browser, see [Browser checks](../../README.md#browser-checks)
+in the README.
 
 The credential-free production routing regression exercises the real proxy in
 a temporary fixture with fixed EN/FR data and no Convex or environment-file
@@ -883,18 +769,8 @@ the loopback-origin behavior of the installed Next version; it is not a
 permanent assertion that every future Next version must fail that bind.
 See [Next.js #94745](https://github.com/vercel/next.js/issues/94745).
 
-The local image allowlist is built from `NEXT_PUBLIC_CONVEX_URL` at build time, so rebuild after changing the local Convex port.
-
-For browser checks, leave out `-H` or use `-H localhost`, and point a reverse
-proxy at `localhost:PORT`; do not bind `next start` or `next dev` to
-`127.0.0.1`, another `127.x` address or `[::1]`. Remove this note once a Next.js
-release includes [#95917](https://github.com/vercel/next.js/pull/95917).
-
-`convex dev --once` is enough to initialize a disposable deployment,
-but browser verification needs the local Convex HTTP endpoints to stay alive.
-
-8. Run the manual browser backstop from the implementation plan before tagging
-   the upgraded fork.
+8. Open the site and the admin in a browser and look at them before you merge
+   the upgrade branch.
 
 ## Development performance baseline
 

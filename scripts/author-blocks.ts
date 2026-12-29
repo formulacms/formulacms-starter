@@ -55,7 +55,7 @@ rollback. These shared source changes affect usages resolving this renderer,
 including already published Pages when the source is installed. Type-reference
 counts do not establish how many renderings use it; alternative designs can
 resolve another renderer. Arbitrary renderer code is outside these commands.
-After a source change, recompile or push to the same local development backend
+After a source change, recompile or update the same local development backend
 before another command. Current contract equality remains a command precondition.
 Archive and reactivate change the blocks manifest and wait up to 30 seconds
 until the running Convex dev process has the change. Otherwise the files go back.

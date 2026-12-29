@@ -22,17 +22,20 @@ import type { Doc } from "../_generated/dataModel"
 import { api, internal } from "../_generated/api"
 import { eraseContactEmailEvents, getEmailSendBlockReason, queueFormulaCmsEmail } from "../email"
 import { emailDeliveryFailureReasonValidator, type QueuedEmailMessage } from "../lib/email/delivery"
+import { namedFields } from "../lib/namedFields"
 import { requireInstallationOwner } from "../lib/access/policy"
 import { CONTACT_UNVERIFIED_ADDRESS, verifyContactIpProof } from "../lib/contactIpProof"
 import { limitContactSubmission } from "../lib/rateLimits"
 import { readModuleState, resolveOptionalModuleGuardState, requireOwnerAndOptionalModule } from "../lib/modules/state"
 import { SCHEMA_VERSION } from "../lib/versions"
+import { formatSiteDate } from "../../lib/i18n/site-date"
 import * as z from "zod"
 import { NoOp } from "convex-helpers/server/customFunctions"
 import { zCustomMutation, zid } from "convex-helpers/server/zod4"
 import {
   contactFormSchema,
   contactFormIdSchema,
+  CONTACT_FIELDS,
   contactPayloadSchema,
 } from "../../lib/forms/contact"
 import { contactPayloadValidator } from "../lib/formPayloads"
@@ -88,7 +91,7 @@ async function contactNotificationMessage(
   submission: ContactNotification,
   to: string
 ): Promise<QueuedEmailMessage> {
-  const { defaultLocale } = await ctx.runQuery(api.cms.settings.getSiteConfig, {})
+  const { defaultLocale, timezone } = await ctx.runQuery(api.cms.settings.getSiteConfig, {})
   const copy = CONTACT_NOTIFICATION_COPY[defaultLocale.toLowerCase()] ?? CONTACT_NOTIFICATION_COPY.en!
   const { name, email, message } = submission.payload
   const path = publicPathForSubmission(submission.sourcePath, submission.sourceLocale, defaultLocale)
@@ -98,7 +101,7 @@ async function contactNotificationMessage(
     subject: copy.subject.replace("{name}", () => name).replace(/[\r\n]+/g, " "),
     text: [
       `${copy.from} ${name} <${email}>`,
-      `${copy.at} ${new Date(submission.createdAt).toISOString()}`,
+      `${copy.at} ${formatSiteDate(new Date(submission.createdAt).toISOString(), { locale: defaultLocale, timeZone: timezone })}`,
       `${copy.page} ${path ?? copy.unknown}`,
       `${copy.locale} ${submission.sourceLocale ?? copy.unknown}`,
       "", copy.message, message, "", `— ${copy.id} ${submission._id}`,
@@ -195,6 +198,15 @@ export const submitContact = zodMutation({
       return { ok: false, throttled: true, kind: "throttled" as const, retryAfter: limit.retryAfter }
     }
 
+    // A visitor whose connection drops before the answer sends the same text
+    // again: it is stored once. The newest entries of one hour are enough for that.
+    const recent = await ctx.db.query("formSubmissions")
+      .withIndex("by_senderEmail", (q) => q.eq("senderEmail", email.toLowerCase()).gt("_creationTime", now - 60 * 60_000))
+      .order("desc").take(20)
+    const same = recent.find((row) => row.form === args.form &&
+      CONTACT_FIELDS.every((field) => row.payload[field.name] === payload[field.name]))
+    if (same) return { ok: true, throttled: false, submissionId: same._id }
+
     // 6. Persist as pending.
     const submissionId = await ctx.db.insert("formSubmissions", {
       form: args.form,
@@ -211,7 +223,7 @@ export const submitContact = zodMutation({
       createdAt: now,
     })
 
-    // Outbound webhook (plan 023 Phase 4 #7) — accepted (non-throttled)
+    // Outbound webhook — accepted (non-throttled)
     // submissions only, independent of whether email notify is configured.
 
     // 7. Keep sender and recipient authority separate. Delivery must be active,
@@ -300,7 +312,7 @@ export const listForAdmin = query({
         .withIndex("by_notifyStatus", (q) => q.eq("notifyStatus", "failed"))
         .order("desc")
         .take(limit)
-      return rows
+      return rows.map((r) => namedFields(submissionRowValidator, r))
     }
 
     const rows = await ctx.db
@@ -313,7 +325,7 @@ export const listForAdmin = query({
       status === "unread"
         ? rows.filter((r) => r.readAt === undefined).slice(0, limit)
         : rows
-    return filtered
+    return filtered.map((r) => namedFields(submissionRowValidator, r))
   },
 })
 
@@ -328,7 +340,7 @@ const paginatedSubmissionsValidator = v.object({
 })
 
 /**
- * Cursor-paginated inbox (plan 023 Phase 4 #2) for `usePaginatedQuery`,
+ * Cursor-paginated inbox for `usePaginatedQuery`,
  * newest first. The "unread" filter is applied per page of results (pages
  * may come back short — the cursor still advances correctly).
  */
@@ -344,22 +356,20 @@ export const listForAdminPaginated = query({
     await requireOwnerAndOptionalModule(ctx, "inbox")
     const status = args.status ?? "all"
 
-    if (status === "failed") {
-      return await ctx.db
-        .query("formSubmissions")
-        .withIndex("by_notifyStatus", (q) => q.eq("notifyStatus", "failed"))
-        .order("desc")
-        .paginate(args.paginationOpts)
-    }
-
-    const result = await ctx.db
-      .query("formSubmissions")
-      .withIndex("by_createdAt")
+    const rows = ctx.db.query("formSubmissions")
+    const result = await (
+      status === "failed"
+        ? rows.withIndex("by_notifyStatus", (q) => q.eq("notifyStatus", "failed"))
+        : rows.withIndex("by_createdAt")
+    )
       .order("desc")
       .paginate(args.paginationOpts)
-    return status === "unread"
-      ? { ...result, page: result.page.filter((r) => r.readAt === undefined) }
-      : result
+    return {
+      ...result,
+      page: result.page
+        .filter((r) => status !== "unread" || r.readAt === undefined)
+        .map((r) => namedFields(submissionRowValidator, r)),
+    }
   },
 })
 
@@ -371,7 +381,7 @@ export const getForAdmin = query({
   handler: async (ctx, args) => {
     await requireOwnerAndOptionalModule(ctx, "inbox")
     const row = await ctx.db.get("formSubmissions", args.id)
-    return row ?? null
+    return row && namedFields(submissionRowValidator, row)
   },
 })
 

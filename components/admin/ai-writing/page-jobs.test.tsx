@@ -54,7 +54,7 @@ vi.mock("convex/react", () => ({
         return [key, mocks.data[name]]
       })
     ),
-  // The status read goes through useResilientQuery (B162): an Error is
+  // The status read goes through useResilientQuery: an Error is
   // `status: "error"`, undefined and "skip" are pending.
   useQuery_experimental: ({ query, args }: { query: unknown; args: unknown }) => {
     if (args === "skip") return { status: "pending" }

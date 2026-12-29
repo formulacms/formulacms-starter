@@ -29,7 +29,7 @@ describe("typed block target entries", () => {
     )
   })
 
-  test("B770: the lines of a title do not join their words", () => {
+  test("the lines of a title do not join their words", () => {
     const heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 2 }, content: [
       { type: "text", text: "Fresh bread" }, { type: "hardBreak" }, { type: "text", text: "every day" },
     ] }] })

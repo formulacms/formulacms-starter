@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest"
+import { UnrecognizedActionError } from "next/dist/client/components/unrecognized-action-error"
 import { ContactFormClient } from "./contact-form-client"
 import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { CONTACT_EDITABLE_DEFAULTS } from "@/lib/forms/contact"
@@ -66,6 +67,21 @@ test("network refusal preserves the entered values and permits a retry", async (
   expect(submit).toHaveBeenCalledTimes(2)
 })
 
+
+test.each([
+  { fault: "the page is older than the site online", error: new UnrecognizedActionError("Server Action was not found"), locale: "en", sentence: "Your message could not be sent. Check your connection and try again. If that does not help, copy your message and reload the page." },
+  { fault: "there is no connection", error: new TypeError("Failed to fetch"), locale: "fr", sentence: "Votre message n’a pas pu être envoyé. Vérifiez votre connexion et réessayez. Si cela ne suffit pas, copiez votre message et rechargez la page." },
+])("the form and the text stay when $fault ($locale)", async ({ error, locale, sentence }) => {
+  const copy = { ...getPublicMessages(locale).contactForm, submitLabel: "Send" }
+  submit.mockRejectedValueOnce(error)
+  render(<ContactFormClient locale={locale} copy={copy} thankYouMessage="Thank you" publicPath="/contact" blockKey="one" />)
+  const values = [[copy.nameLabel, "Ada"], [copy.emailLabel, "ada@example.test"], [copy.messageLabel, "Please contact me soon."]]
+  for (const [label, value] of values) fireEvent.change(screen.getByLabelText(`${label} (${copy.required})`), { target: { value } })
+  fireEvent.click(screen.getByRole("button", { name: "Send" }))
+  expect(await screen.findByText(sentence)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole("status")).toHaveFocus())
+  for (const [label, value] of values) expect(screen.getByLabelText(`${label} (${copy.required})`)).toHaveValue(value)
+})
 
 test("server validation focuses the linked error summary", async () => {
   const copy = { ...getPublicMessages("en").contactForm, submitLabel: "Send" }

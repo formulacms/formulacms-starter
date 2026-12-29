@@ -9,8 +9,8 @@ import type {
   ToolbarSpacingAxis as SideAxis,
   ToolbarStatus,
 } from "./block-tweak-toolbar-types"
-import { SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
-export type ToolbarSpacingAxis = SideAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | ColourAxis | LineAxis
+import { SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+export type ToolbarSpacingAxis = SideAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis
 import {
   emitScopedSpacingUtility,
   operationGroup,

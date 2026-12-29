@@ -127,7 +127,7 @@ describe("icon() field kind (decided list 5; case 6)", () => {
   })
 
   test("2026-12-06: storage-optional icons and lists also require editorial content", () => {
-    const gaps = blockFieldGaps(ICON_CARD_DEF, iconCardBlock({ title: "T", badge: "", decoration: "" }))
+    const gaps = blockFieldGaps(ICON_CARD_DEF, iconCardBlock({ title: "T", badge: "", decoration: "" }), { optional: true })
     expect(gaps.map((g) => [g.code, g.path, g.kind])).toEqual([
       ["required_empty", "items", "list"],
       ["required_empty", "primary.badge", "icon"],
@@ -311,16 +311,16 @@ describe("save mutations keep main's rich-text call and add the icon check (guar
   }
 
   test.each(["saveLocaleDraft", "saveEditorDraft"])(
-    "%s calls validateBlocksRichText with its original single argument, before the stored row is read, and checks icons against the stored content",
+    "%s calls validateBlocksRichText with the fields of today only, and checks icons against the stored content",
     (name) => {
       const body = handler(name)
-      expect(body).toContain("validateBlocksRichText(incomingBlocks as readonly Block[])")
+      expect(body).toContain("validateBlocksRichText(currentBlocks(incomingBlocks))")
       expect(body.match(/validateBlocksRichText\(/g)).toHaveLength(1)
       const richText = body.indexOf("validateBlocksRichText(")
       const icons = body.indexOf("validateBlocksIcons(")
       expect(icons).toBeGreaterThan(body.indexOf("presentationWorkingContent("))
       expect(icons).toBeGreaterThan(richText)
-      expect(body).toMatch(/await validateBlocksIcons\(\s*ctx,\s*incomingBlocks as readonly Block\[\],\s*storedContentPreservation\(/)
+      expect(body).toMatch(/await validateBlocksIcons\(\s*ctx,\s*currentBlocks\(incomingBlocks\),\s*storedContentPreservation\(/)
     }
   )
 })

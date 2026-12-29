@@ -98,7 +98,7 @@ describe("private push records and backup retention", () => {
   test.each(["{", "null\n", '{"number":1}\n'])("refuses malformed records rather than overwriting them", async (source) => {
     const store = await createStore()
     await writeFile(store.recordsPath, source)
-    await expect(store.readRecords()).rejects.toThrow("record file is invalid")
+    await expect(store.readRecords()).rejects.toThrow("The list of your versions cannot be read")
     await expect(store.append(record(store.newBackupPath()))).rejects.toThrow()
     expect(await readFile(store.recordsPath, "utf8")).toBe(source)
   })
@@ -106,7 +106,7 @@ describe("private push records and backup retention", () => {
   test("refuses a broken record sequence", async () => {
     const store = await createStore()
     await writeFile(store.recordsPath, JSON.stringify({ ...record(store.newBackupPath()), number: 2 }) + "\n")
-    await expect(store.readRecords()).rejects.toThrow("invalid")
+    await expect(store.readRecords()).rejects.toThrow("cannot be read")
   })
 
   test("refuses symlinked folders, records and backups", async () => {
@@ -150,7 +150,7 @@ describe("private push records and backup retention", () => {
 test("reads only the named retention setting with a default of ten", async () => {
   expect(await readKeepBackups(root)).toBe(10)
   expect(parseKeepBackups({})).toBe(10)
-  await writeFile(join(root, "formulacms.push.json"), '{"keepBackups":3}')
+  await writeFile(join(root, "formulacms.versions.json"), '{"keepBackups":3}')
   expect(await readKeepBackups(root)).toBe(3)
 })
 

@@ -1,3 +1,6 @@
+import { currentBlocks, currentContent, refuseGoneChoices, savedBlocks } from "../lib/blocks/current"
+import { knownRemovals, openRemovals, withoutFields } from "../lib/blocks/removedFields"
+import type { StoredBlock } from "../lib/blocks/keptFields"
 import { assertRequiredBlockContent } from "../lib/blocks/requiredContent"
 import { refreshLocaleStateSummary } from "../lib/publishing/localeStateSummary"
 import {
@@ -62,6 +65,7 @@ import {
 import {
   currentSnapshotIndexFields,
   readAdminLocaleSource,
+  newPrivateFields,
   readFrozenSnapshotProjection,
   readHiddenTargetSnapshotProjection,
   readPublicationAuthority,
@@ -1220,7 +1224,7 @@ async function moveFrozenPublishedDescendant(
     updatedAt: publishedAt, publishedAt }
   await selectFrozenPublication(ctx, {
     arm: "frozen", page: move.page, pageState, localeState: state, locale: state.locale,
-    attribution: source.attribution, payload, snapshotSource,
+    attribution: source.attribution, payload, privateFields: frozen.privateFields, snapshotSource,
     sourceDraftGeneration: source.sourceDraftGeneration,
     sourceSharedDraftGeneration: source.sourceSharedDraftGeneration,
     resolver: { project, ancestryProject: project, deferDocumentTarget: async () => false },
@@ -1952,12 +1956,12 @@ export const duplicatePage = mutation({
       pageType: source.pageType, parentId, locales: identifiers,
     })
     // Copy the editorial Heading/title unchanged; only addresses are numbered.
-    const named = saved as Record<string, { title: string; blocks?: Block[] }>
+    const named = saved as Record<string, { title: string; blocks?: StoredBlock[] }>
     const presentationCatalog = hasExplicitBlockPresentations([named])
       ? await readEffectiveBlockPresentationCatalog(ctx) : undefined
     const copied = Object.fromEntries(await Promise.all(Object.entries(named).map(async ([locale, content]) => {
       const options = copyOptionsByLocale.get(locale)!
-      const value = writePageContent(source.pageType, { [locale]: content }, options).value[locale]
+      const value = currentContent(writePageContent(source.pageType, { [locale]: content }, options).value[locale])
       if (value.blocks) {
         validateBlocksRichText(value.blocks, "write", { options, locale })
         await validateBlocksIcons(ctx, value.blocks, { options, locale })
@@ -2670,7 +2674,13 @@ export const listSnapshotHistory = query({
           snapshotId: snapshot._id,
           generation: snapshot.generation,
           publishedAt: snapshot.publishedAt,
-          payloadJson: canonicalJson(frozen.payload),
+          payloadJson: canonicalJson({
+            ...frozen.payload,
+            localized: {
+              ...frozen.payload.localized,
+              content: currentContent(frozen.payload.localized.content),
+            },
+          }),
           unavailablePaths: findUnavailableBlockLocations({
             [args.locale]: frozen.payload.localized.content,
           }).map((location) => location.path),
@@ -2819,12 +2829,14 @@ export const restoreSnapshotAsDraft = mutation({
       "legacy"
     )
     if (descriptor.capabilities.blockBody) {
-      validateUniqueBlockIds(localized.content.blocks as Block[])
-      validateBlocksRichText(localized.content.blocks as Block[], "write", {
+      refuseGoneChoices(localized.content.blocks as StoredBlock[])
+      const restored = currentBlocks(localized.content.blocks as StoredBlock[])
+      validateUniqueBlockIds(restored)
+      validateBlocksRichText(restored, "write", {
         options: copyOptions,
         locale: args.locale,
       })
-      await validateBlocksIcons(ctx, localized.content.blocks as Block[], {
+      await validateBlocksIcons(ctx, restored, {
         options: copyOptions,
         locale: args.locale,
       })
@@ -2860,7 +2872,7 @@ export const restoreSnapshotAsDraft = mutation({
       pageType: page.pageType,
       generation: draftGeneration,
       slug: restoredSlug,
-      content: localized.content,
+      content: withoutFields(localized.content, openRemovals(await knownRemovals(ctx))),
       updatedBy: ownerAttribution(owner),
       createdAt: drafts[0]?.createdAt ?? now,
       updatedAt: now,
@@ -3091,22 +3103,6 @@ export const saveLocaleDraft = mutation({
       writeOptions
     )
     validateFieldMapRichText(descriptor.localizedFields, localized)
-    const hasBlocks = descriptor.capabilities.blockBody
-    const incomingBlocks =
-      hasBlocks && "blocks" in args.draft
-        ? args.draft.blocks.map(
-            (block) => writeBlockFields(block, args.locale, writeOptions).value
-          )
-        : undefined
-    if (incomingBlocks) {
-      validateUniqueBlockIds(incomingBlocks as readonly Block[])
-      validateBlocksRichText(incomingBlocks as readonly Block[])
-    }
-    const localizedContent: Record<string, unknown> = {}
-    for (const key of Object.keys(descriptor.localizedFields)) {
-      if (localized[key] !== undefined) localizedContent[key] = localized[key]
-    }
-    if (incomingBlocks !== undefined) localizedContent.blocks = incomingBlocks
     const existingRows = await ctx.db
       .query("pageLocaleDrafts")
       .withIndex("by_pageId_and_locale", (q) =>
@@ -3122,12 +3118,28 @@ export const saveLocaleDraft = mutation({
       existingRows[0],
       stateRows[0]
     )
+    const hasBlocks = descriptor.capabilities.blockBody
+    const incomingBlocks =
+      hasBlocks && "blocks" in args.draft
+        ? savedBlocks(args.draft.blocks, presentationBaseline, await knownRemovals(ctx), true).map(
+            (block) => writeBlockFields(block, args.locale, writeOptions).value
+          )
+        : undefined
+    if (incomingBlocks) {
+      validateUniqueBlockIds(incomingBlocks)
+      validateBlocksRichText(currentBlocks(incomingBlocks))
+    }
+    const localizedContent: Record<string, unknown> = {}
+    for (const key of Object.keys(descriptor.localizedFields)) {
+      if (localized[key] !== undefined) localizedContent[key] = localized[key]
+    }
+    if (incomingBlocks !== undefined) localizedContent.blocks = incomingBlocks
     // Icon names are checked against the stored content, so an unchanged
     // stored value is never refused.
     if (incomingBlocks)
       await validateBlocksIcons(
         ctx,
-        incomingBlocks as readonly Block[],
+        currentBlocks(incomingBlocks),
         storedContentPreservation(
           args.locale,
           presentationBaseline,
@@ -3439,17 +3451,24 @@ async function writeEditorDraft(
       writeOptions
     )
     validateFieldMapRichText(descriptor.localizedFields, localized)
+    const presentationBaseline = await presentationWorkingContent(
+      ctx,
+      page,
+      locale,
+      existingRows[0],
+      stateRows[0]
+    )
     const incomingBlocks =
       descriptor.capabilities.blockBody && "blocks" in args.localized.draft
-        ? args.localized.draft.blocks.map(
+        ? savedBlocks(args.localized.draft.blocks, presentationBaseline, await knownRemovals(ctx), !archivedBlocks).map(
             (block) =>
               writeBlockFields(block, args.localized!.locale, writeOptions)
                 .value
           )
         : undefined
     if (incomingBlocks) {
-      validateUniqueBlockIds(incomingBlocks as readonly Block[])
-      validateBlocksRichText(incomingBlocks as readonly Block[])
+      validateUniqueBlockIds(incomingBlocks)
+      validateBlocksRichText(currentBlocks(incomingBlocks))
     }
     const localizedContent: Record<string, unknown> = {}
     for (const key of Object.keys(descriptor.localizedFields)) {
@@ -3458,19 +3477,12 @@ async function writeEditorDraft(
     if (incomingBlocks !== undefined) localizedContent.blocks = incomingBlocks
     const slug = addressPlans.get(locale)?.slug ?? args.localized.slug.trim()
     if (!slug) throw new ConvexError("SLUG_REQUIRED")
-    const presentationBaseline = await presentationWorkingContent(
-      ctx,
-      page,
-      locale,
-      existingRows[0],
-      stateRows[0]
-    )
     // Icon names are checked against the stored content, so an unchanged
     // stored value is never refused.
     if (incomingBlocks)
       await validateBlocksIcons(
         ctx,
-        incomingBlocks as readonly Block[],
+        currentBlocks(incomingBlocks),
         storedContentPreservation(
           locale,
           presentationBaseline,
@@ -4013,6 +4025,7 @@ export async function publishLocaleInTransaction(
         attribution,
         formatVersion: 1,
         payloadJson,
+        privateFields: await newPrivateFields(ctx, payload),
         payloadBytes,
         digest: candidateDigestValue,
         createdAt: publishedAt,
@@ -5771,6 +5784,7 @@ type FrozenPublicationSelectionInput = {
   locale: string
   attribution: Doc<"pagePublishedSnapshots">["attribution"]
   payload: LocalePublicationPayload
+  privateFields?: string[][]
   snapshotSource: Record<string, unknown>
   sourceDraftGeneration: number
   sourceSharedDraftGeneration: number
@@ -5821,6 +5835,8 @@ async function selectFrozenPublication(
       attribution,
       formatVersion: 1,
       payloadJson,
+      // A copy of a public version keeps its list: no person saw the page.
+      privateFields: input.arm === "draft" ? await newPrivateFields(ctx, payload) : input.privateFields,
       payloadBytes,
       digest: candidateDigestValue,
       createdAt: publishedAt,
@@ -6121,6 +6137,7 @@ export async function publishPreparedTargetLocale(
   let admittedContent: Parameters<typeof diffBlockMutations>[0]
   let titleSource: WriteOptions["trustedSource"]
   let allowedArchivedBlocks: Record<string, number> | undefined
+  let privateFields: string[][] | undefined
   if (input.arm === "draft") {
     const shared = await oneSharedDraft(ctx, input.pageId)
     if (
@@ -6192,6 +6209,7 @@ export async function publishPreparedTargetLocale(
     }
     slug = frozen.payload.localized.slug
     content = frozen.payload.localized.content
+    privateFields = frozen.privateFields
     allowedArchivedBlocks = archivedBlockCounts({ [locale]: content })
     titleSource = {
       recordId: sourceSnapshot._id,
@@ -6303,7 +6321,7 @@ export async function publishPreparedTargetLocale(
     ancestry
   )
   return await selectFrozenPublication(ctx, {
-    arm: input.arm, page, pageState, localeState, locale, attribution, payload, snapshotSource,
+    arm: input.arm, page, pageState, localeState, locale, attribution, payload, privateFields, snapshotSource,
     sourceDraftGeneration, sourceSharedDraftGeneration, resolver,
     includePageLinks: input.arm === "draft", publishedAt, draftId,
     preserveDraft: input.arm === "draft" && input.preserveDraft,

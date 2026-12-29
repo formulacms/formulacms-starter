@@ -13,7 +13,7 @@ type SessionLabel = FunctionReturnType<typeof api.users.getCurrentUserLabel>
 const SESSION_LABEL_ROUTE = "/api/session-label"
 const SIGN_OUT_ROUTE = "/auth/signout"
 // The header and the phone menu each show the account: a sign-out in one of
-// them tells the other (B955). `router.refresh()` keeps their state.
+// them tells the other. `router.refresh()` keeps their state.
 const SIGNED_OUT_EVENT = "formulacms:signed-out"
 
 async function readSessionLabel(): Promise<SessionLabel> {

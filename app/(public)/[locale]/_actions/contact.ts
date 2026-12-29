@@ -12,6 +12,7 @@ import { headers } from "next/headers"
 import crypto from "node:crypto"
 import { resolveContactClientIp } from "@/lib/forms/client-ip"
 import { fetchMutation } from "convex/nextjs"
+import { ConvexError } from "convex/values"
 import { api } from "@/convex/_generated/api"
 import { CONTACT_UNVERIFIED_ADDRESS, signContactIpHash } from "@/convex/lib/contactIpProof"
 import { CONTACT_FIELDS, contactFormSchema, contactFormIdSchema, contactRefusalText, type ContactRefusal, type ContactValues } from "@/lib/forms/contact"
@@ -106,8 +107,9 @@ export async function submitContactAction(
     return result.kind === "throttled"
       ? refuse({ kind: "throttled", retryAfter: result.retryAfter ?? 0 })
       : refuse({ kind: "unavailable" })
-  } catch {
+  } catch (error) {
     // Never echo Convex/Zod error envelopes: they can contain submitted PII.
-    return refuse({ kind: "network" })
+    // SITE_PAUSED: a restore of the site has closed the form.
+    return refuse({ kind: error instanceof ConvexError && error.data?.code === "SITE_PAUSED" ? "unavailable" : "network" })
   }
 }

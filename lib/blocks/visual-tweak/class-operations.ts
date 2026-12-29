@@ -1,9 +1,9 @@
 import { SPACING_SCOPES, unsafeSpacingOverride, type SpacingScreenSizes } from "./responsive-spacing"
-import { findExpectedSpacingUtility, heldByCondition, isLook, operationGroup, scopedSpacingSuffix } from "./spacing-operation"
+import { findExpectedSpacingUtility, heldByCondition, isLook, isRich, operationGroup, scopedSpacingSuffix } from "./spacing-operation"
 import { createHash } from "node:crypto"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
 import { lintRendererSourceText } from "@/lib/blocks/authoring/renderer-source-lint"
-import { BORDER_AXES, SPACING_AXES, CORNER_AXES, SITE_CORNER, TEXT_AXES, COLOUR_AXES, LINE_AXES, type StyleAxis } from "./map-target"
+import { BORDER_AXES, SPACING_AXES, CORNER_AXES, SITE_CORNER, TEXT_AXES, RICH_TEXT_AXES, COLOUR_AXES, LINE_AXES, type StyleAxis } from "./map-target"
 import {
   enumerateTweakLocations,
   type TweakClassLiteral,
@@ -78,7 +78,7 @@ export function hashTweakSource(source: string): string {
 }
 
 function operationAxis(group: string): StyleAxis | null {
-  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES, ...COLOUR_AXES, ...LINE_AXES].find((axis) => operationGroup(axis) === group) ?? null
+  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES, ...RICH_TEXT_AXES, ...COLOUR_AXES, ...LINE_AXES].find((axis) => operationGroup(axis) === group) ?? null
 }
 
 function scopedAxisToken(token: string, scope: TweakScope, axis: StyleAxis): boolean {
@@ -96,6 +96,7 @@ function validateOperation(
     // Component spellings are admitted only if source enumeration later finds
     // the exact imported, allowlisted kit host at this location.
     !/^(?:[a-z][a-z0-9-]*|[A-Z_$][\w$]*)$/.test(operation.tag) ||
+    (isRich(axis) && operation.tag !== "RichText") ||
     (operation.kind === "class.replace" &&
       !scopedAxisToken(operation.next, operation.scope, axis)) ||
     (operation.kind === "class.remove" &&
@@ -169,8 +170,8 @@ type SpanPlan = {
 /** A font size stands before the line height of its screen: tailwind-merge
  *  takes away a `leading-` that comes before a `text-` size. */
 function lineHeightAfter(value: string, operation: ClassTweakOperation): string | null {
-  return operation.group === "typography:text"
-    ? findExpectedSpacingUtility(tokens(value), "leading", operation.scope)
+  return operation.group === "typography:text" || operation.group === "typography:rich:text"
+    ? findExpectedSpacingUtility(tokens(value), operation.group === "typography:text" ? "leading" : "rich:leading", operation.scope)
     : null
 }
 
@@ -363,7 +364,7 @@ function planEntrySpan(
   entry: TweakLocationEntry,
   entryOperations: ClassTweakOperation[]
 ): SpanPlan | ApplyClassOperationBatchResult {
-  const last = (operation: ClassTweakOperation) => Number(operation.group === "typography:leading")
+  const last = (operation: ClassTweakOperation) => Number(/^typography:.*leading$/.test(operation.group))
   const operations = entryOperations.toSorted((a, b) => last(a) - last(b))
   if (entry.className.kind === "literal") {
     return planLiteralSpan(entry, entry.className.literal, operations)

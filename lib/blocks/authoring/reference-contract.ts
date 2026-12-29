@@ -2,8 +2,8 @@ import { recordBlockFileIfActive } from "./write-lock"
 import { assertSiteBlockWritable, isSiteBlockSource } from "../../site/paths"
 import { readListFile, SITE_BLOCK_MANIFEST } from "../../site/list-source"
 /**
- * Tracked variant contract for block references (ADR-0044; block-fidelity
- * plan §5 B1). Parses and validates `config/block-reference-contracts.json`
+ * Tracked variant contract for block references (ADR-0044).
+ * Parses and validates `config/block-reference-contracts.json`
  * — the versioned, git-tracked source of each reference's accepted CSS
  * width, crop status, provenance, and normalized-image hash. Filesystem
  * cross-referencing against `public/block-references/` lives in
@@ -51,7 +51,7 @@ const PROVENANCE_SET = new Set<string>(REFERENCE_PROVENANCES)
 
 const SHA256_PATTERN = /^[0-9a-f]{64}$/
 
-/** DPR steps a normalized capture is expected to land near (plan §5 B1 rule 9). */
+/** DPR steps a normalized capture is expected to land near. */
 const DPR_STEPS = [1, 1.5, 2, 3]
 const DPR_TOLERANCE = 0.01
 const DPR_WARNING_CAUSES =
@@ -60,11 +60,11 @@ const DPR_WARNING_CAUSES =
 export type ReferenceContractEntry = {
   cssWidth: number
   sectionCropAccepted: boolean
-  /** True only when `sectionCropAccepted` is exactly `true` (plan §3 "Crop eligibility"). */
+  /** True only when `sectionCropAccepted` is exactly `true`. */
   gateEligible: boolean
   provenance: ReferenceProvenance
   sha256: string
-  /** Opt-in shape checks, with defaults resolved (plan §5 D2). */
+  /** Opt-in shape checks, with defaults resolved. */
   dom?: ValidatedDomContract
 }
 
@@ -117,7 +117,7 @@ function validateEntry(
 
   // Reject unknown keys before checking the known ones. Without this a
   // misspelled "dom" is silently ignored, so a design can look like it declares
-  // its shape while nothing is ever measured (plan §5 D2).
+  // its shape while nothing is ever measured.
   for (const key of Object.keys(candidate)) {
     if ((ENTRY_KEYS as readonly string[]).includes(key)) continue
     defects.push({
@@ -199,8 +199,7 @@ function validateEntry(
 }
 
 /**
- * Validate a parsed contract file. Collects every defect in one pass
- * (plan §5 B1 rule 7 — "report all integrity defects in one run") rather
+ * Validate a parsed contract file. Collects every defect in one pass, rather
  * than throwing on the first problem.
  */
 export function validateReferenceContractFile(
@@ -418,7 +417,7 @@ function defectKey(defect: ReferenceContractDefect): string {
  * `previous` is the file as it was before this change. A defect that it
  * already had is not this change's fault, so it does not stop the write: an
  * entry left behind for a block the site owner removed by hand must not stop
- * the delete of another block (B577). Only defects that this change adds
+ * the delete of another block. Only defects that this change adds
  * refuse. Without `previous`, every defect refuses.
  */
 async function persistContractFile(
@@ -459,7 +458,7 @@ export type ReferenceContractWriteResult = {
 
 /**
  * Record one reference's accepted contract. Every ingestion path writes through
- * here (plan §5 B2), so a persisted reference and its contract cannot diverge.
+ * here, so a persisted reference and its contract cannot diverge.
  * The write is atomic and fails closed: an entry the reader would reject is
  * never persisted.
  *
@@ -532,7 +531,7 @@ export async function removeReferenceContractEntry({
   return true
 }
 
-/** Plan §5 B1 rule 8: `deviceScaleFactor = pixelWidth / cssWidth`. */
+/** `deviceScaleFactor = pixelWidth / cssWidth`. */
 export function deviceScaleFactor(
   pixelWidth: number,
   cssWidth: number
@@ -541,7 +540,7 @@ export function deviceScaleFactor(
 }
 
 /**
- * Plan §5 B1 rule 9: warn (never fail) when a device scale factor is more
+ * Warn (never fail) when a device scale factor is more
  * than 1% away from every expected step. Returns `null` when within
  * tolerance of the nearest step.
  */

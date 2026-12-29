@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
+import { BOUNDED_PILOT_MAX_PAGE_COUNT } from "./lib/pilotEnvelope"
 import schema from "./schema"
 
 const modules = import.meta.glob("./**/*.ts")
@@ -52,3 +53,67 @@ test("link picker searches beyond its default 50-row limit, including published-
       .toEqual([ids[59]])
   }
 }, 120_000)
+
+test("a site with 120 pages in three languages lists every page, newest included, within a fixed number of reads", async () => {
+  const locales = ["en", "fr", "es"]
+  const t = convexTest({ schema, modules, ownerIdentity: OWNER, publicationAuthority: "missing" })
+  const owner = t.withIdentity(OWNER)
+  await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
+  const create = (slug: string, languages = locales) => {
+    vi.advanceTimersByTime(1)
+    return owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", slug, title: slug,
+      content: Object.fromEntries(languages.map((locale) => [locale, { title: `${slug} ${locale}`, blocks: [] }])),
+    })
+  }
+  const homePageId = await create("home")
+  await t.run((ctx) => ctx.db.insert("siteSettings", {
+    siteName: "Many pages", siteUrl: "", defaultLocale: "en", enabledLocales: locales, homePageId, updatedAt: 1,
+  }))
+  const publish = async (pageId: Id<"pages">) => {
+    for (const locale of locales) {
+      const p = (await owner.query(api.cms.pages.getForEdit, { id: pageId }))!.publication!
+      const l = p.locales.find((row) => row.locale === locale)!
+      await owner.mutation(api.cms.publication.publishLocale, {
+        pageId, locale, expectedLifecycleGeneration: p.lifecycleGeneration,
+        expectedSharedDraftGeneration: p.sharedDraftGeneration,
+        expectedDraftGeneration: l.draftGeneration, expectedPublicGeneration: l.publicGeneration,
+        expectedReleaseGeneration: l.releaseGeneration,
+      })
+    }
+  }
+  const published: Id<"pages">[] = []
+  for (let ordinal = 1; ordinal <= 117; ordinal++) {
+    const id = await create(`event-${ordinal}`)
+    await publish(id)
+    published.push(id)
+  }
+  const frenchOnly = await create("newest-french", ["fr"])
+  const draft = await create("newest-draft")
+  const archived = await create("archived")
+  const trashed = await create("trashed")
+  await owner.mutation(api.cms.publication.archivePage, { pageId: archived, expectedLifecycleGeneration: 1 })
+  await owner.mutation(api.cms.publication.softDeletePage, { pageId: trashed, expectedLifecycleGeneration: 1 })
+
+  const list = async (args: { locale?: string; includeDrafts?: boolean; search?: string }) =>
+    (await owner.query(api.cms.pages.listLinkablePages, { limit: BOUNDED_PILOT_MAX_PAGE_COUNT, ...args }))
+      .map((row) => row._id)
+  expect(await list({ locale: "fr" })).toEqual([homePageId, ...published, frenchOnly, draft])
+  expect(await list({ locale: "es" })).toEqual([homePageId, ...published, draft])
+  expect(await list({ locale: "fr", includeDrafts: false })).toEqual(published)
+  expect(await list({ locale: "fr", search: "newest" })).toEqual([frenchOnly, draft])
+
+  for (const includeDrafts of [true, false]) {
+    const metrics = await owner.query(async (ctx) => {
+      await ctx.runQuery(api.cms.pages.listLinkablePages, {
+        locale: "fr", includeDrafts, limit: BOUNDED_PILOT_MAX_PAGE_COUNT,
+      })
+      return await ctx.meta.getTransactionMetrics()
+    })
+    process.stdout.write(`page list reads includeDrafts=${includeDrafts} ${JSON.stringify({
+      queries: metrics.databaseQueries.used, documents: metrics.documentsRead.used, bytes: metrics.bytesRead.used,
+    })}\n`)
+    // One read per table, never one per page.
+    expect.soft(metrics.databaseQueries.used).toBeLessThanOrEqual(10)
+  }
+}, 240_000)

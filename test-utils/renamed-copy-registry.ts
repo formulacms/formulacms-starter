@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { storedBlocks } from "@/convex/lib/blocks/keptFields"
 import { toCamel } from "../lib/blocks/authoring/naming"
 import { v, type GenericValidator, type VObject } from "convex/values"
 import { vi } from "vitest"
@@ -118,6 +119,7 @@ export function withRenamedCopies<T extends Registry>(
     blockDefs,
     installedBlockDefs,
     blockValidator: extend(base.blockValidator),
+    storedBlockValidator: storedBlocks(Object.keys(blockDefs)) as typeof base.storedBlockValidator,
     installedBlockValidator: extend(base.installedBlockValidator),
     readBlockDefinition: (type: string) => registered[type],
     readInstalledBlockDefinition: (type: string) => authorable[type],

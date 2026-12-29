@@ -107,7 +107,7 @@ export async function checkReferenceIntegrity(
 /**
  * Block-reference filename convention (mirrors `reference.ts`'s
  * `basenameFor`, duplicated locally per the existing `verify.ts` precedent
- * rather than exporting it from `reference.ts`, which B1 does not touch).
+ * rather than exporting it from `reference.ts`).
  */
 function referenceVariantIndex(root: string): Map<
   string,
@@ -157,8 +157,7 @@ export type ReferenceContractIntegrityReport = {
 
 /**
  * Cross-references `config/block-reference-contracts.json` against
- * `public/block-references/` (plan §5 B1 rule 7). Since B4 migrated the
- * original references, this is a hard repository gate: `pnpm
+ * `public/block-references/`. This is a hard repository gate: `pnpm
  * check:blocks:references` runs it in ordinary CI, and the aggregate fidelity
  * command runs it before it captures anything.
  */

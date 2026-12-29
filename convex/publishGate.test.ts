@@ -26,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
+import { formulacmsBlockTypes } from "../test-utils/block-profile"
 import { createSampleBlock } from "./lib/blocks/sample"
 import { boolean, group, icon, image, installedBlockDefs, list, relation, richText, select, text, readInstalledBlockDefinition, type Block, type InstalledBlockType, type Primitive } from "./lib/blocks"
 import { walkDef } from "./lib/blocks/walk"
@@ -110,7 +111,7 @@ async function transitionFixture(sourceLocale = "en", block: TestBlock = offer()
 const emptyText = fixtureOfferDef.primary.config.fields.text.default as string
 
 /** Simulate a previously published snapshot, which could contain an empty
- * required field before B281. Keep its occurrence and reference bindings. */
+ * required field before Publish refused it. Keep its occurrence and reference bindings. */
 async function leaveOldTextEmpty(f: Awaited<ReturnType<typeof transitionFixture>>) {
   await f.t.run(async (ctx) => {
     const candidate = (await ctx.db.get("pageLocalePublicationCandidates", f.source.candidateId))!
@@ -401,7 +402,7 @@ const requiredFieldCases = [FIXTURE_OFFER_TYPE, FIXTURE_HERO_TYPE, FIXTURE_CARDS
     const pair = Boolean(pairLink) || (def.kind === "link" && typeof def.config.pairsWith === "string")
     const leaves = def.kind === "group"
       ? Object.entries(def.config.fields as Record<string, Primitive>)
-        .filter(([, field]) => !(field.kind === "richText" && field.config.contract === "title")).map(([key]) => `${indexedPath}.${key}`)
+        .filter(([, field]) => field.validator.isOptional !== "optional" && !(field.kind === "richText" && field.config.contract === "title")).map(([key]) => `${indexedPath}.${key}`)
       : [pairLink ?? indexedPath]
     const add = (empty: unknown, example = def.kind) =>
       cases.push({ type, path: indexedPath, empty, kind: def.kind, example, at: leaves, pair })
@@ -412,7 +413,7 @@ const requiredFieldCases = [FIXTURE_OFFER_TYPE, FIXTURE_HERO_TYPE, FIXTURE_CARDS
       // A required image holding the grey box publishes with a warning (own tests below).
       case "image": break
       case "list":
-        // A list's required rows are its `min` (seat ruling 2026-11-28, Option 1):
+        // A list's required rows are its `min` (decided 2026-11-28):
         // without one, an empty list is complete and publishes.
         if (typeof def.config.min === "number" && def.config.min > 0) add([])
         else emptyLists.push({ type, path: indexedPath })
@@ -438,10 +439,12 @@ const requiredFieldCases = [FIXTURE_OFFER_TYPE, FIXTURE_HERO_TYPE, FIXTURE_CARDS
   return cases
 })
 
-describe("B281 server Publish gate", () => {
+describe("server Publish gate", () => {
   test("the installed primitive inventory is covered by gap cases and valid boolean/select controls", () => {
     const kinds = new Set<string>()
-    for (const descriptor of Object.values(installedBlockDefs)) {
+    for (const [type, descriptor] of Object.entries(installedBlockDefs)) {
+      // A block of the site owner can have any kind of field.
+      if (!type.includes("fixture") && !(formulacmsBlockTypes as readonly string[]).includes(type)) continue
       for (const root of [descriptor.primary, "items" in descriptor ? descriptor.items : undefined]) {
         if (root) walkDef(root, ({ def }) => { kinds.add(def.kind) })
       }
@@ -931,7 +934,7 @@ describe("B281 server Publish gate", () => {
     }
   })
 
-  // B293: Save accepts the exact draft the editor sends for an emptied name; only Publish refuses it.
+  // Save accepts the exact draft the editor sends for an emptied name; only Publish refuses it.
   test("Save accepts a draft without a name; Publish still needs a name (EN)", async () => {
     const f = await fixture(offer())
     const saved = await f.owner.mutation(api.cms.publication.saveEditorDraft, {
@@ -1454,7 +1457,7 @@ describe("B281 server Publish gate", () => {
 
   test("JSON-looking plain text does not become a publish reference", async () => {
     const block = offer()
-    block.primary.linkLabel = richTextLink("bookkeeping-only")
+    block.primary.linkLabel = ` ${richTextLink("bookkeeping-only")}`
     const f = await fixture(block)
     const result = await publish(f, f.pageId)
     await expectSelectedSnapshot(f, f.pageId, "en", result.snapshotId)

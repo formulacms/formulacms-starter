@@ -743,7 +743,7 @@ export const rearmUndeliveredLifecycleIntents = internalMutation({
 })
 
 /**
- * Owner "Push updates now" / Retry (R5-H3; A2; B1): requeue one bounded batch
+ * Owner "Push updates now" / Retry: requeue one bounded batch
  * of undelivered intents once an origin is configured, one status per call,
  * one range: `unconfigured` first, then `failed` (a real delivery failure,
  * retried now instead of after the automatic delay), then the quiet

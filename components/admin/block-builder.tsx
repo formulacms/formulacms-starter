@@ -175,7 +175,7 @@ function focusWhenReady(
     })
   })
   // The letter typed right after a click in the preview is the next event, so
-  // the cursor is tried before it (B1162): after React's work, not inside it,
+  // the cursor is tried before it: after React's work, not inside it,
   // because the focus may end an edit in the preview, which flushes too.
   if (atOnce)
     queueMicrotask(() => {

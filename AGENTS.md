@@ -59,8 +59,8 @@ includes:
 - integrations and site-specific business behavior; and
 - the tests, migrations, and supporting documentation for those changes.
 
-For ordinary work, do not modify or bypass these protected surfaces. ADR-0053
-defines fresh Community as one durable installation owner with one fixed
+For ordinary work, do not modify or bypass these protected surfaces.
+Fresh Community has one durable installation owner with one fixed
 code-defined `admin` role. Ownership and role identity are distinct. Fresh
 Community has no additional CMS members, invitations, Editor/Viewer roles,
 custom roles, configurable permission policies, or active Team entitlement
@@ -95,9 +95,16 @@ must not be represented as an official formulacms release.
 This repository is a clean starter for a self-hosted Next.js + Convex website CMS.
 Keep changes practical for someone building their own site from the starter.
 
-**next-devtools-mcp Discovery**: When you start the development server with
-`pnpm dev`, next-devtools-mcp starts automatically and connects to the running
-Next.js instance.
+## Where to change what
+
+Read `docs/starter/site-folder.md` first. The look, the words, the blocks, the
+parts and the data tables of this site are in `site/`: change them there. Do not
+change `components/` or `app/globals.css` for the look of the site. Files in
+`site/` can import only npm packages, each other and the modules in
+`lib/site/import-allowlist.json`. The build stops at every other import.
+
+To make a block, follow "Authoring Blocks" in `README.md`. The files and the
+names of a block are in `docs/starter/content-model-authoring.md`.
 
 ## Generated files
 
@@ -114,8 +121,8 @@ The build checks definitions and generated files against the manifests, includin
 The formulacms release owns the module list in
 `lib/modules/catalog.generated.ts`. Module authoring is not yet available.
 
-- Build a site's own feature as ordinary application code: pages, components,
-  content types and Convex functions.
+- Build a site's own feature as ordinary code: blocks, parts, content types and
+  tables in `site/`, and Convex functions in new files in `convex/`.
 - Never edit a `*.generated.*` file.
 - Never add a module id to the module catalog.
 - When the check reports a changed release-owned file, restore each listed
@@ -147,8 +154,10 @@ The hand-written files import them and remain ordinary source files.
 ## Docs
 
 - Use `README.md` as the user-facing setup guide.
-- Use `.agents/skills/formulacms/SKILL.md` for formulacms work and read its
-  `AUTHORING.md` before creating or changing a content type or Block Type.
+- Read `docs/starter/content-model-authoring.md` before creating or changing a
+  content type or Block Type. For a block, "Write a block by hand" gives every
+  key of its entry in the block list, and "What the code of a block needs" gives
+  the rules for its text, pictures, classes and optional fields.
 - Do not add maintainer planning docs, private project history, or commercial
   strategy. Keep only technical ADRs that explain shipped behavior.
 - Keep docs focused on clone, environment setup, local development, deployment,
@@ -228,7 +237,7 @@ has an `aiHint`. Check the owner's blocks, parts and words with `pnpm typecheck`
 stops only for the admin colours of formulacms.
 
 `pnpm check:blocks:coverage` checks that every text, rich text and image field
-of a registered block carries its page-editor click marker. `pnpm build` runs it
+of a registered block can be clicked in the page editor. `pnpm build` runs it
 after `pnpm check:factories`. When it fails, bind the named field with `<Text>`,
 `<RichText>` or `<KitImage>` from `@/components/block-kit`. Never delete or skip
 the check, and never add a whole-block exclusion for a site block.
@@ -242,20 +251,16 @@ sideways overflow and browser console errors. GitHub CI runs it on
 every pull request. To run it locally, start `pnpm dev`, then run
 `pnpm check:blocks:render` in a second terminal.
 
-That marker also gives in-place editing in the page preview. Bind a one-line
+The same `<Text>`, `<RichText>` and `<KitImage>` also give in-place editing in
+the page preview. Bind a one-line
 `text()` field (an eyebrow, a label) with `<Text>`, never as `{primary.field}`,
 and keep icons and arrows outside the `<Text>` host: the owner then clicks the
 text and types, as in a title. Rows of a primary list, such as the block's own
 `<Buttons>` labels, are edited in the form.
 
-Browser checks need a live Convex process:
-
-```bash
-pnpm build
-pnpm exec convex dev --tail-logs disable --start "pnpm exec next start -p 3001"
-pnpm check:public
-PUBLIC_BASE_URL=http://localhost:3001 pnpm check:e2e
-```
+For the browser checks, run `pnpm build:local`, then `pnpm start`. It does not
+end by itself: run `pnpm check:e2e:local` in a second terminal. See "Browser
+checks" in `README.md`.
 
 <!-- convex-ai-start -->
 

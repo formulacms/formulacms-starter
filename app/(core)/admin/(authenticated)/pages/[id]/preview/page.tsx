@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation"
 import { formatLocalDateTime } from "@/lib/i18n/local-date-format"
-import { getFormatter, getTranslations } from "next-intl/server"
+import { getFormatter, getLocale, getTranslations } from "next-intl/server"
 import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import { fetchAuthQuery } from "@/lib/auth/server"
@@ -8,8 +8,9 @@ import type { Id } from "@/convex/_generated/dataModel"
 import type { Block } from "@/convex/lib/blocks"
 import { getContentTypeRenderer } from "@/components/content-types"
 import { buildBlockRenderContext } from "@/lib/blocks/render-context"
+import { holdBlocks } from "@/components/blocks/block-place.server"
 import { readInIdGroups } from "@/lib/cms/batched-read"
-import { hasBlockBody } from "@/convex/lib/pages/blockBodyContent"
+import { currentPage, hasBlockBody } from "@/convex/lib/pages/blockBodyContent"
 import { isRoutableContentType } from "@/convex/lib/contentTypes/routing"
 import type { ContentType } from "@/convex/lib/contentTypes"
 
@@ -90,7 +91,8 @@ export default async function AdminPreviewPage({
   })
   if (!preview) notFound()
 
-  const { page, stagingUpdatedAt } = preview
+  const { stagingUpdatedAt } = preview
+  const page = currentPage(preview.page)
 
   const requestedLocale =
     sp.locale && config.enabledLocales.includes(sp.locale)
@@ -172,6 +174,7 @@ export default async function AdminPreviewPage({
     renderLocale,
     presentationLocale: requestedLocale,
     defaultLocale: config.defaultLocale,
+    timeZone: config.timezone,
     isPreview: true,
     languageVersion: config.languageVersion,
   })
@@ -210,7 +213,7 @@ export default async function AdminPreviewPage({
         page={page}
         content={content}
         blocks={blocks}
-        ctx={ctx}
+        ctx={holdBlocks(ctx, RenderContentType, `/admin/pages/${page._id}/preview`, await getLocale())}
         locale={requestedLocale}
         renderLocale={renderLocale}
         defaultLocale={config.defaultLocale}

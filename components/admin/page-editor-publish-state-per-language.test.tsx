@@ -13,7 +13,7 @@ import type { Page } from "./page-editor/lib/types"
 import type { AdminPageHistoryHostProps } from "./contributions/history"
 import type { AdminAiTranslationHostProps } from "./contributions/ai-translation"
 
-// One publish state per language (B423). The editor shows each language's own
+// One publish state per language. The editor shows each language's own
 // "Unpublished changes" badge and Publish button, in the session and after the
 // server data is refreshed. Only shipped parts are used: the Page type with
 // its heading; panels that are not under test stay out of the way.
@@ -263,7 +263,7 @@ function expectState(locale: string, state: "unpublished" | "clean") {
   }
 }
 
-describe("the publish state of each language (B423)", () => {
+describe("the publish state of each language", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     for (const key of Object.keys(mocks.mutations)) delete mocks.mutations[key]
@@ -531,7 +531,7 @@ describe("the publish state of each language (B423)", () => {
 // A shared field (the parent page, the share image, shared custom fields) is
 // saved once for every language. The server says which live versions lack the
 // saved value (`sharedPendingLocales`); this session adds only what its own
-// Save and Publish did until fresh server data arrives (B608, B423).
+// Save and Publish did until fresh server data arrives.
 describe("a saved shared field", () => {
   beforeEach(() => {
     vi.clearAllMocks()

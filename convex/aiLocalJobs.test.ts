@@ -1056,7 +1056,7 @@ describe("a content type switched to one language after Start (ADR-0037 amendmen
   })
 })
 
-// B17: real multilingual adoption, preview, review and removal.
+// Real multilingual adoption, preview, review and removal.
 async function adoptJobLanguages(t: App, owner: Owner, locales = ["en", "fr"]) {
   await t.run(async (ctx) => {
     const settings = (await ctx.db.query("siteSettings").first())!
@@ -1115,7 +1115,7 @@ async function invalidateLocalTarget(t: App, owner: Owner, id: Id<"aiJobs">, tri
   expect(await t.run((ctx) => ctx.db.query("pagePurges").first())).toBeNull()
 }
 
-describe("B17 local page-job target eligibility", () => {
+describe("local page-job target eligibility", () => {
   for (const trigger of ["archive", "trash", "purge marker", "purge complete", "removed target language"] as const) {
     test.each(["queued", "between units", "claimed state", "claimed heartbeat", "stopped Resume"])(`${trigger} stops local work: %s`, async (boundary) => {
       const removed = trigger === "removed target language"

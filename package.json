@@ -1,6 +1,6 @@
 {
   "name": "formulacms-starter",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "type": "module",
   "private": true,
   "repository": {
@@ -63,7 +63,7 @@
     "build:local": "NEXT_PUBLIC_SITE_URL=http://localhost:3000 pnpm build",
     "start:local": "convex dev --tail-logs disable --start \"NEXT_PUBLIC_SITE_URL=http://localhost:3000 FORMULACMS_ALLOW_LOCAL_IMAGE_IPS=1 pnpm exec next start -p 3000\"",
     "start:deploy": "pnpm exec next start",
-    "site:push": "tsx scripts/site-push.ts",
+    "site:prod": "tsx scripts/site-push.ts",
     "site:restore": "tsx scripts/site-restore.ts",
     "check:preflight": "tsx scripts/check-starter-preflight.ts",
     "check:preflight:strict": "tsx scripts/check-starter-preflight.ts --strict",

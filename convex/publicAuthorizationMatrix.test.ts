@@ -1,8 +1,12 @@
 /// <reference types="vite/client" />
+import { existsSync } from "node:fs"
+import { stderr } from "node:process"
 import { afterEach, describe, expect, test, vi } from "vitest"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api } from "./_generated/api"
 import schema from "./schema"
+import { readReleaseFacts, type ReleaseFacts } from "../lib/site/release-facts"
+import { SOURCE_REPOSITORY_MARKER } from "../scripts/lib/source-repository"
 import { coreRows } from "../test-utils/authorization-matrix/core"
 import { coreLanguageRows } from "../test-utils/authorization-matrix/core_language"
 import { coreMultilingualRows } from "../test-utils/authorization-matrix/core_multilingual"
@@ -64,6 +68,34 @@ type Registration = ((...args: never[]) => unknown) & {
   isAction?: boolean
 }
 type PublicFunction = { name: string; kind: FunctionKind }
+const moduleOf = (name: string) => name.slice(0, name.lastIndexOf(":"))
+
+/**
+ * Splits off the functions that the site owner added: their file is not in the
+ * release list and no row names their module. They have no row, so the owner
+ * gets a message. Everything is ours, the full check, in the source repository,
+ * when the list is missing or damaged, and when a function file of the list is
+ * gone, because it can stand in the site under another name.
+ */
+function splitByOwner(
+  discovered: readonly PublicFunction[],
+  facts: ReleaseFacts,
+  rowNames: readonly string[],
+): { ours: PublicFunction[]; owners: PublicFunction[] } {
+  const full = !facts.sure || facts.deleted.some((path) => /^convex\/.*(?<!\.test)\.ts$/.test(path))
+  const added = new Set(full ? [] : facts.added)
+  const ourModules = new Set(rowNames.map(moduleOf))
+  const isOwners = ({ name }: PublicFunction) => added.has(`convex/${moduleOf(name)}.ts`) && !ourModules.has(moduleOf(name))
+  return { ours: discovered.filter((entry) => !isOwners(entry)), owners: discovered.filter(isOwners) }
+}
+
+const siteFacts = (): ReleaseFacts => existsSync(SOURCE_REPOSITORY_MARKER)
+  ? { sure: false, reason: "This is the source repository: every function is ours." }
+  : readReleaseFacts(process.cwd())
+
+const ownerMessage = (owners: readonly PublicFunction[]) =>
+  `Anyone can call these functions of yours: ${owners.map(({ name, kind }) => `${name} (${kind})`).join(", ")}. ` +
+  "Check in each one who may read or write before your site goes live."
 
 async function discoverPublicFunctions(): Promise<PublicFunction[]> {
   const discovered: PublicFunction[] = []
@@ -178,8 +210,26 @@ test.each([
 describe("public Convex authorization matrix", () => {
   test("every discovered public query, mutation, and action has one executable row", async () => {
     const discovered = await discoverPublicFunctions()
-    expect(discovered.length).toBeGreaterThan(0)
-    assertOneExecutableRowPerPublicFunction(discovered, rows)
+    const { ours, owners } = splitByOwner(discovered, siteFacts(), rows.map(({ name }) => name))
+    // Not console.warn: Vitest hides the console of a green test when an AI agent runs it.
+    if (owners.length) stderr.write(`\n${ownerMessage(owners)}\n\n`)
+    expect(ours.length).toBeGreaterThan(0)
+    assertOneExecutableRowPerPublicFunction(ours, rows)
+  })
+
+  test("a function in a file of the site owner gives a message; one in a file of the release still needs a row", () => {
+    const facts = { sure: true, added: ["convex/bookings.ts", "convex/cms/menus.ts"], deleted: ["convex/old.test.ts"], changed: ["convex/cms/pages.ts"] } as unknown as ReleaseFacts
+    const seats = { name: "bookings:seatsOf", kind: "query" } as const
+    const written = { name: "cms/pages:ownersNew", kind: "mutation" } as const
+    const named = { name: "cms/menus:ownersNew", kind: "query" } as const
+    const all = [seats, written, named]
+    const split = (now: ReleaseFacts) => splitByOwner(all, now, ["cms/menus:list"])
+
+    expect(split(facts)).toEqual({ ours: [written, named], owners: [seats] })
+    expect(ownerMessage([seats])).toBe("Anyone can call these functions of yours: bookings:seatsOf (query). Check in each one who may read or write before your site goes live.")
+    // The full check: a damaged or missing list, and a release file that is gone.
+    expect(split({ sure: false, reason: "damaged" })).toEqual({ ours: all, owners: [] })
+    expect(split({ ...facts, deleted: ["convex/cms/media.ts"] } as ReleaseFacts)).toEqual({ ours: all, owners: [] })
   })
 
   test("a discovered public function without a row fails closed", async () => {

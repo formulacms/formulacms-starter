@@ -32,7 +32,7 @@ import {
 } from "./use-page-save"
 
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
-vi.mock("@/lib/preview-build-id", () => ({ PREVIEW_BUILD_ID: "b503-test-build" }))
+vi.mock("@/lib/preview-build-id", () => ({ PREVIEW_BUILD_ID: "recovery-test-build" }))
 // Only display/auth reads and the canvas shell are synthetic. The runtime
 // bridge, context propagation, inline editor and history plugins are real.
 vi.mock("convex/react", async importOriginal => {
@@ -74,7 +74,7 @@ vi.mock("@/app/(core)/admin/(authenticated)/pages/actions", () => ({
   revalidatePagePaths: vi.fn(async () => undefined),
 }))
 
-const pageId = "b503_probe_page" as Id<"pages">
+const pageId = "recovery_page" as Id<"pages">
 const base: RecoveryBase = {
   draftGeneration: 1, sharedDraftGeneration: 1, lifecycleGeneration: 1,
 }
@@ -85,11 +85,11 @@ function makeDraft(identity: "A" | "B" | "C" | "D"): PageSaveDraft {
   const block = createInstalledDefaultBlock(articleType)
   if (block.type !== articleType) throw new Error("Expected rich-text fixture")
   return {
-    title: "Probe", slug: "b503-probe", pageType: "page", parentId: "",
+    title: "Probe", slug: "recovery-probe", pageType: "page", parentId: "",
     metaTitle: "", metaDescription: "", seoNoIndex: false, seoNoFollow: false,
     seoOgTitle: "", seoOgDescription: "", seoOgImage: "",
     sharedFieldValues: {}, localizedFieldValues: {},
-    blocks: [{ ...block, id: "b503-rich-text", primary: {
+    blocks: [{ ...block, id: "recovery-rich-text", primary: {
       body: JSON.stringify(buildPMDocForContract(`Probe content ${identity}`, { contract: "full" })),
     } }],
   }
@@ -184,7 +184,7 @@ function pending(locale: Locale = "en", saved = C, updatedAt = Date.now() + 1000
   return readPendingRecoveryDraft(pageId, locale, snapshotForDraft(saved), updatedAt, base)
 }
 
-describe("B503 Save C and retain B", () => {
+describe("Save C and retain B", () => {
   it.each([["en", 0], ["en", 250], ["fr", 0]] as const)("C1/C4 %s admin saves C, retaining B after reload (delay %i)", async (adminLocale, delay) => {
     const rawB = seed()
     const server = acceptedWriter()
@@ -336,7 +336,7 @@ describe("B503 Save C and retain B", () => {
   })
 })
 
-describe("B503 fix11 sibling-language acknowledgement", () => {
+describe("sibling-language acknowledgement", () => {
   it.each(["shared only", "English edit", "English saved first", "failed", "refused"] as const)(
     "%s: retire only acknowledged shared content, keep real English edits",
     async scenario => {
@@ -436,11 +436,11 @@ describe("B503 fix11 sibling-language acknowledgement", () => {
   )
 })
 
-describe("B503 capture and acknowledgement boundaries", () => {
+describe("capture and acknowledgement boundaries", () => {
   it.each([
     ["held stale working copy", false],
     ["refusal provenance + scope return", true],
-  ] as const)("B503 recovery choice class guard: %s", (_scenario, restored) => {
+  ] as const)("recovery choice class guard: %s", (_scenario, restored) => {
     const staleBase = { ...base, lifecycleGeneration: -1 }
     const working = restored ? B : C
     if (restored)
@@ -474,7 +474,7 @@ describe("B503 capture and acknowledgement boundaries", () => {
   })
 
   it.each(["type", "navigate-away", "restore", "discard"] as const)(
-    "B503 final-review2 blocker 2 class guard: Save pending, choices wait, then %s",
+    "Save pending, choices wait, then %s",
     async transition => {
       seed()
       let acknowledge!: (value: { updatedAt: number }) => void
@@ -510,7 +510,7 @@ describe("B503 capture and acknowledgement boundaries", () => {
   )
 
   it.each(["type", "navigate-away", "restore", "discard"] as const)(
-    "B503 final-review2 blocker 1 class guard: B unanswered, Save C pending, %s D, late acknowledgement and reload",
+    "B unanswered, Save C pending, %s D, late acknowledgement and reload",
     async transition => {
       const rawB = seed()
       let acknowledge!: (value: { updatedAt: number }) => void
@@ -547,7 +547,7 @@ describe("B503 capture and acknowledgement boundaries", () => {
     }
   )
 
-  it("B503 final-review2 blocker 1: dirty English D, switch language, Save French C with a newer page-wide timestamp, reopen English", async () => {
+  it("dirty English D, switch language, Save French C with a newer page-wide timestamp, reopen English", async () => {
     const writer = vi.fn<SaveSnapshotEditorDraft>(async args => {
       expect(args.localized?.locale).toBe("fr")
       expect(args.localized?.draft).toMatchObject({ blocks: C.blocks })
@@ -604,7 +604,7 @@ describe("B503 capture and acknowledgement boundaries", () => {
   })
 })
 
-it("B503 fix9 partial localized success keeps returned A recoverable after shared failure", async () => {
+it("partial localized success keeps returned A recoverable after shared failure", async () => {
   const rawB = seed()
   const submitted = { ...A, metaDescription: "SEO C", seoOgImage: "/social-c.png" }
   let commitLocalized!: () => void
@@ -646,7 +646,7 @@ it("B503 fix9 partial localized success keeps returned A recoverable after share
 })
 
 it.each(["unchanged", "newer text", "newer address"] as const)(
-  "B503 fix9 late allocated-address acknowledgement reconciles %s after navigation", async change => {
+  "late allocated-address acknowledgement reconciles %s after navigation", async change => {
     const submitted = { ...A, slug: "contact" }
     let acknowledge!: (value: { updatedAt: number; slug: string }) => void
     const writer = vi.fn<SaveSnapshotEditorDraft>(() => new Promise(resolve => { acknowledge = resolve }))
@@ -740,7 +740,7 @@ it.each([
   ["SEO native undo", "acknowledgement"],
   ["body Backspace", "failure"],
   ["SEO native undo", "failure"],
-] as const)("B503 fix8 stale comparison: %s returns to A before Save %s and navigation", async (field, outcome) => {
+] as const)("stale comparison: %s returns to A before Save %s and navigation", async (field, outcome) => {
   vi.useRealTimers()
   const rawB = seed()
   const initialDraft = { ...A, metaDescription: "SEO A" }
@@ -814,7 +814,7 @@ it.each([
 })
 
 it.each(["acknowledgement", "failure"] as const)(
-  "B503 fix8 unchanged pending payload keeps its backup through navigation and %s", async outcome => {
+  "unchanged pending payload keeps its backup through navigation and %s", async outcome => {
     const rawB = seed()
     let acknowledge!: (value: { updatedAt: number }) => void
     let reject!: (error: Error) => void
@@ -843,7 +843,7 @@ it.each(["acknowledgement", "failure"] as const)(
 )
 
 it.each(["debounce", "scope departure", "scope return"] as const)(
-  "B503 fix8 stale comparison: returning to old A survives %s during Save C", async transition => {
+  "stale comparison: returning to old A survives %s during Save C", async transition => {
     const rawB = seed()
     let acknowledge!: (value: { updatedAt: number }) => void
     const writer = vi.fn<SaveSnapshotEditorDraft>(() => new Promise(resolve => { acknowledge = resolve }))
@@ -872,7 +872,7 @@ it.each(["debounce", "scope departure", "scope return"] as const)(
 )
 
 it.each(["restore", "undo"] as const)(
-  "B503 fix6 class guard: pending Save blocks history, then %s preserves the chosen recovery",
+  "pending Save blocks history, then %s preserves the chosen recovery",
   async action => {
     vi.useRealTimers()
     const rawB = seed()
@@ -938,7 +938,7 @@ it.each(["restore", "undo"] as const)(
 )
 
 it.each(["historyUndo", "historyRedo"] as const)(
-  "B503 fix7 native %s is blocked during Save and latest typing survives navigation",
+  "native %s is blocked during Save and latest typing survives navigation",
   async inputType => {
     vi.useRealTimers()
     const rawB = seed()
@@ -989,7 +989,7 @@ it.each(["historyUndo", "historyRedo"] as const)(
 )
 
 it.each(["success", "failure"] as const)(
-  "B503 fix7 Publish keeps Undo/Redo disabled until %s settles",
+  "Publish keeps Undo/Redo disabled until %s settles",
   async outcome => {
     vi.useRealTimers()
     let finish!: (value: Awaited<ReturnType<PublishPage>>) => void
@@ -1022,10 +1022,10 @@ it.each(["success", "failure"] as const)(
   }
 )
 
-it("B503 fix7 runtime bridge carries pending history into the real preview editor", async () => {
+it("runtime bridge carries pending history into the real preview editor", async () => {
   vi.useRealTimers()
   const input: LiveFrameInput = {
-    sessionId: "b503", pageId, locale: "en", defaultLocale: "en", languageVersion: 1,
+    sessionId: "recovery", pageId, locale: "en", defaultLocale: "en", languageVersion: 1,
     buildId: (await import("@/lib/preview-build-id")).PREVIEW_BUILD_ID,
     pageType: "page", title: "Probe", blocks: [], selectedBlockId: null,
     inlineEditingEnabled: true, mode: "light",
@@ -1082,8 +1082,8 @@ it("Discard B keeps current unsaved C without re-offering its working backup", (
 })
 
 
-describe("B503 review1 recovery transitions", () => {
-  it("B503 review1 finding 1: B, C, reload, unanswered C, D, Save, reload retains C and B", async () => {
+describe("recovery transitions", () => {
+  it("B, C, reload, unanswered C, D, Save, reload retains C and B", async () => {
     seed()
     const first = mount(A, makePage(A), vi.fn())
     edit(first)
@@ -1114,7 +1114,7 @@ describe("B503 review1 recovery transitions", () => {
     expect(identityOf(stored)).toBe("D")
   })
 
-  it("B503 review1 finding 2: B unanswered, EN C, FR, EN D, reload preserves latest D and B", () => {
+  it("B unanswered, EN C, FR, EN D, reload preserves latest D and B", () => {
     seed()
     const hook = mount(A, makePage(A), vi.fn(), { hasLiveLocaleBuffer: () => true })
     edit(hook)
@@ -1132,7 +1132,7 @@ describe("B503 review1 recovery transitions", () => {
     expect(identityOf(reload.result.current.recoveryDraft)).toBe("B")
   })
 
-  it("B503 review1 finding 3: B, backed-up C, immediate D and Discard B does not offer C or block Publish", async () => {
+  it("B, backed-up C, immediate D and Discard B does not offer C or block Publish", async () => {
     seed()
     const writer = vi.fn<SaveSnapshotEditorDraft>(async args => {
       expect(args.localized?.draft.pageType).toBe("page")
@@ -1159,7 +1159,7 @@ describe("B503 review1 recovery transitions", () => {
     ["restore", false], ["discard", false],
     ["restore", true], ["discard", true],
   ] as const)(
-    "B503 fixcheck1 finding 1 class guard: %s with malformed companion {invalid = %s",
+    "%s with malformed companion {invalid = %s",
     async (transition, malformedCompanion) => {
       seed()
       if (malformedCompanion) {

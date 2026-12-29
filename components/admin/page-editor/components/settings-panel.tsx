@@ -101,7 +101,7 @@ export function SettingsPanel({
   const tPages = useTranslations("pages")
   const tList = useTranslations("pages.list")
   const tContentType = useTranslations("sidebar.contentType")
-  // Non-routable content types (testimonial today — plan 029 C10) have no
+  // Non-routable content types (testimonial today) have no
   // public URL, so the slug field is hidden entirely in the editor. Their
   // storage row still carries an auto-generated internal handle
   // (`pages.slug`) for uniqueness; that's an implementation detail editors

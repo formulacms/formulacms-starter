@@ -47,7 +47,7 @@ async function loadBlockReferences() {
  * The design a new block is created from, carried as `FormData` so the file
  * arrives at full resolution. `cssWidth` is the answer to "How wide was this
  * design made for?" and is required whenever a design is supplied — the
- * comparison baseline is meaningless without it (block-fidelity plan §5 B2).
+ * comparison baseline is meaningless without it.
  */
 function readSourceReference(form: FormData | undefined): {
   file: File
@@ -100,6 +100,11 @@ export async function persistGeneratedBlock(
       })
     }
 
+    // A design that brings its own styles keeps its own font.
+    if (rendererBody && !designStyle) {
+      const { withTitleFont } = await import("@/lib/blocks/authoring/code/site-styles")
+      rendererBody = withTitleFont(rendererBody, spec.primary.fields)
+    }
     return { spec, rendererBody, styleSource, design }
   })
 }

@@ -234,14 +234,14 @@ export type PersistedBlockReference = BlockReference & {
   /**
    * True when this save inherited shape checks the design already had on
    * record. Reported to the author, so replacing a picture does not quietly
-   * leave them asserting geometry they never saw (plan §5 D2).
+   * leave them asserting geometry they never saw.
    */
   keptDeclaredGeometry: boolean
 }
 
 /**
- * The one way a block reference reaches the repository (block-fidelity plan
- * §5 B2). CLI, simulator replacement, and admin creation all call this, so a
+ * The one way a block reference reaches the repository.
+ * CLI, simulator replacement, and admin creation all call this, so a
  * baseline can never exist without its preserved original and tracked
  * contract.
  *

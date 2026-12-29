@@ -517,10 +517,10 @@ test("Reset fills current mother instructions and saves only on Save", async () 
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith({ id: "pageCreator", instructions: PAGE_CREATOR_OFFERS.en }))
 })
 
-// B162 review 1, P3 and the guard over the AI readers: a read that fails
+// The AI readers: a read that fails
 // after a success keeps the screen and the owner's unsaved instructions, and
 // shows the local error with Try again.
-test.each(["failStatus", "failModels", "failCreator"] as const)("B162 %s after a success keeps the unsaved instructions and offers Try again", async (flag) => {
+test.each(["failStatus", "failModels", "failCreator"] as const)("%s after a success keeps the unsaved instructions and offers Try again", async (flag) => {
   await mount()
   fireEvent.change(writing().getByRole("textbox"), { target: { value: "Unsaved instructions" } })
   expect(screen.queryByText(en.inventory.adminError.partFailed)).not.toBeInTheDocument()
@@ -532,9 +532,9 @@ test.each(["failStatus", "failModels", "failCreator"] as const)("B162 %s after a
   expect(screen.getByRole("button", { name: en.inventory.adminError.retry })).toBeInTheDocument()
 })
 
-// B162 fix round 2 (F2): a status read that fails at first load keeps the
+// A status read that fails at first load keeps the
 // screen's heading and subtitle, as Settings › General does.
-test.each(["en", "fr"] as const)("B162 %s: a failed first status read keeps the AI heading above the local error", async (locale) => {
+test.each(["en", "fr"] as const)("%s: a failed first status read keeps the AI heading above the local error", async (locale) => {
   const messages = locale === "en" ? en : fr
   mocks.failStatus = true
   await mount(locale)
@@ -544,9 +544,9 @@ test.each(["en", "fr"] as const)("B162 %s: a failed first status read keeps the 
   expect(screen.getByRole("button", { name: messages.inventory.adminError.retry })).toBeInTheDocument()
 })
 
-// B162 fix round 2 (F9): the whole error layout leaves while the status read
+// The whole error layout leaves while the status read
 // runs again; focus stays in the page and lands on the recovered screen.
-test("B162 Try again on a failed first status read keeps focus out of <body>", async () => {
+test("Try again on a failed first status read keeps focus out of <body>", async () => {
   mocks.failStatus = true
   await mount()
   const retry = screen.getByRole("button", { name: en.inventory.adminError.retry })
@@ -561,11 +561,11 @@ test("B162 Try again on a failed first status read keeps focus out of <body>", a
   expect(document.activeElement).toContainElement(heading)
 })
 
-// B162 fix round 3 (F10, WCAG 2.2 SC 2.4.3): Try again from the keyboard on a
+// WCAG 2.2 SC 2.4.3: Try again from the keyboard on a
 // status read that never succeeded. While the read runs again (one render
 // with "skip", then pending) the heading and the error frame stay; when it
 // fails again, the same Try again keeps focus (round 5), so the next Enter works.
-test.each(["en", "fr"] as const)("B162 %s: a failed Try again from the keyboard keeps the same Try again focused and the heading", async (locale) => {
+test.each(["en", "fr"] as const)("%s: a failed Try again from the keyboard keeps the same Try again focused and the heading", async (locale) => {
   const messages = locale === "en" ? en : fr
   const heading = () => screen.getByRole("heading", { level: 1, name: messages.settings.aiScreen.title })
   const retry = () => screen.getByRole("button", { name: messages.inventory.adminError.retry })
@@ -597,7 +597,7 @@ test.each(["en", "fr"] as const)("B162 %s: a failed Try again from the keyboard 
 
 // The same, when the read fails again at once (as on a live deployment, in
 // the same task as the press), for the status and the Block creator reads.
-test.each(["failStatus", "failCreator"] as const)("B162 %s: a Try again from the keyboard that fails again at once keeps the same Try again focused", async (flag) => {
+test.each(["failStatus", "failCreator"] as const)("%s: a Try again from the keyboard that fails again at once keeps the same Try again focused", async (flag) => {
   const retry = () => screen.getByRole("button", { name: en.inventory.adminError.retry })
   mocks[flag] = true
   await mount()
@@ -614,7 +614,7 @@ test.each(["failStatus", "failCreator"] as const)("B162 %s: a Try again from the
 
 // The same class for a Block creator read that failed at first load: while
 // Try again runs, the screen and its cards stay.
-test("B162 a Block creator Try again keeps the screen and the same focused Try again while it runs", async () => {
+test("a Block creator Try again keeps the screen and the same focused Try again while it runs", async () => {
   const retry = () => screen.getByRole("button", { name: en.inventory.adminError.retry })
   mocks.failCreator = true
   await mount()
@@ -638,10 +638,10 @@ test("B162 a Block creator Try again keeps the screen and the same focused Try a
   expect(document.activeElement).toBe(button)
 })
 
-// B162: a Block creator or model list read that fails at first load shows
+// A Block creator or model list read that fails at first load shows
 // the screen with the local error; Save never writes a Block creator choice
 // it could not read.
-test.each(["failModels", "failCreator"] as const)("B162 %s at first load shows the screen and the local error; Save writes no Block creator", async (flag) => {
+test.each(["failModels", "failCreator"] as const)("%s at first load shows the screen and the local error; Save writes no Block creator", async (flag) => {
   mocks[flag] = true
   await mount()
   expect(writing().getByRole("textbox")).toBeInTheDocument()
@@ -1499,7 +1499,7 @@ test.each(["en", "fr"] as const)("%s Save stays in the title header outside the 
   expect(save).toBeEnabled()
   save.focus()
   expect(save).toHaveFocus()
-  // Viewport geometry and Help overlap belong to the coordinator's browser gate.
+  // Viewport geometry and Help overlap belong to the browser tests.
 })
 
 test.each((["en", "fr"] as const).flatMap((locale) =>
@@ -1888,7 +1888,7 @@ test("a provider that is not Ready is not read for the Assistants cards; its car
   expect(within(screen.getByTestId("assistant-translation")).getByRole("button", { name: /Model: Provider default$/ })).toBeInTheDocument()
 })
 
-// Coordinator, 2026-11-26: one state and one action per card.
+// One state and one action per card.
 test.each(["en", "fr"] as const)("%s a card with unsaved changes says Unsaved and hides its line until Save; after Save its badge is the state and its line the one action", async (locale) => {
   const messages = (locale === "en" ? en : fr).settings.aiScreen
   const next = { mode: "catalog", provider: "anthropic", model: "new/medium", reasoning: { kind: "effort", effort: "medium" } } as const

@@ -59,6 +59,19 @@ test("a block from a description gets the same texts", async () => {
   if (block.ok) expect(kinds(block.spec.primary.fields)).toEqual(wanted)
 }, 30_000)
 
+test("the title of a block from a description has the heading font of the site once; a paste keeps its own", async () => {
+  const heading = (classes: string) => `<RichText ${bound("primary.heading", classes)} />`
+  const held = async (classes: string) => {
+    const block = await aiBlockWithoutPaste("Harbour trips", { ...answer, body: answer.body.replace(heading("text-3xl"), heading(classes)) })
+    if (!block.ok) throw new Error(block.reason)
+    return /<RichText [^>]*fieldPath="primary.heading"[^>]*>/.exec(block.body)?.[0]
+  }
+  expect(await held("text-3xl")).toBe(heading("text-3xl font-public-heading"))
+  expect(await held("font-public-heading text-3xl")).toBe(heading("font-public-heading text-3xl"))
+  const pasted = await aiBlockFrom(paste, "Harbour trips", answer)
+  expect(pasted.ok && pasted.body).not.toContain("font-public-heading")
+}, 30_000)
+
 /** The kind that one text of an answer gets. `at`: its code; `more`: what else the answer has. */
 function given(at: string, field: FieldSpec = text, sample: unknown = "Open daily", more: Partial<Record<"fields" | "sample", object>> = {}, classes?: string) {
   const made = withInlineTexts({ fields: { note: field, ...more.fields as object }, sample: { note: sample, ...more.sample }, body: box(at, classes) })

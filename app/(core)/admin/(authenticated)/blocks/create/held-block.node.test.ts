@@ -20,7 +20,7 @@ import { createBlockRecoverably } from "@/lib/blocks/authoring/create"
 import { loadCurrentBlockDefinition } from "@/lib/blocks/authoring/despec"
 import { readManifest } from "@/lib/blocks/authoring/registration"
 import { fromCodeRendererFailure } from "@/lib/blocks/authoring/renderer-expression-rule"
-import { specToPrimitive } from "@/lib/blocks/authoring/scaffold"
+import { specToPrimitive, type FieldSpec } from "@/lib/blocks/authoring/scaffold"
 import { recoverBlockChange } from "@/lib/blocks/authoring/write-lock"
 import { applyClassOperationBatch, hashTweakSource } from "@/lib/blocks/visual-tweak/class-operations"
 import { enumerateTweakLocations } from "@/lib/blocks/visual-tweak/tweak-loc-core.cjs"
@@ -542,4 +542,28 @@ test("a proposal with two names saves the one name in both languages, and each d
   expect((await loadCurrentBlockDefinition(root, entry)).labels).toEqual({
     en: { ...labels.en, label: "Opening hours" }, fr: { ...labels.fr, label: "Opening hours" },
   })
+}, 20_000)
+
+test("the drawing of a Snapshot is saved with the heading font of the site on each title; a design with its own styles keeps its font", async () => {
+  const role = (role: "blockTitle" | "itemTitle"): FieldSpec => ({ kind: "richText", config: { contract: "title", heading: { role } } })
+  const spec = (label: string) => JSON.stringify({
+    type: label.toLowerCase().replace(" ", "-"), label, description: label, icon: "Layers", group: "misc",
+    primary: { kind: "group", fields: { heading: role("blockTitle"), note: { kind: "text" }, trips: listOf({ name: role("itemTitle") }) } },
+    preview: { primary: { heading: "Our trips", note: "All summer", trips: [{ name: "Seal bay" }] } },
+  })
+  const drawing = (main: string, row: string) => `<section className="bg-surface"><RichText ${bound("primary.heading")}${main} />${words("primary.note", "p", "text-body")}
+<ul>{primary.trips?.map((item, index) => (<li key={index}><RichText ${bound("primary.trips[${index}].name")}${row} /></li>))}</ul></section>`
+  const titles = (type: string) => written(type).renderer.match(/<RichText [^>]*?\/>/g)!.map(tag => /className=(?:"[^"]*"|\{`.*`\})/.exec(tag)?.[0])
+
+  await persistGeneratedBlock(spec("Boat trips"), undefined, drawing(' className="font-serif text-display"', ""))
+  expect(titles("boat-trips")).toEqual(['className="text-display font-public-heading"', 'className="font-public-heading"'])
+  expect(written("boat-trips").renderer.match(/font-public-heading/g)).toHaveLength(2)
+
+  // AI may write the classes as an expression.
+  await persistGeneratedBlock(spec("Bay trips"), undefined, drawing(' className={"text-display"}', ' className={index ? "text-heading" : "text-title"}'))
+  expect(titles("bay-trips")).toEqual(['className={`font-public-heading ${"text-display"}`}', 'className={`font-public-heading ${index ? "text-heading" : "text-title"}`}'])
+
+  const own = drawing(' className="text-xl"', ' className="font-public-heading text-lg"')
+  await persistGeneratedBlock(spec("Pasted trips"), undefined, own, { declarations: "", paste: "<h2>Our trips</h2>" })
+  expect(titles("pasted-trips")).toEqual(['className="text-xl"', 'className="font-public-heading text-lg"'])
 }, 20_000)

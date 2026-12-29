@@ -28,7 +28,7 @@ export function refusedColour(operations: readonly ClassTweakOperation[], source
   const had = new Set(utilities(`${source} ${original}`))
   return operations.flatMap((operation) => /^(?:colour|line):/.test(operation.group) && operation.kind === "class.replace" ? operation.next : []).find((next) => {
     const [utility] = utilities(next)
-    return !had.has(utility!) && !/^(?:dark:text-inherit|(?:dark:)?bg-transparent|(?:dark:)?(?:hover:)?border(?:-[trbl])?-transparent|border(?:-none)?)$/.test(next) &&
+    return !had.has(utility!) && !/^(?:dark:(?:rich:)?text-inherit|(?:dark:)?bg-transparent|(?:dark:)?(?:hover:)?border(?:-[trbl])?-transparent|border(?:-none)?)$/.test(next) &&
       !offered.has(withoutOpacity(colourName(withoutProperty(utility!))))
   })
 }

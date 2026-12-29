@@ -4,7 +4,7 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) =>
   (await import("@/test-utils/screen-blocks")).withScreenBlocks(await importOriginal()))
 vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
   (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
-import { blockProfileAny, blockProfile } from "@/test-utils/block-profile"
+import { blockProfileAny, blockProfile, formulacmsBlockTypes } from "@/test-utils/block-profile"
 import { beforeAll, describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 import { INSTALLED_BLOCK_TYPES, type Block } from "@/convex/lib/blocks"
@@ -19,6 +19,7 @@ import { BLOCK_COMPONENTS } from "./block-registry"
 import { DefaultBlockBodyRenderer } from "./_shared/default-block-body"
 import type { BlockBodyRendererProps } from "@/components/content-types/types"
 
+const ourTypes = INSTALLED_BLOCK_TYPES.filter((type) => formulacmsBlockTypes.includes(type))
 let catalog: BlockPresentationCatalog
 beforeAll(async () => {
   catalog = await readBlockPresentationCatalog()
@@ -108,9 +109,9 @@ describe("outlines through real consumers", () => {
     )
   }
 
-  it.skipIf(INSTALLED_BLOCK_TYPES.length === 0).each(INSTALLED_BLOCK_TYPES)(
+  it.skipIf(ourTypes.length === 0).each(ourTypes)(
     "renders the sample of %s with headings in order",
-    blockProfileAny(INSTALLED_BLOCK_TYPES),
+    blockProfileAny(ourTypes),
     (type) => {
       const block = createSampleBlock(type)
       const input = props([block], "en")

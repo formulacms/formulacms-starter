@@ -564,6 +564,11 @@
   "dashboard": {
     "title": "Dashboard",
     "subtitle": "Manage your website content",
+    "newVersion": {
+      "available": "formulacms {version} is available. This site has {siteVersion}.",
+      "liveSite": "Update the site in your development environment, then put it online.",
+      "link": "See what is new and how to update"
+    },
     "stats": {
       "pages": "Pages",
       "mediaFiles": "Media Files"
@@ -3557,6 +3562,9 @@
     },
     "nameReserved": "The name “{name}” was used by a block on your pages. Choose another name.",
     "nameUnverified": "Could not check whether “{name}” was used before. Check your connection and sign-in, then try again.",
+    "parts": {
+      "noSample": "No sample for this part"
+    },
     "corners": {
       "title": "Rounded corners",
       "site": "Use the site's corner",
@@ -4055,6 +4063,8 @@
   },
   "caughtErrors": {
     "siteTimezoneRequired": "Finish setup first.",
+    "sitePaused": "The site is being restored, so your changes weren’t saved. Select “Save” again in a few minutes.",
+    "sitePausedPublish": "The site is being restored, so your page wasn’t published. Select “Publish” again in a few minutes.",
     "aiJobRequiredFieldsMissing": "{code, select, list_overflow {The AI wrote more items than {block} allows. Untick this block or run Page creator again.} other {Some sections are missing required text. Untick them or try again.}}",
     "aiModelUnavailable": "This model is no longer available.",
     "aiBlockArchived": "A section uses an archived block. Choose another block for that section, or restore the block in Blocks.",
@@ -4089,6 +4099,8 @@
     "slugTaken": "This address is already used. Choose another.",
     "mediaFetchFailed": "Could not fetch this image. Check its URL.",
     "mediaNotImage": "Choose an image file or image URL.",
+    "blockFieldsChanged": "This page is out of date. Reload it to continue.",
+    "restoreChoiceGone": "This version was not restored. The field \"{field}\" of the block \"{block}\" has no choice \"{choice}\" now. Put the choice back in the code of the block, then restore the version again.",
     "mediaTrashed": "This image is in the Trash. Restore it from the Trash, or choose another image. ({code})",
     "mediaTooLarge": "The image must be smaller than 10 MB.",
     "folderNameRequired": "Enter a folder name.",
@@ -4106,6 +4118,7 @@
     "redirectSourceReserved": "This address is reserved.",
     "redirectSourceInvalid": "Enter an address on this site, for example /old-page.",
     "menuTargetUnavailable": "A linked page is no longer available. Choose another page.",
+    "menuChanged": "This menu was changed elsewhere. Copy your changes, then reload.",
     "redirectChainTooLong": "This redirect would start a chain of more than 32 redirects. Choose the final address as the destination.",
     "pilotPageLimit": "This site has reached its limit of 499 pages and other content, including what is archived or in the trash. Permanently delete unused content from Trash, then try again. (PILOT_PAGE_LIMIT)",
     "revalidationUnconfigured": "Add the site address and matching private code, then select Retry now.",
@@ -4250,6 +4263,8 @@
     "empty": "No messages yet.",
     "loading": "Loading…",
     "loadMore": "Load more",
+    "loadFailed": "The Inbox couldn’t load",
+    "loadFailedDescription": "Something went wrong while loading your messages. The rest of the admin still works.",
     "filter": {
       "label": "Filter by status",
       "all": "All statuses",

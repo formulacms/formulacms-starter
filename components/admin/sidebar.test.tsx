@@ -143,7 +143,7 @@ describe("AdminSidebar submission authorization", () => {
     ["fr", "/admin", "Tableau de bord", "page", "formulacms", "Navigation de l’administration"],
     ["en", "/admin/pages/123", "Content", "true", "formulacms", "Admin navigation"],
   ] as const)(
-    "B400: the current link is marked for screen readers and the two landmarks have distinct names (%s %s)",
+    "the current link is marked for screen readers and the two landmarks have distinct names (%s %s)",
     (locale, pathname, current, token, asideName, navName) => {
       mocks.pathname = pathname
       renderSidebar(locale)
@@ -247,7 +247,7 @@ test("the fixed sidebar hides below md; the Sheet variant is content-fit and rep
   expect(onNavigate).toHaveBeenCalledTimes(1)
 })
 
-describe("B902: leaving an editor with unsaved changes", () => {
+describe("leaving an editor with unsaved changes", () => {
   const confirm = vi.fn()
   // What the Next `Link` itself calls when nothing stops it.
   const linkPush = vi.fn()

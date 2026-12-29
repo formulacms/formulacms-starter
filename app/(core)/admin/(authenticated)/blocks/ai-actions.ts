@@ -18,7 +18,7 @@
 // The actions here mirror the retired Convex creation/model actions so
 // the create and model-tweak components can use the build lane without changing
 // their surrounding retry / persist orchestration. Interactive whole-renderer
-// refinement was removed from block-sim by Plan 032 Phase 0.
+// refinement is no longer part of block-sim.
 
 import type { AdmissionRefusal } from "@/lib/blocks/authoring/admission-feedback"
 import { admissionRefusal } from "@/lib/blocks/authoring/write-action"

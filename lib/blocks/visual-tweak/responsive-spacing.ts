@@ -57,9 +57,13 @@ const rangeVariants: Record<SpacingScreen, string> = {
 // higher specificity preserves even later overlapping breakpoint variants,
 // without moving existing classes or emitting an important declaration.
 const editVariant = "[&&&]"
+// The one exception: the size and the line height of a formatted text. Its words
+// stand in a `.prose` of their own, and the CSS file of a From code block sets both
+// there, in a later layer. Only an important declaration reaches them.
+const richVariant = "[&>.prose]"
 
-export function spacingScopePrefix(scope: SpacingScreen): string {
-  return `${rangeVariants[scope]}${editVariant}:`
+export function spacingScopePrefix(scope: SpacingScreen, rich = false): string {
+  return `${rangeVariants[scope]}${rich ? richVariant : editVariant}:`
 }
 
 const spacingSides: Record<string, string> = {
@@ -155,6 +159,8 @@ export function givesBorder(token: string, axis: BorderAxis, width?: number, siz
     variants.every((variant) => variant === editVariant || Object.hasOwn(sizes, variant.replace(/^max-/, ""))))
 }
 const savedTextClass = /^(?:text-\[\d+px\]|leading-\[[\d.]+\])$/
+/** A variant that sets the paragraphs of a formatted text themselves (`prose-p:`, `[&_p]:`, `**:`): what stands round them gives way. */
+const onParagraphs = /^(?:prose-p|\*\*|\[&(?:.*_|.+>)(?:p|\*)\])$/
 
 /** Refuse only when a possibly active, competing utility cannot be overridden safely. */
 export function unsafeSpacingOverride(
@@ -164,9 +170,12 @@ export function unsafeSpacingOverride(
   sizes?: SpacingScreenSizes
 ): boolean {
   const range = rangeVariants[scope].slice(0, -1).split(":")
-  const text = axis === "text" || axis === "leading" ? axis : null
+  const rich = axis === "rich:text" || axis === "rich:leading"
+  const text = axis === "text" || axis === "rich:text" ? "text" : axis === "leading" || axis === "rich:leading" ? "leading" : null
   return tokens.some((token) => {
     const parts = classParts(token)
+    // Saved by the editor: each screen has its own.
+    if (rich && SPACING_SCOPES.some((screen) => token.startsWith(spacingScopePrefix(screen, true))) && savedTextClass.test(parts.at(-1)!.replace(/!$/, ""))) return false
     const raw = parts.pop()!
     const important = raw.startsWith("!") || raw.endsWith("!") || /!_?important/i.test(raw)
     const utility = raw.replace(/^!|!$/g, "")
@@ -192,6 +201,8 @@ export function unsafeSpacingOverride(
       const existing = screenInterval(parts, sizes)
       if (Math.max(active.min, existing.min) >= Math.min(active.max, existing.max)) return false
     }
+    // The words of a formatted text stand inside the tag: a class of the tag itself gives way.
+    if (rich) return parts.some((part) => onParagraphs.test(part)) || (important && parts.some((part) => /^\[&[>_ ]|^\*/.test(part)))
     // Tailwind's explicit child variants and simple descendant selectors write
     // to other elements. They do not compete for the selected host's value.
     if (parts.some((part) => /^(?:\*|\*\*|before|after|placeholder|marker|selection)$/.test(part) || /^\[&[>_][^,]*\]$/.test(part))) return false

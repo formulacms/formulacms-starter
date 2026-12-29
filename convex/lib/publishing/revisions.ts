@@ -6,7 +6,7 @@ import type { PageRevisionChecklistSnapshot } from "./checklist"
 export type { PageRevisionChecklistSnapshot }
 
 /**
- * Publishing pipeline: revision history (plan 028 C0).
+ * Publishing pipeline: revision history.
  *
  * ADR-0029 — revisions archive their content as a serialized JSON string, NOT
  * as a record validated against the live closed block union. This decouples
@@ -36,7 +36,7 @@ export type PageRevisionReason =
  * (e.g. `compareRevisionContent` in
  * `components/admin/page-editor/lib/revision-diff.ts`).
  *
- * Plan 029 C10 task 8 continuation: widened from
+ * Widened from
  * `Doc<"pages">["content"][string]` because the strict per-arm union
  * lost `.blocks` / `.metaTitle` on the testimonial arm, breaking every
  * historical revision reader.

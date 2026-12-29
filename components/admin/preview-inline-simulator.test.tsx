@@ -288,7 +288,7 @@ test.each(["basic", "full"] as const)("a %s body has the same heading tags in th
   const host = container.querySelector("[contenteditable]")!
   const tags = () => Array.from(host.children).map((node) => node.tagName)
   expect(tags()).toEqual(levels.map((level) => `H${level}`))
-  expect(renderToStaticMarkup(renderStaticRichTextDocument(doc, contract))).toBe(
+  expect(renderToStaticMarkup(renderStaticRichTextDocument(doc, contract)).replaceAll(' class="font-public-heading"', "")).toBe(
     "<h2>T0</h2><h2>T1</h2><h1>T2</h1><h4>T3</h4><h5>T5</h5><h3>T6</h3>"
   )
   // The same level chosen twice stays; the other headings never move.

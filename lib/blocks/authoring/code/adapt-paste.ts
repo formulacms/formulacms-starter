@@ -56,15 +56,19 @@ const radius: Readonly<Record<string, string>> =
 // The text style of FormulaCMS (`prose`) has colours of its own and turns light on a dark site. In an AI block
 // it takes the colour of the pasted HTML around it. A code sample (pre-code, pre-bg) keeps its own dark background;
 // on a dark site that is half black, and a light card would shine through its light letters, so it covers more.
-// Its own size and line height give way too. Its headings and lists keep theirs, which follow from that size.
+// Its own size and line height give way too, but not those of a pasted `prose-sm`: the text inside takes them. Its headings and lists keep theirs, which follow from that size.
 const words = ["body", "headings", "lead", "links", "bold", "counters", "bullets", "quotes", "captions", "kbd", "code"]
 const lines = ["hr", "quote-borders", "kbd-shadows", "th-borders", "td-borders"]
 
 /** The whole CSS file of an AI block. FormulaCMS adds no background, no text colour and no font of its own. */
-export function styleOf(type: string) {
+/** A formatted text that takes the size round it: not one with a pasted size of its own, such as `prose-sm`. */
+export const PLAIN_PROSE = `.prose:not(${["sm", "base", "lg", "xl", "2xl"].map(size => `[class*="prose-${size}"]`).join(", ")})`
+
+/** `held`: the text of before, in which a pasted size gave way too. A block that was held then still opens. */
+export function styleOf(type: string, held = false) {
   const both = (of: string[], value: string) => ["", "invert-"].flatMap(form => of.map(name => `  --tw-prose-${form}${name}: ${value};\n`)).join("")
   return `[data-block="${type}"] {\n  --public-block-padding: 0;\n  --block-border-colour: currentColor;\n}\n` +
-    `[data-block="${type}"] .prose {\n${both(words, "currentColor")}${both(lines, "color-mix(in oklab, currentColor 10%, transparent)")}  --tw-prose-invert-pre-bg: rgb(0 0 0 / 80%);\n  font-size: inherit;\n  line-height: inherit;\n}\n`
+    `[data-block="${type}"] .prose {\n${both(words, "currentColor")}${both(lines, "color-mix(in oklab, currentColor 10%, transparent)")}  --tw-prose-invert-pre-bg: rgb(0 0 0 / 80%);\n${held ? "" : `}\n[data-block="${type}"] ${PLAIN_PROSE} {\n`}  font-size: inherit;\n  line-height: inherit;\n}\n`
 }
 
 /** The code that AI wrote as a block of this site: it stays in its place, and its corners are the pasted ones. */

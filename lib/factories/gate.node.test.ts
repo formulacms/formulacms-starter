@@ -405,7 +405,7 @@ describe('admission consumer parity', () => {
       try { await fn(); return '' } catch (error) { return error instanceof Error ? error.message : String(error) }
     }
     const admission = await capture(() => admitBlockSpec(sourceSpec))
-    const parsedUpdate = await capture(async () => updateBlockType(parseBlockSpecJson(JSON.stringify(sourceSpec)), { usageCount: 0 }, root))
+    const parsedUpdate = await capture(async () => updateBlockType(parseBlockSpecJson(JSON.stringify(sourceSpec)), root))
     if (!invalid) expect(parsedUpdate, 'valid parsed update').toBe('')
     const spy = vi.spyOn(despec, 'blockTypeToSpec').mockReturnValue(sourceSpec)
     let verify = ''
@@ -432,7 +432,7 @@ describe('admission consumer parity', () => {
     rows.find((entry) => entry.type === FIXTURE_PROSE_TYPE)!.admission.exempt = [rule]
     writeFileSync(file, JSON.stringify(rows))
     const spec = structuredClone(TEXT_SPEC)
-    await expect(updateBlockType(spec, { usageCount: 0 }, root)).rejects.toThrow(/not exemptable/i)
+    await expect(updateBlockType(spec, root)).rejects.toThrow(/not exemptable/i)
     const spy = vi.spyOn(despec, 'blockTypeToSpec').mockReturnValue(spec)
     const diagnostic = await verifyBlock(fixtureProseType, { root, skipFidelity: true }).then(
       (result) => result.failures.join('\n'),

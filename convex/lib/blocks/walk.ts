@@ -41,7 +41,7 @@ export interface LeafVisit {
 /**
  * Walk every leaf of a descriptor field map (`Record<string, Primitive>`)
  * alongside its stored value bag. Thin routing shim over {@link walkValue}: it
- * exists because plan 029 C9a has four consumers (rich-text profile check,
+ * exists because there are four consumers (rich-text profile check,
  * document-reference scanner, publish-checklist walk, search-text extractor)
  * all with the same "for every top-level key, walkValue into its stored bag
  * value" shape. Factoring it here keeps the four consumers from drifting.

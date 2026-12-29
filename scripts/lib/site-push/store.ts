@@ -21,6 +21,23 @@ export type PushRecord = {
   steps: Record<string, StepResult>
 }
 
+/** Local time of this computer: "Fri 14:10", with the day after six days and with the year when it is another one. */
+export function localTime(value: string | number): string {
+  const format = new Intl.DateTimeFormat("en-US", {
+    weekday: "short", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  })
+  const read = (date: Date) => Object.fromEntries(format.formatToParts(date).map((part) => [part.type, part.value]))
+  const now = new Date(), date = new Date(value), at = read(date)
+  const age = now.getTime() - date.getTime()
+  const otherYear = at.year !== read(now).year
+  const day = otherYear || age < 0 || age > 6 * 24 * 60 * 60 * 1000 ? ` ${at.month} ${at.day}${otherYear ? `, ${at.year}` : ""},` : ""
+  return `${at.weekday}${day} ${at.hour}:${at.minute}`
+}
+
+/** A version is named by its date; `pnpm site:restore` takes the number. */
+export const versionName = ({ utcTime, number }: Pick<PushRecord, "utcTime" | "number">) =>
+  `version of ${localTime(utcTime)} (number ${number})`
+
 function inside(path: string, parent: string): boolean {
   const rel = relative(parent, path)
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
@@ -38,7 +55,7 @@ async function privateDirectory(path: string): Promise<void> {
   })
   const info = await lstat(path)
   if (!info.isDirectory() || info.isSymbolicLink()) {
-    throw new Error("The private push folder must be a real directory, not a link.")
+    throw new Error("The private folder of your versions must be a real folder, not a link.")
   }
   await chmod(path, 0o700)
 }
@@ -46,7 +63,7 @@ async function privateDirectory(path: string): Promise<void> {
 async function privateFile(path: string): Promise<void> {
   const info = await lstat(path)
   if (!info.isFile() || info.isSymbolicLink()) {
-    throw new Error("A push record or backup must be a regular file, not a link.")
+    throw new Error("The list of your versions and each backup must be a file, not a link.")
   }
   await chmod(path, 0o600)
 }
@@ -55,7 +72,7 @@ export function parseKeepBackups(value: unknown): number {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
     Object.getPrototypeOf(value) !== Object.prototype ||
     Object.keys(value).some((key) => key !== "keepBackups")) {
-    throw new Error("formulacms.push.json must be a plain object containing only keepBackups.")
+    throw new Error("formulacms.versions.json must be a plain object containing only keepBackups.")
   }
   const configured = (value as { keepBackups?: unknown }).keepBackups
   const keep = configured === undefined ? 10 : configured
@@ -67,13 +84,13 @@ export function parseKeepBackups(value: unknown): number {
 
 export async function readKeepBackups(root: string): Promise<number> {
   let source: string
-  try { source = await readFile(join(root, "formulacms.push.json"), "utf8") }
+  try { source = await readFile(join(root, "formulacms.versions.json"), "utf8") }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return 10
     throw error
   }
   try { return parseKeepBackups(JSON.parse(source)) }
-  catch { throw new Error("formulacms.push.json must contain a plain object with a positive keepBackups setting.") }
+  catch { throw new Error("formulacms.versions.json must contain a plain object with a positive keepBackups setting.") }
 }
 
 export function isPushRecord(value: unknown): value is PushRecord {
@@ -152,13 +169,13 @@ export class PushStore {
       if (!rows.every(isPushRecord) || rows.some((row, i) => row.number !== i + 1)) throw new Error()
       for (const row of rows) backendUrl(row.backend.url)
       return rows
-    } catch { throw new Error("The push record file is invalid. Keep it private and repair it before pushing.") }
+    } catch { throw new Error(`The list of your versions cannot be read: ${this.recordsPath}. Keep this file private. Correct it, then run the command again.`) }
   }
 
   async append(record: Omit<PushRecord, "number">): Promise<PushRecord> {
     const rows = await this.readRecords()
     const next = { ...record, number: rows.length + 1 }
-    if (!isPushRecord(next)) throw new Error("Cannot save an invalid push record.")
+    if (!isPushRecord(next)) throw new Error("This version cannot be saved: its details are not valid.")
     const file = await open(this.recordsPath, constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW, 0o600)
     try {
       await file.chmod(0o600)

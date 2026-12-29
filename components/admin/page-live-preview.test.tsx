@@ -1187,6 +1187,33 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
       expect(view.onConflict).toHaveBeenCalled()
     }
   )
+  it.each([
+    ["en", "The block “Article” cannot be shown, because it has an error. Its content is safe."],
+    ["fr", "Le bloc « Article » ne peut pas s’afficher, car il a une erreur. Son contenu est conservé."],
+  ] as const)("a block that fails shows a sentence in its place, and a change of the block draws it again (%s)", blockProfile([]), (locale, sentence) => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {})
+    const Own = ({ block }: { block: Block }) => {
+      const text = JSON.stringify(block)
+      if (text.includes("Broken")) throw new Error("The own part is broken")
+      return <p>{text.includes("Lake") ? "Lake" : "Other"}</p>
+    }
+    const view = setup([hero("a", "Other"), hero("b", "Broken")], {
+      renderPage: (blocks, context) => blocks.map((block) => (
+        <div key={block.id}>{context.previewBlock?.(block, () => <Own block={block} />)}</div>
+      )),
+    }, locale)
+    expect(view.getByText("Other")).toBeInTheDocument()
+    const place = view.getByText(sentence)
+    expect(view.container.textContent).not.toContain("own part is broken")
+    fireEvent.click(place)
+    expect(view.baseProps.onSelectBlock).toHaveBeenCalledWith("b")
+    view.baseProps.blocks = [view.baseProps.blocks[0]!, hero("b", "Lake")]
+    view.rerender(<PageLivePreview {...view.baseProps} />)
+    expect(view.queryByText(sentence)).toBeNull()
+    expect(view.getByText("Lake")).toBeInTheDocument()
+    quiet.mockRestore()
+  })
+
   it("NEW blocks a public link and routes unsupported fields to the sidebar", blockProfile([]), () => {
     const view = setup(undefined, {
       renderPage: (blocks, context) =>
@@ -2893,7 +2920,7 @@ describe("selected block scroll condition", () => {
   })
 })
 
-// B154: exercise the real form, canvas and guarded write seam, not a second editor.
+// Exercise the real form, canvas and guarded write seam, not a second editor.
 const fullBodyDocument = JSON.stringify({
   type: "doc",
   content: [
@@ -2951,7 +2978,7 @@ function commitFullBody(view: ReturnType<typeof setup>) {
   return commit
 }
 
-describe("B155 shared toolbar while writing in the preview", () => {
+describe("the shared toolbar while writing in the preview", () => {
   it.each([
     ["Bold", "bold"],
     ["Strikethrough", "strike"],
@@ -3026,7 +3053,7 @@ describe("B155 shared toolbar while writing in the preview", () => {
   })
 })
 
-describe("B154 full body in the page preview", () => {
+describe("a full body in the page preview", () => {
   it("opens and commits every full node unchanged like the form; one character changes only its text", blockProfile([]), async () => {
     const form = await fullForm(fullBodyDocument)
     const canonical = form.editor.getJSON()
@@ -3078,7 +3105,7 @@ describe("B154 full body in the page preview", () => {
 
   // One native mark shortcut proves the preview session keeps TipTap's
   // keymap; the other shortcuts are TipTap's own (bold and strike buttons:
-  // B155 above; Undo: the next test).
+  // the shared toolbar above; Undo: the next test).
   it("uses native Mod-i and Mod-z in a full preview body", blockProfile([]), async () => {
     const view = setup([fullBodyBlock(pm("Body"))])
     const { host, editor } = await begin(view, "primary.body")
@@ -3158,7 +3185,7 @@ describe("B154 full body in the page preview", () => {
 })
 
 
-describe("B178 preview keyboard entry", () => {
+describe("the preview keyboard entry", () => {
   const NESTED_INTERACTIVE = "a button, button button, [role=button] button, summary button"
   const entries = (root: ParentNode) =>
     [...root.querySelectorAll<HTMLElement>("[data-preview-keyboard-entry]")]

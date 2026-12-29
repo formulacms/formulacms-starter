@@ -13,18 +13,31 @@ import { pushSite } from "./push"
 import { backupOf, livePage } from "./block-uses.fixture"
 import { type BackupTables } from "./zip"
 import { checkPages, PageCheckError } from "./checks"
+import { PAUSE_TEXT } from "./pause"
 
+vi.mock("node:timers/promises", async (importOriginal) => ({ ...await importOriginal<object>(), setTimeout: vi.fn(async () => {}) }))
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>()
   return { ...actual, unlinkSync: vi.fn(actual.unlinkSync) }
 })
 
 let fixture: string, root: string, home: string, store: PushStore
-let calls: { command: string; args: string[]; options: CommandOptions; schema?: string }[]
+let calls: { command: string; args: string[]; options: CommandOptions; schema?: string; key: string; closed?: boolean }[]
 let lines: string[], answer: string, fail: string[], dirty: boolean, schema: string
 let target: string, interruptAt: string | undefined
 let signals: EventEmitter
 let pageChecks: ReturnType<typeof vi.fn<NonNullable<RestoreOptions["pageChecks"]>>>
+let pauseCheck: ReturnType<typeof vi.fn<NonNullable<RestoreOptions["pauseCheck"]>>>
+let server: string
+// The two builders as Convex writes them.
+const generatedServer = `import { actionGeneric, mutationGeneric } from "convex/server";
+export const mutation = mutationGeneric;
+export const internalMutation = internalMutationGeneric;
+export const action = actionGeneric;
+`
+/** The commands that change the site, by name, in their order. */
+const siteSteps = () => calls.map((c) => c.args.includes("import") ? "import" : c.args.includes("export") ? "export"
+  : c.args[0] === "deploy:backend" ? c.key : c.command === "vercel" && c.args[0] !== "pull" ? `pages ${c.args[0]}` : "").filter(Boolean)
 const backend = { deploymentName: "fixture", url: "https://fixture.convex.cloud" }
 const chosenSha = "a".repeat(40), liveSha = "b".repeat(40)
 const originalSchema = "export default defineSchema({}, { strictTableNameTypes: false })\n"
@@ -33,23 +46,30 @@ const readZip = vi.fn(async (): Promise<BackupTables> => empty)
 let snapshots: string[]
 // The blocks of each commit. Only the commit of the chosen push is ever read.
 let blockLists: Record<string, string[]>
+/** The files in site/tables/ of each commit. */
+let tableFiles: Record<string, string[]>
 
 const runner: CommandRunner = async (command, args, options) => {
-  let current: string | undefined
-  if (args[0] === "deploy:backend") current = await readFile(join(options.cwd, "convex/schema.ts"), "utf8")
-  calls.push({ command, args: [...args], options, schema: current })
+  let current: string | undefined, closed: boolean | undefined
+  if (args[0] === "deploy:backend") {
+    current = await readFile(join(options.cwd, "convex/schema.ts"), "utf8")
+    closed = (await readFile(join(options.cwd, "convex/_generated/server.js"), "utf8")).includes("SITE_PAUSED")
+  }
   const step = args.join(" ")
-  const key = args[0] === "deploy:backend" ? (current?.includes("schemaValidation: false") ? "off" : "on") : step
+  const key = args[0] === "deploy:backend" ? (current?.includes("schemaValidation: false") ? "off" : closed ? "on" : "open") : step
+  calls.push({ command, args: [...args], options, schema: current, key, closed })
   if (interruptAt === key) { interruptAt = undefined; signals.emit("SIGINT"); return { code: null, stdout: "" } }
   if (fail[0] === key || (fail[0] && step.startsWith(fail[0]))) { fail.shift(); return { code: 1, stdout: "PRIVATE provider output" } }
   if (command === "git") {
     if (args[0] === "status") return { code: 0, stdout: dirty ? " M fixture" : "" }
+    if (args[0] === "ls-tree" && args[3] === "site/tables/") return { code: 0, stdout: (tableFiles[args[2]] ?? []).map((file) => `site/tables/${file}`).join("\n") }
     if (args[0] === "rev-parse") return { code: 0, stdout: liveSha }
     if (args[0] === "show") return { code: 0, stdout: JSON.stringify(blockLists[args[1].split(":")[0]].map((type) => ({ type }))) }
     if (args[0] === "worktree" && args[1] === "add") {
       const path = args[3]
-      await mkdir(join(path, "convex"), { recursive: true })
+      await mkdir(join(path, "convex/_generated"), { recursive: true })
       await writeFile(join(path, "convex/schema.ts"), schema)
+      await writeFile(join(path, "convex/_generated/server.js"), server)
     }
     if (args[0] === "worktree" && args[1] === "remove") await rm(args[3], { recursive: true, force: true })
   }
@@ -63,7 +83,7 @@ const runner: CommandRunner = async (command, args, options) => {
 }
 const restore = (extra: Partial<RestoreOptions> = {}) => restoreSite({ root, home, env: { NODE_ENV: "test" }, runner,
   number: 1, print: (line) => lines.push(line), choose: async () => answer, signals: signals as unknown as NodeJS.Process,
-  readZip, pageChecks, ...extra })
+  readZip, pageChecks, pauseCheck, ...extra })
 
 beforeEach(async () => {
   fixture = await realpath(await mkdtemp(join(homedir(), ".formulacms-restore-test-")))
@@ -78,15 +98,16 @@ beforeEach(async () => {
     await store.append({ kind: "push", utcTime: new Date().toISOString(), commitSha: sha, backend, vercelProjectId: "prj_fixture",
       backupPath, deploymentUrl: "https://live.vercel.app", steps: { backend: "passed", pages: "passed" } })
   }
-  calls = []; lines = []; fail = []; dirty = false; target = backend.url; answer = "r"; schema = originalSchema
+  calls = []; lines = []; fail = []; dirty = false; target = backend.url; answer = "r"; schema = originalSchema; server = generatedServer
   signals = new EventEmitter(); interruptAt = undefined; snapshots = []
   blockLists = { [chosenSha]: ["hero"], [liveSha]: ["rich-text"] }
+  tableFiles = {}
   readZip.mockClear(); readZip.mockImplementation(async () => empty)
-  pageChecks = vi.fn(async () => {})
+  pageChecks = vi.fn(async () => {}); pauseCheck = vi.fn(async () => {})
 })
 afterEach(async () => { vi.restoreAllMocks(); await rm(fixture, { recursive: true, force: true }) })
 
-describe("restore command and ten-step sequence", () => {
+describe("restore command and its sequence", () => {
   test.each(["restoring", "undo-pages", "interrupted", "interrupted-resume", "pending", "non-error"])("last action line survives the CLI failure handler: %s", async (stop) => {
     if (stop.startsWith("interrupted") || stop === "pending") {
       interruptAt = "exec convex import --prod --replace-all -y " + (await store.readRecords())[0].backupPath
@@ -179,9 +200,9 @@ describe("restore command and ten-step sequence", () => {
     try {
       signals.emit("SIGINT")
       signals.emit("SIGINT")
-      expect(lines).toEqual([RESTORE_INTERRUPTED])
+      expect(lines).toEqual([PAUSE_TEXT.unfinished, RESTORE_INTERRUPTED])
     } finally { release(); await result }
-    expect(lines).toEqual([RESTORE_INTERRUPTED, "Restore failed: backup validation interrupted", RESTORE_INTERRUPTED])
+    expect(lines).toEqual([PAUSE_TEXT.unfinished, RESTORE_INTERRUPTED, "Restore failed: backup validation interrupted", RESTORE_INTERRUPTED])
   })
 
   test.each([new Error("early refusal"), "not an Error"])("a failure without an action line is still reported once: %s", (error) => {
@@ -196,19 +217,31 @@ describe("restore command and ten-step sequence", () => {
     expect(() => parseRestoreArgs(args as string[])).toThrow("Usage:")
   })
 
-  test("backs up, warns, uses a detached checkout, deploys off/import/on, builds/pages/checks, records and cleans", async () => {
+  test("warns, closes, backs up, imports, puts back the code and the pages, opens last, records and cleans", async () => {
     const result = await restore()
     expect(result.outcome).toBe("restored")
     const operations = calls.filter((c) => c.args[0] === "deploy:backend" || c.args.includes("import") || c.command === "vercel")
+    const deploy = ["pnpm", "deploy:backend", "-y", "--codegen", "disable"]
     expect(operations.map((c) => [c.command, ...c.args])).toEqual([
-      ["vercel", "pull", "--yes", "--environment=production"],
-      ["pnpm", "deploy:backend", "-y"],
-      ["pnpm", "exec", "convex", "import", "--prod", "--replace-all", "-y", (await store.readRecords())[0].backupPath],
-      ["pnpm", "deploy:backend", "-y"],
-      ["vercel", "build", "--prod", "--yes"], ["vercel", "deploy", "--prebuilt", "--prod"],
+      ["vercel", "pull", "--yes", "--environment=production"], deploy,
+      ["pnpm", "exec", "convex", "import", "--prod", "--replace-all", "-y", (await store.readRecords())[0].backupPath], deploy,
+      ["vercel", "build", "--prod", "--yes"], ["vercel", "deploy", "--prebuilt", "--prod"], deploy,
     ])
+    expect(siteSteps()).toEqual(["export", "off", "export", "import", "on", "pages build", "pages deploy", "open"])
+    // Both checkouts are proven to point at this backend before the site closes, never on the busy backend after an import.
+    const identity = calls.flatMap((c, i) => c.args.includes("function-spec") && c.options.cwd !== root ? [i] : [])
+    expect(identity).toHaveLength(2)
+    expect(identity.at(-1)).toBeLessThan(calls.findIndex((c) => c.key === "off"))
+    // The code that is live closes the site; the chosen code replaces it after the import.
+    const codeAt = (key: string) => {
+      const cwd = calls.find((c) => c.key === key)!.options.cwd
+      return calls.find((c) => c.args[1] === "add" && c.args[3] === cwd)!.args[4]
+    }
+    expect(["off", "on", "open"].map(codeAt)).toEqual([liveSha, chosenSha, chosenSha])
+    expect(calls.filter((c) => c.args[0] === "deploy:backend").map((c) => c.closed)).toEqual([true, true, false])
     expect(operations[1].schema).toContain("schemaValidation: false")
     expect(operations[3].schema).toContain("schemaValidation: true")
+    expect(operations[6].schema).toBe(originalSchema)
     expect(operations.every((c) => c.options.cwd.startsWith(join(store.directory, "work")) && c.options.cwd !== root)).toBe(true)
     expect(calls.some((c) => c.args.join(" ") === "install --frozen-lockfile --offline")).toBe(true)
     expect(operations.every((c) => c.options.env.FORMULACMS_PUSH_BUILD === "")).toBe(true)
@@ -221,6 +254,13 @@ describe("restore command and ten-step sequence", () => {
     expect(lines.join("\n")).not.toContain("PRIVATE")
   })
 
+  test("a block that already failed in the older version is named, and the restore goes on", async () => {
+    const fault = 'The block "hero" on the page /en is not shown, because it has an error.'
+    const result = await restore({ runner: async (command, args, options) => ({ ...await runner(command, args, options), ...(args[0] === "build" ? { faults: [fault] } : {}) }) })
+    expect(result.outcome).toBe("restored")
+    expect(lines).toContain(fault)
+  })
+
   test("a backup that fits the code of its own push is restored, although today's code lacks the block", async () => {
     readZip.mockImplementationOnce(async () => backupOf(livePage("home", "en", "Home", ["hero"])))
     expect((await restore()).outcome).toBe("restored")
@@ -230,7 +270,7 @@ describe("restore command and ten-step sequence", () => {
   test("a backup that does not fit its own code stops before a new backup", async () => {
     readZip.mockImplementationOnce(async () => backupOf(livePage("home", "en", "Home", ["big-banner"])))
     await restore().catch((error: unknown) => reportRestoreFailure(error, (line) => lines.push(line)))
-    expect(lines).toEqual(["Restore stopped. 1 page in this backup uses a block that its code does not have: Big Banner. Choose another backup."])
+    expect(lines).toEqual(["Restore stopped. 1 page in this backup uses a block that its code does not have: Big Banner. Choose another version."])
     expect(calls.some((c) => c.args.includes("export") || c.args[0] === "deploy:backend")).toBe(false)
     expect(await store.readRecords()).toHaveLength(2)
   })
@@ -246,7 +286,7 @@ describe("restore command and ten-step sequence", () => {
     const result = await restore({ number: undefined })
     expect(result.record?.commitSha).toBe(liveSha)
     expect(calls.find((call) => call.args[0] === "worktree" && call.args[1] === "add")?.args[4]).toBe(liveSha)
-    expect(lines.join("\n")).toContain("Restore code and data to push 2")
+    expect(lines.join("\n")).toContain("Restore the code and data of the version of ")
   })
 
   test.each(["", "c", "unrecognised"])("cancel/default %j leaves no backup record", async (choice) => {
@@ -298,7 +338,7 @@ describe("restore command and ten-step sequence", () => {
 
   test.each([
     { choice: "c", failure: "", backups: 0 }, { choice: "d", failure: "", backups: 1 },
-    { choice: "r", failure: "", backups: 1 }, { choice: "r", failure: "pull --yes", backups: 1 },
+    { choice: "r", failure: "", backups: 1 }, { choice: "r", failure: "pull --yes", backups: 0 },
     { choice: "r", failure: "comparison", backups: 0 }, { choice: "r", failure: "prompt", backups: 0 },
     { choice: "r", failure: "interrupt", backups: 0 }, { choice: "c", failure: "exit", backups: 0 },
   ])("comparison lifetime: $choice / $failure", async ({ choice, failure, backups }) => {
@@ -347,51 +387,95 @@ describe("restore command and ten-step sequence", () => {
 
   test("falls back to online installation after offline cache miss", async () => {
     fail = ["install --frozen-lockfile --offline"]
-    await restore()
+    await restore({ number: 2 })
     expect(calls.filter((c) => c.args[0] === "install").every((c) => c.options.env.CI === "true")).toBe(true)
     expect(calls.filter((c) => c.args[0] === "install").map((c) => c.args)).toEqual([
       ["install", "--frozen-lockfile", "--offline"], ["install", "--frozen-lockfile"],
     ])
   })
 
-  test("exports for the warning, prompts, exports for undo, writes the marker, then deploys", async () => {
-    const order: string[] = []
-    let firstDeploy = true
-    await writeFile(join(root, "formulacms.push.json"), '{"keepBackups":1}')
+  test("the backup that the undo needs is made after the site closed, and its later changes are named", async () => {
+    await writeFile(join(root, "formulacms.versions.json"), '{"keepBackups":1}')
     const chosenPath = (await store.readRecords())[0].backupPath
-    await restore({
-      choose: async () => { order.push("prompt"); expect(snapshots).toHaveLength(1); return "r" },
+    const row = (id: string, fields = {}) => [id, { _id: id, _creationTime: 1, ...fields }] as const
+    readZip.mockImplementation(async (path?: string) => path !== snapshots[1] ? empty : new Map([
+      ["pages", new Map([row("late")])], ["formSubmissions", new Map([row("m1"), row("m2")])],
+    ]))
+    const result = await restore({
+      choose: async () => { expect(snapshots).toHaveLength(1); return "r" },
       runner: async (command, args, options) => {
-        if (args.includes("export")) {
-          order.push("export")
-          expect(await readMarker(store)).toBeNull()
-        }
-        if (args[0] === "deploy:backend" && firstDeploy) {
-          firstDeploy = false
-          const marker = await readMarker(store)
-          expect(marker).toMatchObject({ freshBackupPath: snapshots[1] })
-          expect(marker).not.toHaveProperty("warningBackupPath")
-          order.push("marker", "deploy")
-        }
+        if (args.includes("export") && snapshots.length === 1) expect(pauseCheck).toHaveBeenCalledWith(backend.url)
+        if (args.includes("import")) expect(await readMarker(store)).toMatchObject({ freshBackupPath: snapshots[1], importStarted: true })
         return runner(command, args, options)
       },
     })
-    expect(order).toEqual(["export", "prompt", "export", "marker", "deploy"])
+    expect(result.outcome).toBe("restored")
+    expect(lines.at(-1)).toBe(`1 page and 2 messages were saved after you reviewed the changes. Their only copy is in ${snapshots[1]}.`)
     const backupRecords = (await store.readRecords()).filter((row) => row.kind === "backup")
     expect(backupRecords.map((row) => row.backupPath)).toEqual([snapshots[1]])
     await expect(lstat(snapshots[0])).rejects.toThrow()
-    for (const path of [chosenPath, snapshots[1]]) {
-      expect((await lstat(path)).isFile()).toBe(true)
-      if (path !== chosenPath) expect(lines.join("\n")).toContain(`Backup saved: ${path}`)
-    }
+    for (const path of [chosenPath, snapshots[1]]) expect((await lstat(path)).isFile()).toBe(true)
   })
 
-  test("a failed post-confirmation export leaves no marker or backend changes", async () => {
-    await expect(restore({ choose: async () => { fail = ["exec convex export"]; return "r" } })).rejects.toThrow("Pre-restore backup failed")
-    expect(snapshots).toHaveLength(1)
+  test("the own tables of the site are named before the choice, and at the end when they changed after it; also a table that one of the two versions does not have", async () => {
+    tableFiles = { [chosenSha]: ["old.ts"], [liveSha]: ["README.md", "bookings.test.ts", "bookings.ts"] }
+    const rows = (...ids: string[]) => new Map(ids.map((id) => [id, { _id: id, _creationTime: 1, name: "PRIVATE" }]))
+    readZip.mockImplementation(async (path?: string) => path === snapshots[1]
+      ? new Map([["bookings", rows("a", "b", "c")], ["authSessions", rows("s", "t")]])
+      : path === snapshots[0] ? new Map([["bookings", rows("a", "b")], ["authSessions", rows("s")]])
+      : new Map([["old", rows("o")]]))
+    let warning = ""
+    await restore({ choose: async () => { warning = lines.join("\n"); return "r" } })
+    expect(warning).toContain("  Your table bookings: 2 added, 0 changed, 0 removed\n  Your table old: 0 added, 0 changed, 1 removed\n")
+    expect(lines.slice(-2)).toEqual([
+      `Your own tables changed after you reviewed the changes. The only copy of these changes is in ${snapshots[1]}.`,
+      "  Your table bookings: 1 added, 0 changed, 0 removed",
+    ])
+    expect(lines.join("\n")).not.toMatch(/PRIVATE|authSessions/)
+  })
+
+  test.each(["closing refused", "off", "export"])("before the import (%s) the undo puts back code only: no import, no lost message", async (failure) => {
+    if (failure === "closing refused") pauseCheck.mockRejectedValueOnce(new Error("Saving and messages could not be turned off."))
+    const result = await restore({ choose: async () => { if (failure !== "closing refused") fail = [failure === "off" ? "off" : "exec convex export"]; return "r" } })
+    expect(result).toEqual({ outcome: "undone", record: undefined })
+    expect(siteSteps()).toEqual(failure === "export" ? ["export", "off", "export", "open"] : ["export", "off", "open"])
+    const opened = calls.findLast((c) => c.key === "open")!
+    expect(calls.find((c) => c.args[1] === "add" && c.args[3] === opened.options.cwd)?.args[4]).toBe(liveSha)
     expect(await readMarker(store)).toBeNull()
-    expect(calls.some((c) => c.args[0] === "deploy:backend" || c.args.includes("import"))).toBe(false)
-    expect((await store.readRecords()).filter((row) => row.kind === "backup")).toHaveLength(0)
+    expect((await store.readRecords()).some((row) => row.kind === "restore")).toBe(false)
+    expect(lines.at(-1)).toBe(`The restore was undone. Your content was not replaced. ${PAUSE_TEXT.undone}`)
+  })
+
+  test("a computer that goes off while the site opens: going on only opens, never imports or undoes", async () => {
+    interruptAt = "open"
+    await expect(restore()).rejects.toThrow()
+    expect(lines).not.toContain(PAUSE_TEXT.unfinished)
+    expect(await readMarker(store)).toMatchObject({ phase: "opening", opens: "chosen" })
+    calls = []; fail = ["open"]
+    await expect(restore({ number: undefined })).rejects.toThrow("failed")
+    expect(siteSteps()).toEqual(["open"])
+    calls = []
+    expect((await restore({ number: undefined })).outcome).toBe("restored")
+    expect(siteSteps()).toEqual(["open"])
+  })
+
+  test("a record that cannot be written after the opening: the output does not say that saving is paused", async () => {
+    const append = PushStore.prototype.append
+    vi.spyOn(PushStore.prototype, "append").mockImplementation(async function (this: PushStore, row) {
+      if (row.kind === "restore") throw new Error("disk full")
+      return append.call(this, row)
+    })
+    await expect(restore()).rejects.toThrow("disk full")
+    expect(siteSteps().at(-1)).toBe("open")
+    expect(lines).not.toContain(PAUSE_TEXT.unfinished)
+    expect(lines.at(-1)).toBe("Run `pnpm site:restore` to finish it.")
+  })
+
+  test("generated server code without the two expected lines stops before the site is touched", async () => {
+    server = generatedServer.replace("export const action = actionGeneric;", "export const action = custom;")
+    await expect(restore()).rejects.toThrow('exactly once in convex/_generated/server.js')
+    expect(siteSteps()).toEqual(["export"])
+    expect(await readMarker(store)).toBeNull()
   })
 
   test("a first-run pull failure leaves no backend changes and removes the marker", async () => {
@@ -420,7 +504,7 @@ describe("restore command and ten-step sequence", () => {
     } })
     expect(result.outcome).toBe("restored")
     expect(await readMarker(store)).toBeNull()
-    expect(lines.at(-1)).toBe(`Restore ${result.record?.number} finished.`)
+    expect(lines.at(-1)).toMatch(new RegExp(`^Restore finished\\. .+ \\(number ${result.record?.number}\\)\\.$`))
     expect(lines.join("\n")).not.toMatch(/not complete|Run `pnpm site:restore`|backend may still be working/)
     if (failure === "cleanup") {
       const path = calls.find((c) => c.args[1] === "add")!.args[3]
@@ -438,9 +522,9 @@ describe("restore command and ten-step sequence", () => {
 
   test("refuses dirty trees, unavailable records and source repositories before writes", async () => {
     dirty = true
-    await expect(restore()).rejects.toThrow("uncommitted")
+    await expect(restore()).rejects.toThrow("not saved in Git yet")
     dirty = false
-    await expect(restore({ number: 99 })).rejects.toThrow("not available")
+    await expect(restore({ number: 99 })).rejects.toThrow("There is no version with the number 99")
     await writeFile(join(root, ".formulacms/place.json"), '{"format":1,"place":"mother"}')
     await expect(restore()).rejects.toThrow("never the source")
     expect(snapshots).toHaveLength(0)
@@ -479,57 +563,77 @@ describe("restore command and ten-step sequence", () => {
 })
 
 describe("N1-N3 recovery", () => {
-  test.each([
-    { phase: "restoring", missing: false }, { phase: "restoring", missing: true },
-    { phase: "undoing", missing: false }, { phase: "undoing", missing: true },
-  ])("$phase pages resume (missing checkout: $missing) never deploys or imports the backend again", async ({ phase, missing }) => {
-    fail = phase === "undoing" ? ["on", "build --prod"] : ["build --prod"]
-    await expect(restore()).rejects.toThrow("Page build failed")
-    const marker = (await readMarker(store))!
-    expect(marker.backendComplete).toMatchObject({ phase })
-    if (missing) await rm(marker.backendComplete!.checkoutPath, { recursive: true })
-    const exports = snapshots.length
+  test.each(["restoring", "undoing"])("%s pages resume only opens the site: no import and no second backup", async (phase) => {
+    if (phase === "undoing") pageChecks.mockRejectedValueOnce(new PageCheckError("home:en", "restored site needs setup", "non-public"))
+    let builds = 0
+    await expect(restore({ runner: async (command, args, options) => {
+      if (args[0] === "build" && ++builds === (phase === "undoing" ? 2 : 1)) fail = ["build --prod"]
+      return runner(command, args, options)
+    } })).rejects.toThrow("Page build failed")
+    expect(await readMarker(store)).toMatchObject({ phase, backendComplete: true })
+    expect(lines).toContain(PAUSE_TEXT.unfinished)
     calls = []
     const result = await restore({ number: undefined, choose: async () => { throw Error("no prompt") } })
     expect(result.outcome).toBe(phase === "restoring" ? "restored" : "undone")
-    expect(calls.some((c) => c.args[0] === "deploy:backend" || c.args.includes("import"))).toBe(false)
-    expect(calls.some((c) => c.command === "vercel" && c.args[0] === "build")).toBe(true)
-    expect(calls.filter((c) => c.command === "vercel" && c.args[0] === "pull")).toHaveLength(missing ? 1 : 0)
-    expect(snapshots).toHaveLength(exports)
+    expect(siteSteps()).toEqual(["pages build", "pages deploy", "open"])
   })
 
-  test("undo recovers the backend despite pull failure; pages retry settings and resume never imports again", async () => {
-    fail = ["on", "pull --yes", "pull --yes"]
-    await expect(restore()).rejects.toThrow("Vercel settings failed")
-    const marker = (await readMarker(store))!
-    expect(marker).toMatchObject({ phase: "undoing", settingsPrepared: { ready: false }, backendComplete: { phase: "undoing" } })
-    expect(await readFile(marker.freshBackupPath, "utf8")).toBe("synthetic backup")
-    const undoPull = calls.findIndex((c, i) => c.args[0] === "pull" && i > calls.findIndex((c) => c.args[0] === "deploy:backend"))
-    expect(calls.slice(undoPull).filter((c) => c.args[0] === "deploy:backend")).toHaveLength(2)
-    expect(calls.slice(undoPull).find((c) => c.args.includes("import"))?.args.at(-1)).toBe(marker.freshBackupPath)
-    expect(calls.slice(undoPull).filter((c) => c.args[0] === "pull")).toHaveLength(2)
-    expect(lines.join("\n")).toContain("Undo did not finish. Last confirmed code:")
-    expect(lines.filter((line) => line.includes("Run `pnpm site:restore`"))).toHaveLength(1)
+  test.each(["build --prod", "deploy --prebuilt"])("pages that fail twice at %s: the content comes back, and the live pages when a deployment was tried", async (failure) => {
+    fail = [failure]
+    await expect(restore()).rejects.toThrow("failed")
+    calls = []; fail = [failure]
+    expect((await restore({ number: undefined })).outcome).toBe("undone")
+    expect(calls.find((c) => c.args.includes("import"))?.args.at(-1)).toBe(snapshots[1])
+    const tried = failure === "build --prod" ? [] : ["pages build", "pages deploy"]
+    expect(siteSteps()).toEqual([...(tried.length ? tried : ["pages build"]), "off", "import", "on", ...tried, "open"])
+    if (tried.length) {
+      const { cwd } = calls.findLast((c) => c.command === "vercel" && c.args[0] === "deploy")!.options
+      expect(calls.find((c) => c.args[1] === "add" && c.args[3] === cwd)?.args[4]).toBe(liveSha)
+    }
+    expect(snapshots).toHaveLength(2)
+    expect(await readMarker(store)).toBeNull()
+  })
+
+  test("a computer that goes off while the pages go online: a later undo also puts back the pages", async () => {
+    interruptAt = "deploy --prebuilt --prod"
+    await expect(restore()).rejects.toThrow(RESTORE_INTERRUPTED)
+    fail = ["build --prod"]
+    await expect(restore({ number: undefined })).rejects.toThrow("Page build failed")
+    calls = []; fail = ["build --prod"]
+    expect((await restore({ number: undefined })).outcome).toBe("undone")
+    expect(siteSteps()).toEqual(["pages build", "off", "import", "on", "pages build", "pages deploy", "open"])
+  })
+
+  test("a backend that is still busy with an interrupted import is asked again, and the resume goes on", async () => {
+    interruptAt = "exec convex import --prod --replace-all -y " + (await store.readRecords())[0].backupPath
+    await expect(restore()).rejects.toThrow(RESTORE_INTERRUPTED)
+    fail = ["exec convex function-spec", "exec convex function-spec"]
+    expect((await restore({ number: undefined })).outcome).toBe("restored")
+    fail = Array.from({ length: 5 }, () => "exec convex function-spec")
+    await expect(restore()).rejects.toThrow("Backend identity check failed")
+  })
+
+  test("a failed preparation of a resumed restore stops and keeps everything, without an undo", async () => {
+    interruptAt = "exec convex import --prod --replace-all -y " + (await store.readRecords())[0].backupPath
+    await expect(restore()).rejects.toThrow(RESTORE_INTERRUPTED)
     calls = []; fail = ["pull --yes"]
     await expect(restore({ number: undefined })).rejects.toThrow("Vercel settings failed")
-    expect(await readMarker(store)).toMatchObject({ phase: "undoing", freshBackupPath: marker.freshBackupPath })
-    expect(calls.some((c) => c.args[0] === "deploy:backend" || c.args.includes("import"))).toBe(false)
-    calls = []
-    expect((await restore({ number: undefined })).outcome).toBe("undone")
-    expect(calls.filter((c) => c.args[0] === "pull")).toHaveLength(1)
-    expect(calls.some((c) => c.args[0] === "deploy:backend" || c.args.includes("import"))).toBe(false)
+    expect(siteSteps()).toEqual([])
+    expect(await readMarker(store)).toMatchObject({ phase: "restoring", freshBackupPath: snapshots[1] })
   })
+
   test.each(["on", "exec convex import"])("automatically undoes a failed %s once", async (failure) => {
     fail = [failure]
     const result = await restore()
     expect(result.outcome).toBe("undone")
     const pushes = calls.filter((c) => c.args[0] === "deploy:backend")
-    expect(pushes.map((c) => c.schema?.includes("schemaValidation: false"))).toEqual(failure === "on" ? [true, false, true, false] : [true, true, false])
+    expect(pushes.map((c) => c.schema?.includes("schemaValidation: false"))).toEqual(failure === "on" ? [true, false, true, false, false] : [true, true, false, false])
     const checkouts = calls.filter((c) => c.args[0] === "worktree" && c.args[1] === "add")
-    expect(checkouts.map((c) => c.args[4])).toEqual([chosenSha, liveSha])
+    expect(checkouts.map((c) => c.args[4])).toEqual([liveSha, chosenSha])
     const imports = calls.filter((c) => c.args.includes("import"))
     expect(imports.at(-1)?.args.at(-1)).toBe(snapshots[1])
-    expect(pageChecks).toHaveBeenCalledOnce()
+    // The pages were never replaced, so nothing is built for the undo.
+    expect(pageChecks).not.toHaveBeenCalled()
     expect(result.record?.commitSha).toBe(liveSha)
     expect(await readMarker(store)).toBeNull()
   })
@@ -541,8 +645,8 @@ describe("N1-N3 recovery", () => {
     expect(marker).toMatchObject({ phase: "undoing", freshBackupPath: snapshots[1], liveCommitSha: liveSha })
     expect((await lstat(store.markerPath)).mode & 0o777).toBe(0o600)
     expect(calls.filter((c) => c.args[0] === "deploy:backend")).toHaveLength(failure === "on" ? 4 : 3)
-    expect(lines.join("\n")).toContain(`schema validation ${failure === "off" ? "unknown" : "off"}`)
-    expect(lines.join("\n")).toContain(`Last confirmed code: ${failure === "off" ? "unknown (a backend push did not finish)" : liveSha}`)
+    expect(lines.join("\n")).toContain(`schema validation ${failure === "exec convex import" ? "off" : "unknown"}`)
+    expect(lines.join("\n")).toContain(`Last confirmed code: ${failure !== "exec convex import" ? "unknown (an update of the backend did not finish)" : liveSha}`)
     const expectedData = failure === "off" ? (await store.readRecords())[0].backupPath : failure === "on" ? snapshots[1] : "unknown (an interrupted import may still be running)"
     expect(lines.join("\n")).toContain(`data = ${expectedData}`)
     expect(lines.join("\n")).toContain(`Pre-restore backup: ${snapshots[1]}`)
@@ -559,7 +663,8 @@ describe("N1-N3 recovery", () => {
     expect((await restore({ number: undefined, choose: async () => { throw Error("must not ask") } })).outcome).toBe("undone")
     expect(snapshots).toHaveLength(before)
     expect(calls.filter((c) => c.args[0] === "worktree" && c.args[1] === "add").map((c) => c.args[4])).toEqual([liveSha])
-    expect(lines.join("\n")).not.toContain("Restore code and data to push")
+    expect(siteSteps()).toEqual(["off", "import", "on", "open"])
+    expect(lines.join("\n")).not.toContain("Restore the code and data")
     expect(await readMarker(store)).toBeNull()
   })
 
@@ -592,7 +697,7 @@ describe("N1-N3 recovery", () => {
     })
     if (signal === "exit") {
       await expect(result).resolves.toMatchObject({ outcome: "restored" })
-      expect(lines.at(-1)).toMatch(/^Restore \d+ finished\.$/)
+      expect(lines.at(-1)).toMatch(/^Restore finished\. The version of .+ \(number 1\) is online again, and saving and messaging are available\. Sign in again if prompted\. This restore is saved as the version of .+ \(number 4\)\.$/)
     } else await expect(result).rejects.toThrow(RESTORE_INTERRUPTED)
     expect(lines.join("\n")).not.toContain("cleanup refused")
     if (signal === "exit") expect(await readMarker(store)).toBeNull()
@@ -600,7 +705,7 @@ describe("N1-N3 recovery", () => {
     expect(signals.listenerCount(signal)).toBe(0)
   })
 
-  test("site:push refuses the same pending marker", async () => {
+  test("site:prod refuses the same pending marker", async () => {
     await mkdir(join(root, "convex/_generated"), { recursive: true })
     for (const name of ["api.js", "api.d.ts", "server.js", "dataModel.d.ts"]) await writeFile(join(root, "convex/_generated", name), "fixture")
     await writeMarker(store, { chosenRecordNumber: 1, freshBackupPath: (await store.readRecords())[1].backupPath,
@@ -704,7 +809,7 @@ describe("N1-N3 recovery", () => {
     await expect(restore()).rejects.toThrow("transient")
     calls = []; lines = []
     expect((await restore({ number: undefined })).outcome).toBe("restored")
-    expect(calls.some((c) => c.args[0] === "deploy:backend" || c.args.includes("import"))).toBe(false)
+    expect(siteSteps()).toEqual(["pages build", "pages deploy", "open"])
     expect(await readMarker(store)).toBeNull()
     expect(lines).not.toContain("Restore did not pass. Undoing it with the pre-restore backup…")
   })
@@ -724,7 +829,7 @@ describe("N1-N3 recovery", () => {
     if (resume) {
       pageChecks.mockRejectedValueOnce(new Error("undo page unavailable"))
       await expect(restore()).rejects.toThrow("undo page unavailable")
-      expect(await readMarker(store)).toMatchObject({ phase: "undoing", lastStep: "page-checks", backendComplete: { phase: "undoing" } })
+      expect(await readMarker(store)).toMatchObject({ phase: "undoing", lastStep: "page-checks", backendComplete: true })
       expect(lines.at(-1)).toBe("Run `pnpm site:restore` to try the pages again.")
       calls = []; lines = []
     }
@@ -736,7 +841,7 @@ describe("N1-N3 recovery", () => {
     expect(await readMarker(store)).toBeNull()
     expect(await readdir(join(store.directory, "work"))).toEqual([])
     expect(lines).toContain("The site before this restore was not set up yet. Open https://site.example/setup to finish setting it up.")
-    expect(lines.at(-1)).toBe("The restore was undone. The pre-restore code and data are back.")
+    expect(lines.at(-1)).toBe(`The restore was undone. The pre-restore code and data are back. ${PAUSE_TEXT.undone} ${PAUSE_TEXT.signIn}`)
     expect(calls.filter((c) => c.args.includes("import"))).toHaveLength(resume ? 0 : 2)
   })
 
@@ -754,7 +859,7 @@ describe("N1-N3 recovery", () => {
     pageChecks.mockRejectedValueOnce(new PageCheckError("home:en", "restored site is setup", "non-public"))
       .mockImplementationOnce(undoPage)
     await expect(restore()).rejects.toThrow(message)
-    expect(await readMarker(store)).toMatchObject({ phase: "undoing", lastStep: "page-checks", backendComplete: { phase: "undoing" } })
+    expect(await readMarker(store)).toMatchObject({ phase: "undoing", lastStep: "page-checks", backendComplete: true })
     expect(await readMarker(store)).not.toHaveProperty("failedPageCheck")
     expect(lines.at(-1)).toBe("Run `pnpm site:restore` to try the pages again.")
     expect(calls.filter((c) => c.args.includes("import"))).toHaveLength(2)
@@ -762,19 +867,11 @@ describe("N1-N3 recovery", () => {
     calls = []; lines = []
     pageChecks.mockImplementationOnce(undoPage)
     await expect(restore({ number: undefined })).rejects.toThrow(message)
-    expect(await readMarker(store)).toMatchObject({ phase: "undoing", lastStep: "page-checks", backendComplete: { phase: "undoing" } })
+    expect(await readMarker(store)).toMatchObject({ phase: "undoing", lastStep: "page-checks", backendComplete: true })
     expect(lines.at(-1)).toBe("Run `pnpm site:restore` to try the pages again.")
     expect(calls.some((c) => c.args[0] === "deploy:backend" || c.args.includes("import"))).toBe(false)
     expect((await restore({ number: undefined })).outcome).toBe("undone")
     expect(await readMarker(store)).toBeNull()
-  })
-
-  test.each(["build --prod", "deploy --prebuilt"])("undo hosting failure at %s gives the pages retry line", async (failure) => {
-    fail = ["on", failure]
-    await expect(restore()).rejects.toThrow("failed")
-    expect(await readMarker(store)).toMatchObject({ phase: "undoing", backendComplete: { phase: "undoing" } })
-    expect(lines.at(-1)).toBe("Run `pnpm site:restore` to try the pages again.")
-    expect(calls.filter((c) => c.args.includes("import"))).toHaveLength(2)
   })
 
   test("refuses malformed saved check identities without discarding recovery state", async () => {

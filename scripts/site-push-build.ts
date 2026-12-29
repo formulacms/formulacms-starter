@@ -11,13 +11,13 @@ export async function buildPushPages(
   const buildEnv = await pageBuildEnvironment(root, env, env.NEXT_PUBLIC_CONVEX_URL!)
   await checkedCommand(runner, "Production page build", "vercel", ["build", "--prod", "--yes"], { cwd: root, env: buildEnv })
   if (await checkedCommand(runner, "Git status", "git", ["status", "--porcelain", "--untracked-files=all"], { cwd: root, env })) {
-    throw new Error("The build changed tracked or untracked source files. Commit them before pushing the backend.")
+    throw new Error("The build changed files of your site. Commit them, then run pnpm site:prod again.")
   }
 }
 
 if (process.argv[1]?.replaceAll("\\", "/").endsWith("/scripts/site-push-build.ts")) {
   buildPushPages().catch((error: unknown) => {
-    console.error(`Push build failed: ${error instanceof Error ? error.message : "The build did not finish."}`)
+    console.error(`The build of your pages failed: ${error instanceof Error ? error.message : "The build did not finish."}`)
     process.exitCode = 1
   })
 }

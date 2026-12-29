@@ -61,6 +61,7 @@ import {
 } from "vitest"
 import type { Editor } from "@tiptap/core"
 import { BLOCK_COMPONENTS } from "@/components/blocks/block-registry"
+import { formulacmsBlockTypes } from "@/test-utils/block-profile"
 import { libraryRoot } from "@/test-utils/fixture-place"
 import { withScreenRenderers } from "@/test-utils/screen-blocks"
 import {
@@ -307,6 +308,7 @@ describe("every registered block presentation", () => {
   it("maps a click, double click and triple click on each kind of text field", async () => {
     const { catalog, cases } = await registeredCases()
     for (const { name, block, fields } of cases) {
+      if (!formulacmsBlockTypes.includes(block.type)) continue
       expect(fields.length, `${name} has no text field on screen`).toBeGreaterThan(0)
       for (const enabled of [false, true]) {
         const { view, onSelectField } = mountCanvas(

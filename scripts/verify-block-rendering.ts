@@ -13,6 +13,7 @@ import {
   type InstalledBlockType,
 } from "@/convex/lib/blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
+import { CLOSED_PART } from "@/app/(sim)/block-sim/[type]/block-preview-frame"
 import { sampleFields } from "@/app/(sim)/block-sim/[type]/sim-sample-state"
 import { loadBlockSimBaseUrl } from "./lib/block-sim-base"
 import { waitForBlockSimReady } from "./lib/block-sim-readiness"
@@ -501,40 +502,44 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
       (selector) => (window as unknown as FieldBoxWindow).__fcgShows(document.querySelector(selector)!),
       at(path)
     )
-  // A field inside a closed part of the block (a closed FAQ answer) is
-  // opened first with the nearest closed disclosure control around it (an
-  // accordion trigger), when the block has one.
-  const openPart = (path: string) =>
-    page.evaluate((selector) => {
+  // A field on or inside a closed part of the block (a closed FAQ answer) is
+  // opened first: with the control that it stands on or that says it shows the
+  // field, or for a hidden field the nearest closed one around it.
+  const openPart = (path: string, shown: boolean) =>
+    page.evaluate(([selector, closed, shown]) => {
       const host = document.querySelector<HTMLElement>(selector)!
-      for (let node = host.parentElement; node; node = node.parentElement) {
-        const control = Array.from(
-          node.querySelectorAll<HTMLElement>('[aria-expanded="false"]')
-        ).find((element) => !host.contains(element))
+      const own = Array.from(document.querySelectorAll<HTMLElement>("[aria-expanded],[role=tab],summary")).filter((control) =>
+        control.contains(host) || document.getElementById(control.getAttribute("aria-controls") ?? "")?.contains(host))
+      for (const control of own) if (control.matches(closed)) control.click()
+      if (own.length) return true
+      for (let node = shown ? null : host.parentElement; node; node = node.parentElement) {
+        const control = Array.from(node.querySelectorAll<HTMLElement>(closed))
+          .find((element) => element.role !== "tab" && !host.contains(element))
         if (!control) continue
         control.click()
         return true
       }
       return false
-    }, at(path))
+    }, [at(path), CLOSED_PART, shown] as const)
 
   // The guarantees hold for every field an owner can see and click. A field
   // check that fails is a failure line; the next field and block still run.
   for (const path of paths) {
     const where = `${label} ${path}`
     try {
-      if (!(await isShown(path))) {
-        if (await openPart(path)) {
-          await page.waitForFunction((selector) => {
-            const host = document.querySelector(selector)
-            return Boolean(host) && (window as unknown as FieldBoxWindow).__fcgShows(host!)
-          }, at(path)).catch(() => {
-            throw new Error("the field stayed hidden after its section opened.")
-          })
-        } else {
-          notes.push(`${where}: hidden, not clickable.`)
-          continue
-        }
+      const shown = await isShown(path)
+      if (await openPart(path, shown)) {
+        await page.waitForFunction((selector) => {
+          const host = document.querySelector(selector)
+          return Boolean(host) && (window as unknown as FieldBoxWindow).__fcgShows(host!)
+        }, at(path)).catch(() => {
+          throw new Error("the field stayed hidden after its section opened.")
+        })
+        // The other parts of its group can still be closing.
+        await blockIsStill(page, rootSelector)
+      } else if (!shown) {
+        notes.push(`${where}: hidden, not clickable.`)
+        continue
       }
       await checkField(path, where)
     } catch (error) {
@@ -599,9 +604,10 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
   // A wrapped field whose first line only is on screen: opening it must
   // neither scroll the frame nor move the field.
   const wrapped = await page.evaluate(
-    (selectors) => {
+    ([selectors, closed]) => {
       for (const [path, selector] of selectors) {
         const host = document.querySelector<HTMLElement>(selector)!
+        if (host.closest(closed) || !(window as unknown as FieldBoxWindow).__fcgShows(host)) continue
         const line = parseFloat(getComputedStyle(host).lineHeight) || 24
         const box = host.getBoundingClientRect()
         if (box.height < line * 1.6) continue
@@ -613,7 +619,7 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
       }
       return null
     },
-    paths.map((path) => [path, at(path)] as const)
+    [paths.map((path) => [path, at(path)] as const), CLOSED_PART] as const
   )
   if (wrapped) {
     try {
@@ -667,6 +673,8 @@ async function checkBlock(
     await checkBlockSmoke(page, label, hasText)
     await checkA11y(page, axePath, label)
     const hasParts = (await page.locator("[data-block-preview-root] details").count()) > 0
+    // The badge of the development server covers the last line of a tall block.
+    await page.addStyleTag({ content: "nextjs-portal{display:none!important}" })
     // It opens and closes editors.
     if (hasText) await checkClickEditing(page, label, `${type}/default`, expectedPaths, proofs, type)
     // Last: it leaves the editor for the public drawing of the block.

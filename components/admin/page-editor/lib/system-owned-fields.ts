@@ -1,7 +1,7 @@
 import { SYSTEM_OWNED_SHARED_FIELDS as CONTENT_TYPE_SYSTEM_OWNED_SHARED_FIELDS } from "@/convex/lib/contentTypes/fieldOwnership"
 
 /**
- * System-owned field ownership map (plan 029 C8).
+ * System-owned field ownership map.
  *
  * The generic descriptor-driven Content panel renders every descriptor field
  * EXCEPT those already rendered by a dedicated system panel — title/meta by

@@ -36,6 +36,7 @@ const config = {
   defaultLocale: "en",
   enabledLocales: ["en", "fr"],
   languageVersion: 2,
+  timezone: "America/Montreal",
 }
 const input: LiveFrameInput = {
   buildId: "build",
@@ -51,7 +52,7 @@ const input: LiveFrameInput = {
   inlineEditingEnabled: true,
   mode: "light",
 }
-function stored(pageType: string, siteConfig = config) {
+function stored(pageType: string, siteConfig: Partial<typeof config> = config) {
   reads.auth.mockImplementation(async (ref) =>
     getFunctionName(ref) === "cms/pages:getForEdit"
       ? { page: { pageType } }
@@ -76,6 +77,7 @@ it.each(["page"] as const)(
       mediaUrls: {},
       publicPath: "/published",
     })
+    expect(reads.context).toHaveBeenCalledWith(expect.objectContaining({ timeZone: "America/Montreal" }))
   }
 )
 it(

@@ -190,7 +190,7 @@ const signature = (item: PrePublishChecklistItem) => `${item.params?.fieldName}:
 const legacyAddress = (item: PrePublishChecklistItem): PrePublishChecklistItem => ({
   ...item, ...(item.field ? { field: item.field.replace(/\.\[/g, "[") } : {}),
 })
-// B281 (#245) approved deltas, each named: alt text is a warning, and an image
+// Approved deltas, each named: alt text is a warning, and an image
 // blocker's message names its field. Everything else stays compared exactly.
 const b281AltTextWarning = (item: PrePublishChecklistItem): PrePublishChecklistItem =>
   item.code === "missing_image_alt_text" ? { ...item, severity: "warning" } : item
@@ -206,7 +206,7 @@ const placeholderImageIsAWarning = (item: PrePublishChecklistItem): PrePublishCh
     : item
 const legacyExpected = (item: PrePublishChecklistItem) =>
   placeholderImageIsAWarning(b281AltTextWarning(legacyAddress(item)))
-// The checklist normalizes reference ids before reading them (#245).
+// The checklist normalizes reference ids before reading them.
 const fakeDb = <T,>(get: T) => ({
   get, normalizeId: (_table: string, id: string) => id,
   // No module row: the optional modules are off.
@@ -246,14 +246,14 @@ const nestedRow = group({
 const filledRow = { body: heading, photo: { url: "/real.png", alt: "Real image" }, related: { pageId: "pages:reference" }, caption: "Read", destination: { type: "external", url: "/read" } }
 const enabledRow = group({ enabled: boolean({ default: true }), caption: text() })
 const enabledOuterRow = group({ enabled: boolean({ default: true }), caption: text(), rows: list(enabledRow) })
-// Owner 2026-12-06: omitted parts, both sides of links and one active row are required.
+// Owner 2026-12-28: only a part that is marked as required stops Publish, also a side of a link; one active row is required.
 const cases: Case[] = [
-  { name: "optional ancestor omitted", definition: { primary: optionalGroup }, block: custom(), removed: ["extra.photo:image"], added: ["extra.photo:image"] },
+  { name: "optional ancestor omitted", definition: { primary: optionalGroup }, block: custom(), removed: ["extra.photo:image", "extra.body:text"] },
   { name: "optional ancestor partly filled activates its required children", definition: { primary: optionalGroup }, block: custom({ extra: { body: heading, photo: { url: PLACEHOLDER_IMAGE_URL } } }) },
   { name: "list below min", definition: { primary: group({}), items: list(group({ caption: text() }), { min: 2 }) }, block: custom({}, [{ caption: "One row" }]), added: ["items:text"] },
   { name: "disabled row does not satisfy list minimum", definition: { primary: group({}), items: list(group({ enabled: boolean({ default: true }), caption: text() }), { min: 2 }) }, block: custom({}, [{ enabled: true, caption: "Active" }, { enabled: false, caption: "" }]), removed: ["[1].caption:text"], added: ["items:text"], schemaValid: true },
   { name: "label-only link", definition: { primary: paired }, block: custom({ caption: "Read", destination: { type: "none" } }), added: ["destination:link_pair"] },
-  { name: "destination-only link", definition: { primary: paired }, block: custom({ caption: "", destination: { type: "external", url: "/read" } }), added: ["destination:link_pair"] },
+  { name: "destination-only link", definition: { primary: paired }, block: custom({ caption: "", destination: { type: "external", url: "/read" } }) },
   { name: "optional empty link pair", definition: { primary: paired }, block: custom({ caption: "", destination: { type: "none" } }), added: ["destination:link_pair"] },
   { name: "whitespace-only URL with a label is an empty destination (M5)", definition: { primary: paired }, block: custom({ caption: "Read", destination: { type: "external", url: "   " } }), added: ["destination:link_pair"] },
   { name: "whitespace-only anchor with a label is an empty destination (M5)", definition: { primary: paired }, block: custom({ caption: "Read", destination: { type: "anchor", anchor: " " } }), added: ["destination:link_pair"] },

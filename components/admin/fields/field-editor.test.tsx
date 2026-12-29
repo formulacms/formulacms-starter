@@ -48,7 +48,7 @@ vi.mock("@/lib/use-drag-reorder", async (importOriginal) => ({
   },
 }))
 
-// FieldsEditor is the descriptor-generic seam plan 029 C8 exposes: the same
+// FieldsEditor is the descriptor-generic seam: the same
 // primitive walker that renders a block's `primary` group now renders a
 // content-type descriptor's shared/localized bags. These tests pin the
 // interface guarantees the ContentTypeFieldsPanel and future non-block
@@ -362,7 +362,7 @@ it("NEW carries an explicit structural signal through the real nested widget for
 
 // The arrows of list rows, used from the keyboard. The browser turns Enter and
 // Space on a focused button into a click; jsdom does not, so `press` clicks.
-describe("B710 B751 list rows move with the up and down arrows", () => {
+describe("list rows move with the up and down arrows", () => {
   // jsdom has no layout, so it has no scrollIntoView.
   beforeEach(() => {
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() })
@@ -579,7 +579,7 @@ describe("ED3 editable draft identity and numbers", () => {
     fireEvent.change(input, { target: { value: "" } })
     expect(writes).toEqual([-1.5])
     fireEvent.blur(input)
-    expect(writes).toEqual([-1.5, optional ? undefined : 7])
+    expect(writes).toEqual([-1.5, undefined])
     expect(writes.some((value) => typeof value === "number" && Number.isNaN(value))).toBe(false)
   })
 })
@@ -603,7 +603,8 @@ it.each(["-", "1.", "NaN", "Infinity"])("number treats native-sanitized incomple
   expect(writes).not.toHaveBeenCalled()
   expect(input).toHaveValue(null)
   fireEvent.blur(input)
-  expect(writes).toHaveBeenCalledWith({ amount: 7 })
+  // An empty number stays empty: nobody typed 7.
+  expect(writes).toHaveBeenCalledWith({ amount: undefined })
 })
 
 
@@ -781,10 +782,10 @@ describe("Required mark on block fields", () => {
     )
     const shown = marks(container)
     expect(shown.Items).toBe("required")
-    // Owner 2026-12-06: storage optionality does not waive required content.
+    // Owner 2026-12-28: a field that is not marked as required has no mark.
     expect(
       Object.entries(shown).filter(([, mark]) => mark).map(([name]) => name)
-    ).toEqual(["Items", "Icon", "Body"])
+    ).toEqual(["Items", "Body"])
   })
 
   it("2026-12-06: controls expose required content independently of storage optionality", blockProfile(["hero"]), async () => {
@@ -825,7 +826,7 @@ describe("Required mark on block fields", () => {
       .getAllByRole("textbox")
       .filter((box) => box.getAttribute("aria-required") === "true")
       .map((box) => box.getAttribute("aria-label"))
-    expect(required).toEqual(["Icon", "Body"])
+    expect(required).toEqual(["Body"])
   })
 
   it("fields outside a block are never marked", () => {
@@ -839,5 +840,70 @@ describe("Required mark on block fields", () => {
       />
     )
     expect(container.querySelector("label [aria-hidden]")).toBeNull()
+  })
+})
+
+// A site owner in Montreal typed 14:00, changed only the day, and visitors read 19:00.
+describe("a date with a time stays what the person typed", () => {
+  afterEach(() => { vi.unstubAllEnvs() })
+  function Host({ stored, writes, field = datetime() }: {
+    stored: string; writes: (value: unknown) => void; field?: Primitive
+  }) {
+    const [value, setValue] = useState<Record<string, unknown>>({ when: stored })
+    return <FieldsEditor fields={{ when: field }} value={value} basePath="primary" locale="en"
+      onChange={(next) => { writes(next.when); setValue(next) }} />
+  }
+  it.each([
+    ["America/Montreal", "2027-02-07T19:00:00.000Z", "2027-02-07T14:00", "2027-02-09T14:00", "2027-02-09T19:00:00.000Z"],
+    ["America/Montreal in the night", "2027-02-08T00:30:00.000Z", "2027-02-07T19:30", "2027-02-08T19:30", "2027-02-09T00:30:00.000Z"],
+    ["America/Montreal into summer time", "2027-03-13T19:00:00.000Z", "2027-03-13T14:00", "2027-03-14T14:00", "2027-03-14T18:00:00.000Z"],
+    ["Europe/Paris in winter", "2027-01-16T18:30:00.000Z", "2027-01-16T19:30", "2027-01-17T19:30", "2027-01-17T18:30:00.000Z"],
+    ["Europe/Paris in summer", "2027-07-16T17:30:00.000Z", "2027-07-16T19:30", "2027-07-17T19:30", "2027-07-17T17:30:00.000Z"],
+  ])("%s: a change of the day keeps the time", (name, stored, shown, typed, written) => {
+    const writes = vi.fn()
+    vi.stubEnv("TZ", name.split(" ")[0]!)
+    render(<Host stored={stored} writes={writes} />)
+    const input = screen.getByLabelText("When", { selector: "input" })
+    expect(input).toHaveValue(shown)
+    fireEvent.change(input, { target: { value: typed } })
+    expect(writes).toHaveBeenLastCalledWith(written)
+    expect(input).toHaveValue(typed)
+  })
+  it.each(["America/Montreal", "Europe/Paris"])("the year is typed digit by digit and the time stays in %s", (timeZone) => {
+    vi.stubEnv("TZ", timeZone)
+    const writes = vi.fn()
+    render(<Host stored={new Date("2027-02-07T14:00").toISOString()} writes={writes} />)
+    const input = screen.getByLabelText("When", { selector: "input" })
+    // Chrome sends each step. Five digits are too many: the last good value stays.
+    for (const [year, shown] of [["0002", "0002"], ["0020", "0020"], ["0202", "0202"], ["2028", "2028"], ["20281", "2028"]]) {
+      fireEvent.change(input, { target: { value: `${year}-02-07T14:00` } })
+      expect(input).toHaveValue(`${shown}-02-07T14:00`)
+    }
+    expect(writes).toHaveBeenLastCalledWith(timeZone === "Europe/Paris" ? "2028-02-07T13:00:00.000Z" : "2028-02-07T19:00:00.000Z")
+  })
+  it.each(["", "soon", "soonZ"])("a stored value %j shows an empty field that can be filled in", (stored) => {
+    vi.stubEnv("TZ", "America/Montreal")
+    const writes = vi.fn()
+    render(<Host stored={stored} writes={writes} />)
+    const input = screen.getByLabelText("When", { selector: "input" })
+    expect(input).toHaveValue("")
+    fireEvent.change(input, { target: { value: "2027-02-07T14:00" } })
+    expect(writes).toHaveBeenLastCalledWith("2027-02-07T19:00:00.000Z")
+    fireEvent.change(input, { target: { value: "" } })
+    expect(writes).toHaveBeenLastCalledWith("")
+  })
+  it("a time that a program stored without a zone is shown as written", () => {
+    vi.stubEnv("TZ", "America/Montreal")
+    render(<Host stored="2026-11-27T12:00" writes={vi.fn()} />)
+    expect(screen.getByLabelText("When", { selector: "input" })).toHaveValue("2026-11-27T12:00")
+  })
+  it.each(["America/Montreal", "Pacific/Auckland"])("a date without a time does not move by a day in %s", (timeZone) => {
+    vi.stubEnv("TZ", timeZone)
+    const writes = vi.fn()
+    render(<Host stored="2027-02-07" writes={writes} field={date()} />)
+    const input = screen.getByLabelText("When", { selector: "input" })
+    expect(input).toHaveValue("2027-02-07")
+    fireEvent.change(input, { target: { value: "2027-02-08" } })
+    expect(writes).toHaveBeenLastCalledWith("2027-02-08")
   })
 })

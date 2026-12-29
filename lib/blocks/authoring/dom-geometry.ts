@@ -1,6 +1,6 @@
 /**
  * What a run measured on the page, and what those numbers prove about a
- * declared `dom` contract (block-fidelity plan §5 D2).
+ * declared `dom` contract.
  *
  * The split is deliberate and is the module's whole design. The browser only
  * *reads* geometry — rectangles, boxes, track widths — and writes them into the
@@ -75,7 +75,7 @@ export function domMeasurementTargets(
 }
 
 /**
- * Group inline-fragment rectangles into visual lines (plan §5 D2 rules 2–3).
+ * Group inline-fragment rectangles into visual lines.
  *
  * Two rules do the work. Zero-area rectangles are discarded first: an empty
  * text node or a collapsed mark reports a rectangle, and counting those would

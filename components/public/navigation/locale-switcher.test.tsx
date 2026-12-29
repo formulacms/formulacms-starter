@@ -302,7 +302,7 @@ describe("LocaleSwitcher", () => {
 
   // Walk D of release 0.5.4: the owner changed the languages while visitors had
   // a page open. The page still holds the old languages and version.
-  describe("B422: the owner turns French off while a visitor's page is open", () => {
+  describe("the owner turns French off while a visitor's page is open", () => {
     function expectEveryChoiceUnavailable() {
       expect(
         screen.getByRole("button", { name: "Changer de langue, FR" })
@@ -312,7 +312,7 @@ describe("LocaleSwitcher", () => {
       expect(screen.getAllByText(", Non disponible")).toHaveLength(2)
     }
 
-    test("B422: on the French page, the menu opened after the change shows every choice unavailable", () => {
+    test("on the French page, the menu opened after the change shows every choice unavailable", () => {
       mocks.pathname = "/fr/contact"
       mocks.failing = "cms/pages:resolveLocalizedPathQuery"
       renderSwitcher(["en", "fr"], "fr", "en")
@@ -325,7 +325,7 @@ describe("LocaleSwitcher", () => {
       ["page", "page-id", "cms/pages:getPublicLocaleAlternates"],
       ["Home", null, "cms/pages:getPublicHomeLocaleAlternates"],
     ])(
-      "B422: a menu opened before the change replaces its %s links with unavailable choices",
+      "a menu opened before the change replaces its %s links with unavailable choices",
       (_kind, pageId, failing) => {
         mocks.pathname = "/fr/contact"
         mocks.pageId = pageId
@@ -498,7 +498,7 @@ test("frame draft-only path never queries its admin route as a public Page", () 
 
 // The server HTML is all that a visitor without JavaScript gets. Next.js
 // suspends useSearchParams() there, so the menu itself is never in it.
-describe("B223: the server HTML of the switcher", () => {
+describe("the server HTML of the switcher", () => {
   const homeLinks = [
     { locale: "en", url: "/", indexable: true },
     { locale: "fr", url: "/fr", indexable: true },
@@ -524,7 +524,7 @@ describe("B223: the server HTML of the switcher", () => {
     }
   }
 
-  test("B223: a visitor without JavaScript gets a link to each other published Home", () => {
+  test("a visitor without JavaScript gets a link to each other published Home", () => {
     // Spanish is on, but its Home is not published.
     const links = [
       ...serverDocument(["en", "fr", "de", "es"]).querySelectorAll("a"),
@@ -548,7 +548,7 @@ describe("B223: the server HTML of the switcher", () => {
   })
 
   // At 320 px three links beside an image logo do not fit on one line.
-  test("B223: on a site with four languages the links wrap", () => {
+  test("on a site with four languages the links wrap", () => {
     const links = [
       ...serverDocument(["en", "fr", "de", "it"]).querySelectorAll("a"),
     ]
@@ -561,7 +561,7 @@ describe("B223: the server HTML of the switcher", () => {
     )
   })
 
-  test("B223: without JavaScript the label and the menu button are hidden", () => {
+  test("without JavaScript the label and the menu button are hidden", () => {
     const label = serverDocument(["en", "fr"]).querySelector("[aria-hidden]")
     renderSwitcher(["en", "fr"])
     const button = screen.getByRole("button", { name: /change language/i })
@@ -571,7 +571,7 @@ describe("B223: the server HTML of the switcher", () => {
     ).toEqual([true, true])
   })
 
-  test("B223: a site with one language gets no switcher and no link", () => {
+  test("a site with one language gets no switcher and no link", () => {
     expect(serverDocument(["en"]).body.innerHTML).toBe("")
   })
 })

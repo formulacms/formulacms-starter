@@ -461,19 +461,19 @@ describe("phone-width editor panel navigation", () => {
     }
   )
 
-  // B178: the sticky preview bar publishes its height on this scroller
+  // The sticky preview bar publishes its height on this scroller
   // (live-preview-frame); focus and scrollIntoView stop below the bar.
   test.each([390, 1440])("%i px main scroller pads its top by the preview bar height", (width) => {
     viewport(width)
     const scroller = mountPanels().container.querySelector("[data-preview-scroller]")
     // The bar sticks below the scroller's own top padding (p-4, md:p-6).
-    // B980: `relative` keeps the hidden labels of the open form in here.
+    // `relative` keeps the hidden labels of the open form in here.
     expect(scroller).toHaveClass("relative", "overflow-y-auto", "p-4", "md:p-6",
       "scroll-pt-[calc(var(--preview-bar-height,0px)+1.5rem)]",
       "md:scroll-pt-[calc(var(--preview-bar-height,0px)+2rem)]")
   })
 
-  // B980: any room to scroll in the document lets a click in the preview move
+  // Any room to scroll in the document lets a click in the preview move
   // the editor's top buttons out of view. jsdom has no layout, so this compares
   // the editor's height and margin with the paddings of the shell's <main>.
   test("the editor and the paddings of <main> together are exactly as high as the window", () => {
@@ -593,7 +593,7 @@ test("the admin shell keeps its existing phone padding for other routes", () => 
   expect(shell).not.toMatch(/max-md:(?:-mx-2|px-0)/)
 })
 
-// B190: below sm the header Copy opener is hidden, so More carries it and
+// Below sm the header Copy opener is hidden, so More carries it and
 // opens the same popover. jsdom proves wiring and focus, not 390 px geometry.
 test.each(["en", "fr"] as const)(
   "More menu opens Copy between languages on a phone: %s",
@@ -654,7 +654,7 @@ test.each(["en", "fr"] as const)(
     // Same popover: Copy and Push, and the menu's close focus does not shut it.
     const dialog = await screen.findByRole("dialog")
     await new Promise((resolve) => setTimeout(resolve, 20))
-    expect(screen.queryByRole("menu")).toBeNull()
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
     expect(dialog).toBeInTheDocument()
     expect(dialog).toContainElement(document.activeElement as HTMLElement)
     const other = locale === "fr" ? "EN" : "FR"

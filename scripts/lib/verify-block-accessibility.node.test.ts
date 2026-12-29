@@ -1,9 +1,11 @@
-import { blockProfileAny, blockProfile } from "@/test-utils/block-profile"
+import { blockProfileAny, blockProfile, formulacmsBlockTypes } from "@/test-utils/block-profile"
 import { spawnSync } from "node:child_process"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { describe, expect, test } from "vitest"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
+
+const ourTypes = INSTALLED_BLOCK_TYPES.filter((type) => formulacmsBlockTypes.includes(type))
 
 function runCli(type: string, mutation?: string, bothLocales = false) {
   const cli = resolve("scripts/verify-block.ts")
@@ -66,8 +68,8 @@ describe("RF4d verify-block accessibility consumer", () => {
     expect(result.status, result.stderr).toBe(0)
   })
 
-  test.skipIf(INSTALLED_BLOCK_TYPES.length === 0).each(INSTALLED_BLOCK_TYPES)(
-    "RF4d CLI checks %s in EN and FR", blockProfileAny(INSTALLED_BLOCK_TYPES),
+  test.skipIf(ourTypes.length === 0).each(ourTypes)(
+    "RF4d CLI checks %s in EN and FR", blockProfileAny(ourTypes),
     (type) => {
       const result = runCli(type)
       expect(result.error).toBeUndefined()

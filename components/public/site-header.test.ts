@@ -59,7 +59,7 @@ describe("public site header", () => {
   // Walk D of release 0.5.4: at 820 px the French header had a logo of 0 px
   // and a language menu cut off by the screen edge.
   test(
-    "B903: the header shows the phone menu button, not the full menu, on a tablet",
+    "the header shows the phone menu button, not the full menu, on a tablet",
     () => {
       expect(source).toMatch(
         /<div className="hidden [^"]*lg:not-in-data-menu-button:flex [^"]*">\s*\{menu\.items/
@@ -76,7 +76,7 @@ describe("public site header", () => {
   )
 
   test(
-    "B903: the header keeps the width of an image logo and lets a text name wrap",
+    "the header keeps the width of an image logo and lets a text name wrap",
     () => {
       expect(source).toMatch(
         /<Link[^>]*className=\{\s*logoUrl\s*\? "shrink-0"\s*: "min-w-0 lg:max-w-max lg:min-w-min lg:grow-9999 lg:basis-\[min-content\]"\s*\}/
@@ -112,7 +112,7 @@ describe("public site header", () => {
   // At 320 px with two languages "Communautaire" broke. The numbers are the
   // widths of the longest words in the site font, in units of the font size.
   test(
-    "B903: the header takes the longest word of a text name a little wider than it is",
+    "the header takes the longest word of a text name a little wider than it is",
     () => {
       const measured = {
         "Boulangerie Communautaire": 7.76,
@@ -134,7 +134,7 @@ describe("public site header", () => {
 
   // At 820 px without JavaScript no menu link was left on /fr/notre-histoire.
   test(
-    "B903: the header lists the menu as plain links for a visitor without JavaScript",
+    "the header lists the menu as plain links for a visitor without JavaScript",
     () => {
       const mainMenuItems: CanonicalResolvedNavItem[] = [
         {
@@ -167,7 +167,7 @@ describe("public site header", () => {
           id: "shop",
           label: "Boutique",
           target: { type: "external", url: "https://example.com/" },
-          // B921: an entry with its own address also shows the links of its panel.
+          // An entry with its own address also shows the links of its panel.
           panel: {
             columns: 1,
             sections: [
@@ -208,7 +208,7 @@ describe("public site header", () => {
         ["Boutique", "https://example.com/"],
         ["Nouveau", "/fr/nouveau"],
       ])
-      // B921: a menu with submenus is the plain menu at every width, and the
+      // A menu with submenus is the plain menu at every width, and the
       // full bar gives way. Without submenus the full bar works from 1024 px.
       const nav = (row: string) => row.match(/^<nav aria-label="Navigation principale" class="([^"]*)"/)?.[1]
       const simple = render([mainMenuItems[0]!])
@@ -224,7 +224,7 @@ describe("public site header", () => {
   )
 
   test(
-    "B223: the header lets the language links shrink and wrap only without JavaScript",
+    "the header lets the language links shrink and wrap only without JavaScript",
     () => {
       expect(source).toMatch(
         /<div\s+className="[^"]* shrink-0 [^"]* noscript:shrink[ "]/
@@ -235,7 +235,7 @@ describe("public site header", () => {
   // At 1024 px a long admin name made the signed-in French header too wide. It
   // gives way before the site name; the buttons beside it keep their size.
   test(
-    "B903: the signed-in name beside the menu is cut first when the row is full",
+    "the signed-in name beside the menu is cut first when the row is full",
     () => {
       expect(source).toMatch(
         /<div\s+className="[^"]* lg:shrink-9999 [^"]*lg:\[&>button\]:shrink-0[ "]/

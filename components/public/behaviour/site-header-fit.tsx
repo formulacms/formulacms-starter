@@ -60,7 +60,7 @@ export function fitHeaderMenu(header: HTMLElement): Element[] {
 type FitHeader = HTMLElement & { menuSizes?: ResizeObserver }
 
 /**
- * B903: the site's `<header>`. From 1024 px it shows the full menu when it
+ * The site's `<header>`. From 1024 px it shows the full menu when it
  * fits, and otherwise the menu button. The server sends it with
  * `data-menu-undecided`: until the row is measured, only the logo or the site
  * name shows. To always show the full menu from 1024 px, write `<header>` in

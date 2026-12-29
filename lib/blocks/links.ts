@@ -25,6 +25,8 @@ export type BlockRenderContext = {
   /** Requested public locale for fixed copy; legacy callers use `locale`. */
   presentationLocale?: string
   defaultLocale: string
+  /** Time zone of the site; `formatSiteDate` of the block kit reads it. Absent means UTC. */
+  timeZone?: string | null
   /** Present for public renders; previews/simulator use the legacy v0 envelope. */
   languageVersion?: number
   /** Installed source catalog; required when an occurrence records a choice. */
@@ -57,6 +59,8 @@ export type BlockRenderContext = {
     block: Block,
     render: (context: BlockRenderContext) => ReactNode
   ) => ReactNode
+  /** On the server: keeps a fault of one block away from the page (`block-place.server.tsx`). A renderer never gets it. */
+  placeBlock?: (block: Block, render: () => ReactNode) => ReactNode
   /** Admin-only renderer interception; absent on public renders. */
   previewRichText?: (field: {
     fieldPath: string

@@ -1742,8 +1742,7 @@ function buildSectionContinuationBrief(section: SectionBrief): string {
 }
 
 /**
- * The "How wide was this design made for?" question (block-fidelity plan §5
- * B2). Shown wherever a design can be supplied, because a design saved without
+ * The "How wide was this design made for?" question. Shown wherever a design can be supplied, because a design saved without
  * its width has no comparable baseline.
  */
 function DesignWidthField({

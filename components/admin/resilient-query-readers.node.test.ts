@@ -3,7 +3,7 @@ import path from "node:path"
 import { describe, expect, test } from "vitest"
 
 /**
- * B162 guard. The Convex client runs a query again only after its LAST
+ * The Convex client runs a query again only after its LAST
  * subscriber leaves, and `useResilientQuery`'s "Try again" drops only the
  * readers that go through `useResilientQuery`. So a plain `useQuery`,
  * `useQueries` or `useQuery_experimental` reader of the same query, mounted at
@@ -12,18 +12,18 @@ import { describe, expect, test } from "vitest"
  * reader also reads must go through `useResilientQuery`.
  *
  * KNOWN lists every remaining exception, one `file → queries` row each, with
- * why it is left (follow-up row B162a). A new offender fails; so does a stale
+ * why it is left. A new offender fails; so does a stale
  * row.
  */
 const root = path.resolve(__dirname, "../..")
 
 const KNOWN = Object.entries({
   // Admin shell, mounted beside the page editor: the editor's "Try again" for
-  // these reads stays inert until they convert (B162a).
+  // these reads stays inert until they convert.
   "components/admin/admin-shell.tsx": ["api.cms.owner.getOwnerSession"],
   "components/admin/command-palette.tsx": ["api.cms.owner.getOwnerSession", "api.cms.settings.getSiteConfig"],
   "components/admin/sidebar.tsx": ["api.cms.owner.getOwnerSession"],
-  // Inside the page editor while its link dialog is open (B162a).
+  // Inside the page editor while its link dialog is open.
   "components/admin/link-picker-dialog.tsx": ["api.cms.settings.getSiteConfig"],
   // The live preview frame is its own document with its own Convex client.
   "components/admin/live-preview-frame-runtime.tsx": ["api.cms.settings.getSiteConfig"],
@@ -31,7 +31,7 @@ const KNOWN = Object.entries({
   "components/admin/ai-writing/page-jobs.tsx": ["api.cms.settings.getSettings"],
   // Screens other than the resilient readers' (page editor, Settings › General,
   // Settings › AI, the public-site update rows); each mount site is not yet
-  // proven separate (B162a).
+  // proven separate.
   "app/(core)/admin/(authenticated)/menus/page.tsx": ["api.cms.owner.getOwnerSession"],
   "app/(core)/admin/(authenticated)/redirects/redirects-manager.tsx": ["api.cms.settings.getSiteConfig"],
   "components/admin/ai-settings.tsx": ["api.cms.owner.getOwnerSession"],
@@ -110,7 +110,7 @@ function auditResilientReaders(files: string[], read: (file: string) => string) 
   return { resilient: [...resilient].sort(), offenders: offenders.sort() }
 }
 
-describe("B162 every reader of a resiliently read query goes through useResilientQuery", () => {
+describe("every reader of a resiliently read query goes through useResilientQuery", () => {
   const { resilient, offenders } = auditResilientReaders(sourceFiles(), (file) =>
     readFileSync(path.join(root, file), "utf8")
   )
@@ -144,11 +144,11 @@ describe("B162 every reader of a resiliently read query goes through useResilien
 })
 
 /**
- * B162 fix round 5 guard: "Try again" never remounts, so the local error needs
+ * "Try again" never remounts, so the local error needs
  * no global focus hold. A focus hold moved focus by remount or by a lingering
  * hold (rounds 2-4); none may come back into part-load-error.tsx.
  */
-describe("B162 part-load-error.tsx holds no focus state outside its element", () => {
+describe("part-load-error.tsx holds no focus state outside its element", () => {
   const source = readFileSync(path.join(root, "components/admin/part-load-error.tsx"), "utf8")
 
   test("no module-level mutable state", () => {

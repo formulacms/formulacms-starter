@@ -1486,7 +1486,7 @@ describe("SetupWizard language-first onboarding", () => {
     expect(password).toHaveAttribute("type", "text")
   })
 
-  test("B429 restores the region after a fresh mount and bootstraps that zone", async () => {
+  test("restores the region after a fresh mount and bootstraps that zone", async () => {
     const first = render(<SetupWizard messages={wizardMessages} />, "en", { stayOnLanguage: true })
     fireEvent.change(screen.getByLabelText("Site language"), { target: { value: "fr" } })
     fireEvent.change(screen.getByLabelText("Fuseau horaire"), { target: { value: "Europe/Paris" } })
@@ -1506,7 +1506,7 @@ describe("SetupWizard language-first onboarding", () => {
     await waitFor(() => expect(window.sessionStorage.getItem("formulacms:setup-region:v1")).toBeNull())
   })
 
-  test("B429 keeps an explicit zone ahead of the original CLI handoff after reload", () => {
+  test("keeps an explicit zone ahead of the original CLI handoff after reload", () => {
     const initialSetup = { defaultLocale: "en", timezone: "America/Toronto" }
     const first = render(<SetupWizard initialSetup={initialSetup} />, "en", { stayOnLanguage: true })
     fireEvent.change(screen.getByLabelText("Timezone"), { target: { value: "Europe/Paris" } })

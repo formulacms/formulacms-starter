@@ -7,8 +7,8 @@ It changes one application-owned table at a time, with an operating scope of
 roughly one million documents. That scope is not a validation-time guarantee;
 measure progress on the authorized application.
 
-**Convex staged validators are unrelated to formulacms ADR-0041 staged
-publication overlays**, `convex/lib/publishing/staging`, or `stagedOverlayExtras`.
+**Convex staged validators are unrelated to the staged publication overlays of
+formulacms**, `convex/lib/publishing/staging`, or `stagedOverlayExtras`.
 They do not create drafts, publish content, or backfill documents.
 
 ## Before starting
@@ -19,7 +19,7 @@ runtime targets. This document grants no production, cloud, hosting or migration
 authority. Verify the target before every deploy or migration invocation; bare
 `npx convex deploy` can select production. The commands below assume the target
 has already been explicitly authorized and selected. SSV-1 rehearses them only
-against a seat-owned throwaway loopback backend, using child-process-only
+against a throwaway loopback backend, using child-process-only
 self-hosted selection and freshly generated in-memory credentials.
 
 Inventory all writers, including scheduled workers, imports, admin actions,
@@ -176,7 +176,7 @@ npx convex deploy --dry-run
 Read the table's staged status: **validating** (with progress), **validated**, or
 **failed** (with its first error). A small table may reach validated before the
 first check. Wait for validated; there is no fixed sleep duration for a large
-table. The dry run observes status and previews a push; it does not promote or
+table. The dry run observes status and previews a deploy; it does not promote or
 repair data.
 
 During this period, writes still enforce the widened validator. A legacy write

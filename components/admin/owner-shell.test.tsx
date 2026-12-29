@@ -162,7 +162,7 @@ describe("AdminShell owner boundary", () => {
     })
   })
 
-  test("B902: both sidebars reach the leave question of the editor on the page", async () => {
+  test("both sidebars reach the leave question of the editor on the page", async () => {
     vi.stubGlobal("matchMedia", () => ({
       matches: false,
       addEventListener: () => {},

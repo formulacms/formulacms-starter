@@ -21,6 +21,7 @@
  */
 import type { Editor } from "@tiptap/core"
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model"
+import { Selection } from "@tiptap/pm/state"
 
 
 const PREVIEW_TEXT_BLOCKS = new Set([
@@ -340,7 +341,8 @@ export function applyPreviewClickToEditor(
           ? editor.view.posAtCoords(click)?.pos
           : undefined
   if (pos === undefined) {
-    editor.commands.focus("end", { scrollIntoView: false })
+    // The caller gave the editor the focus. Tiptap's own focus comes a frame later and could take it back from a form field.
+    editor.view.dispatch(editor.state.tr.setSelection(Selection.atEnd(doc)))
     return
   }
   editor.commands.setTextSelection(

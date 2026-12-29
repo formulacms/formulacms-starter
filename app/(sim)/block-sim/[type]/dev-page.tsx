@@ -1,3 +1,5 @@
+import { fetchQuery } from "convex/nextjs"
+import { api } from "@/convex/_generated/api"
 import { blockPaths } from "@/lib/site/paths"
 import { readOriginalClassSource } from "@/lib/blocks/visual-tweak/class-operation-files"
 import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
@@ -22,8 +24,10 @@ import { emptyLookBlock, isEmptyLook } from "@/lib/blocks/empty-looks"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import type { BlockType } from "@/lib/blocks/builder"
 import { getBlockCatalogItem } from "@/lib/blocks/catalog"
+import { guardParts } from "../guard-parts"
 import { SiteFonts } from "../site-fonts"
 import { SiteLook } from "../site-look"
+import { PICK_ONLY_SCRIPT } from "./block-preview-frame"
 import { SimSampleFrame } from "./sim-sample-frame"
 import { BlockWorkbenchPanel } from "./block-workbench-panel"
 import type { BlockSimPageProps } from "./page"
@@ -64,6 +68,8 @@ export async function BlockSimDevPage({
   const ctx = {
     locale,
     defaultLocale: "en",
+    // The editor also opens without a backend; dates then show in UTC.
+    timeZone: await fetchQuery(api.cms.settings.getSiteConfig, {}).then((site) => site.timezone, () => null),
     pagePaths: {},
     relationCards: createSampleRelationCards([block]),
   }
@@ -86,7 +92,7 @@ export async function BlockSimDevPage({
           <div className="mx-auto w-full max-w-[960px]">
             <BlockList
               blocks={[block]}
-              ctx={{ ...ctx, presentationCatalog }}
+              ctx={{ ...ctx, presentationCatalog, previewKitBlock: guardParts }}
               outline={outline}
             />
           </div>
@@ -126,13 +132,7 @@ export async function BlockSimDevPage({
             an href and navigate the preview away (P0 click-through). Only
             `preventDefault` (never `stopPropagation`), so the target layer's own
             capture listener still runs to drive selection. Dev-only route. */}
-        <script
-          dangerouslySetInnerHTML={{
-            __html:
-              "document.addEventListener('click',function(e){var t=e.target;" +
-              "if(document.documentElement.dataset.simMode!=='preview'&&t&&t.closest&&t.closest('a,button,summary'))e.preventDefault()},true)",
-          }}
-        />
+        <script dangerouslySetInnerHTML={{ __html: PICK_ONLY_SCRIPT }} />
         {/* Anchor for the target layer's whole-block (`""`) path. `BlockList`
             wraps each block in a class-less keyed <div>, so this host's first
             element child is that wrapper and *its* child is the renderer's own

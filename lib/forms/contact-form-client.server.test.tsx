@@ -26,6 +26,8 @@ const serverReference = vi.hoisted(() => {
   }
   return reference()
 })
+// These tests draw what a server draws, and a server has no window.
+vi.hoisted(() => { vi.stubGlobal("window", undefined) })
 vi.mock("@/app/(public)/[locale]/_actions/contact", () => ({ submitContactAction: serverReference }))
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { FIXTURE_CONTACT_TYPE, fixtureContactDef, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
@@ -213,7 +215,7 @@ test.each(["en", "fr"] as const)("Form-off receiver does not consume a different
 for (const type of FORM_TYPES) {
   test.each([
     ["en", "en"], ["en", "fr"], ["fr", "en"], ["fr", "fr"],
-  ] as const)(`B693 form off keeps postback result: old-tab refusal (%s, default %s, ${type})`, blockProfile([type]), async (locale, defaultLocale) => {
+  ] as const)(`form off keeps postback result: old-tab refusal (%s, default %s, ${type})`, blockProfile([type]), async (locale, defaultLocale) => {
     const { BlockList } = await import("@/components/blocks/block-list")
     const { resolvePageOutline } = await import("@/lib/blocks/page-outline")
     const block = formSample(type)
@@ -235,7 +237,7 @@ for (const type of FORM_TYPES) {
 
   test.each([
     ["en", "en"], ["en", "fr"], ["fr", "en"], ["fr", "fr"],
-  ] as const)(`B693 form off keeps postback result: in-flight success and occurrence isolation (%s, default %s, ${type})`, blockProfile([type]), async (locale, defaultLocale) => {
+  ] as const)(`form off keeps postback result: in-flight success and occurrence isolation (%s, default %s, ${type})`, blockProfile([type]), async (locale, defaultLocale) => {
     const { BlockList } = await import("@/components/blocks/block-list")
     const { resolvePageOutline } = await import("@/lib/blocks/page-outline")
     const blocks = ["first", "sender"].map((id) => ({ ...formSample(type, { locale }), id }))
@@ -265,7 +267,7 @@ for (const type of FORM_TYPES) {
     expect((await render(postback({ status: "success" }, `p${publicPath}#sender`))).replace(/<!--.*?-->/g, "")).toBe("")
   })
 
-  test(`B693 form off: an edited copy of the block prints nothing of its own content, and the result still shows (${type})`, blockProfile([type]), async () => {
+  test(`form off: an edited copy of the block prints nothing of its own content, and the result still shows (${type})`, blockProfile([type]), async () => {
     const { BlockList } = await import("@/components/blocks/block-list")
     const { resolvePageOutline } = await import("@/lib/blocks/page-outline")
     const block = formSample(type)

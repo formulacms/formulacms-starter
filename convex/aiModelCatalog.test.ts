@@ -194,7 +194,7 @@ async function publishVendor(
 }
 
 describe("Anthropic list", () => {
-  test("B623: Anthropic model list sends lifecycle[] and follows after_id across two pages", async () => {
+  test("Anthropic model list sends lifecycle[] and follows after_id across two pages", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", ANTHROPIC_KEY)
     const calls = stubFetch((url) => {
       if (url.includes("after_id=a2"))

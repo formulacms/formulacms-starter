@@ -1,3 +1,4 @@
+import { currentContent, privateFields, publicPart } from "../blocks/current"
 import { ConvexError } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
@@ -620,6 +621,8 @@ export type SnapshotPayload = Readonly<{
   publicPage: PublicPage
   path: string | null
   payload: LocalePublicationCandidatePayload
+  /** Values of `payload` that are not public. */
+  privateFields?: string[][]
   /** Block types left out of both block lists: the code does not have them. */
   unknownBlockTypes?: string[]
 }>
@@ -800,6 +803,7 @@ async function verifyFrozenSnapshotUncached(
 ): Promise<{
   payload: LocalePublicationCandidatePayload
   publicPage: PublicPage
+  privateFields?: string[][]
   snapshot: Doc<"pagePublishedSnapshots">
 } | null> {
   const snapshot = await ctx.db.get("pagePublishedSnapshots", snapshotId)
@@ -883,12 +887,26 @@ async function verifyFrozenSnapshotUncached(
     payload.locale !== snapshot.locale
   )
     return null
+  const { localized } = payload
   const publicPage = projectPayload(
     snapshot.pageId,
-    payload,
+    { ...payload, localized: { ...localized, content: publicPart(localized.content, candidate.privateFields) } },
     snapshot.publishedAt
   )
-  return publicPage ? { payload, publicPage, snapshot } : null
+  return publicPage ? { payload, publicPage, privateFields: candidate.privateFields, snapshot } : null
+}
+
+/** The list that Publish writes beside a new version, compared with the last public version of the page in this language. */
+export async function newPrivateFields(ctx: MutationCtx, { page, locale, localized }: LocalePublicationCandidatePayload) {
+  if (privateFields(localized.content).length === 0) return undefined
+  const last = await ctx.db
+    .query("pagePublishedSnapshots")
+    .withIndex("by_pageId_and_locale_and_generation", (q) => q.eq("pageId", page.id as Id<"pages">).eq("locale", locale))
+    .order("desc")
+    .first()
+  const candidate = last && (await ctx.db.get("pageLocalePublicationCandidates", last.candidateId))
+  const old = candidate && (await reconstructLocalePublicationCandidate(candidate))
+  return privateFields(localized.content, old ? publicPart(old.localized.content, candidate.privateFields) : undefined)
 }
 
 type FrozenSnapshotCache = Map<
@@ -928,6 +946,7 @@ export async function readFrozenSnapshotProjection(
     snapshotId,
     payload: frozen.payload,
     publicPage: frozen.publicPage,
+    privateFields: frozen.privateFields,
     path: payloadPath(frozen.payload),
   }
 }
@@ -1129,10 +1148,11 @@ function readCachedSnapshotProjection(
 /**
  * A published version is text, so a deploy never refuses a block type that the
  * code no longer has. The page is then public without that block. `frozen` is
- * shared through the cache and stays exact: only copies change.
+ * shared through the cache and stays exact: only copies change. `publicPage`
+ * already has its own reading of the fields (`publicBlocks`).
  */
 export function withoutUnknownBlocks(
-  { payload, publicPage }: Pick<SnapshotPayload, "payload" | "publicPage">,
+  { payload, publicPage, privateFields: list }: Pick<SnapshotPayload, "payload" | "publicPage" | "privateFields">,
   locale: string
 ): Pick<SnapshotPayload, "payload" | "publicPage" | "unknownBlockTypes"> {
   const unknown = new Set<string>()
@@ -1145,16 +1165,15 @@ export function withoutUnknownBlocks(
     })
     return { ...content, blocks }
   }
-  const content = known(payload.localized.content)
+  const content = currentContent(known(publicPart(payload.localized.content, list)))
   const publicContent = known(publicPage.content[locale] ?? {})
-  if (!unknown.size) return { payload, publicPage }
   return {
     payload: { ...payload, localized: { ...payload.localized, content } },
     publicPage: {
       ...publicPage,
       content: { ...publicPage.content, [locale]: publicContent },
     } as PublicPage,
-    unknownBlockTypes: [...unknown],
+    ...(unknown.size ? { unknownBlockTypes: [...unknown] } : {}),
   }
 }
 

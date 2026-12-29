@@ -4,7 +4,7 @@ import { contentTypeDefs, type ContentType } from "./index"
 import type { ReferenceCard } from "./types"
 
 /**
- * Central reference-card resolver (plan 028 C2, ADR-0037 §4).
+ * Central reference-card resolver (ADR-0037 §4).
  *
  * The single dispatch point between "an `Id<'pages'>` and a locale" and the
  * `ReferenceCard` shape that pickers, back-reference lists, breadcrumbs, menus,
@@ -13,7 +13,7 @@ import type { ReferenceCard } from "./types"
  * `referenceCard(doc, locale)` implementation — and no consumer re-derives the
  * "is this doc referenceable?" logic.
  *
- * Semantics (ADR-0037 §4, plan-028 decision #4):
+ * Semantics (ADR-0037 §4):
  *   - Draft / archived targets resolve to a card WITHOUT an `href`. Public
  *     renderers filter by presence-of-href, so drafts never leak through a
  *     published page's relations.

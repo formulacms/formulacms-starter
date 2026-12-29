@@ -56,7 +56,7 @@ export function useLanguages({
   // Which page is at this path (in the current locale)? Then its navigation
   // alternates: every enabled locale with a current routable version.
   //
-  // B422: after the owner changes the site's languages, an open page still
+  // After the owner changes the site's languages, an open page still
   // asks with the old languageVersion and the server refuses it. This hook
   // returns that error (`useQuery` throws it and takes the whole page down).
   const page = useQuery_experimental({

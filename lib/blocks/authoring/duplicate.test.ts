@@ -33,7 +33,7 @@ async function fixture() {
   await write(".formulacms/place.json", JSON.stringify({ format: 1, place: "mother" }))
   await symlink(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir")
   await copyLibraryPaths(root, [
-    "package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts",
+    "package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/blocks/keptFields.ts",
     "convex/lib/richtext", "convex/lib/blocks/index.ts", "lib/blocks/builder.ts",
     "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx",
     "components/blocks/block-styles.css",
@@ -102,7 +102,7 @@ test("Duplicate rewrites both selectors of a created block with dark twins", asy
     asPasted.replaceAll('[data-block="photo-card"]', '[data-block="new-portrait"]'))
 })
 
-test("Duplicate takes a code name of 61 letters, also when the name with its spaces is longer, and refuses 62 (B1045)", async () => {
+test("Duplicate takes a code name of 61 letters, also when the name with its spaces is longer, and refuses 62", async () => {
   await custom()
   const words = "harbour ".repeat(7)
   expect(await copy("photo-card", words + "twelveletter")).toEqual({ type: "harbour-".repeat(7) + "twelveletter" })
@@ -458,7 +458,7 @@ test("child selection writes only independent site-owned files and preserves the
   expect(await copy("photo-card", "Second photo")).toEqual({ reason: "source" })
 })
 
-test("Duplicate copies a block of the site whose links stand in a button of the site (B1229)", async () => {
+test("Duplicate copies a block of the site whose links stand in a button of the site", async () => {
   await fixture()
   await write(".formulacms/place.json", JSON.stringify({ format: 1, place: "child" }))
   await mkdir(join(root, "site"))
@@ -485,6 +485,66 @@ test("Duplicate copies a block of the site whose links stand in a button of the 
   expect(copied).toContain('import { Button } from "@/site/parts/ui/button"')
   expect((await definition("new-portrait")).preview).toEqual((await definition("photo-card")).preview)
   expect(await kept()).toEqual(before)
+})
+
+test("Duplicate copies a block with a page field, as in the guide, and the copy starts without a page", async () => {
+  await fixture()
+  await write(".formulacms/place.json", JSON.stringify({ format: 1, place: "child" }))
+  await mkdir(join(root, "site"))
+  await write("site/blocks.manifest.json", JSON.stringify({ $format: 1, blocks: [] }))
+  await write("site/content-types.manifest.json", JSON.stringify({ $format: 1, contentTypes: [] }))
+  await persistBlockSpec(parseBlockSpecJson(JSON.stringify({
+    type: "photo-card", label: "Portrait", description: "photo-card", icon: "Layers", group: "misc",
+    primary: { kind: "group", fields: { caption: { kind: "text" }, trips: { kind: "list", config: { min: 1 }, item: { kind: "group", fields: { name: { kind: "text" } } } } } },
+  })), { root, rendererBody: '<section><Text fields={fields} fieldPath="primary.caption" ctx={ctx} />{primary.trips.map((row, index) => <Text fields={fields} fieldPath={`primary.trips[${index}].name`} ctx={ctx} />)}</section>' })
+  const source = blockPaths("photo-card", root)
+  await write(source.renderer, (await read(source.renderer))
+    .replace("</section>", "<BookedSeats pageId={block.primary.bookedPage?.pageId} /></section>")
+    .replace(/^/, 'import { BookedSeats } from "@/site/parts/booked-seats"\n'))
+  const plain = await read(source.descriptor)
+  const page = 'relation({ pageTypes: ["page"] })'
+  await write(source.descriptor, plain.replace("import { group,", "import { group, relation,")
+    .replace("primary = group({", `$& bookedPage: ${page}.optional(),`)
+    .replace(/item: group\(\{|list\(\s*group\(\{/, `$& page: ${page}.optional(),`))
+  expect((await read(source.descriptor)).split(page)).toHaveLength(3)
+  expect(await copy("photo-card", "New Portrait")).toEqual({ type: "new-portrait" })
+  const { primary, preview } = await definition("new-portrait")
+  expect(primary.config.fields).toHaveProperty("bookedPage.kind", "relation")
+  expect(primary.config.fields).toHaveProperty("trips.config.item.config.fields.page.kind", "relation")
+  expect(preview!.primary).not.toHaveProperty("bookedPage")
+
+  // The site owner chose pages in the sample. French has its own text and the same pages.
+  const filled = (await read(source.descriptor))
+    .replace(/(preview\w*: Infer<typeof primary\.validator> = \{|primary: \{)/, '$1\n    bookedPage: { pageId: "chosenpage1" as never },')
+    .replace(/("trips": \[\s*\{)/, '$1 page: { pageId: "chosenpage2" as never, }, ')
+    .replace(/\n  preview:/, '\n  localizedSample: { fr: { caption: "Le lac" } },$&')
+  for (const id of [1, 2]) expect(filled).toContain(`chosenpage${id}`)
+  await write(source.descriptor, filled)
+  const before = await definition("photo-card")
+  expect(JSON.stringify(before.preview)).toContain("chosenpage2")
+  expect(await copy("photo-card", "Third Portrait")).toEqual({ type: "third-portrait" })
+  const third = await definition("third-portrait")
+  expect(await read(blockPaths("third-portrait", root).descriptor)).not.toContain("chosenpage")
+  expect((third.preview!.primary as { trips: object[] }).trips).toHaveLength((before.preview!.primary as { trips: object[] }).trips.length)
+  expect(third.localizedSample).toEqual({ fr: { caption: "Le lac" } })
+  expect(await read(source.descriptor)).toBe(filled)
+
+  // An id that the copy cannot find in the sample itself is never copied in silence.
+  await write(source.descriptor, filled.replace('"chosenpage1" as never', "chosen as never").replace(/\nconst primary/, '\nconst chosen = "chosenpage1"$&'))
+  expect(await copy("photo-card", "Fourth Portrait")).toEqual({ reason: "source" })
+  await write(source.descriptor, filled.replace('{ pageId: "chosenpage1"', '{ ...{}, pageId: "chosenpage1"'))
+  expect(await copy("photo-card", "Fourth Portrait")).toEqual({ reason: "source" })
+  await write("site/chosen.ts", 'export const chosen = "chosenpage1"\n')
+  await write(source.descriptor, `import { chosen } from "@/site/chosen"\n${filled.replace('"chosenpage1" as never', "chosen as never")}`)
+  expect(await copy("photo-card", "Fourth Portrait")).toEqual({ reason: "source" })
+
+  // A list whose rows are page fields themselves.
+  await write(source.descriptor, filled.replace("primary = group({", `$& pages: list(${page}, { min: 1 }),`)
+    .replace("bookedPage: { pageId", 'pages: [{ pageId: "chosenpage3" as never }, { pageId: "chosenpage4" as never }],\n    $&'))
+  expect(JSON.stringify((await definition("photo-card")).preview)).toContain("chosenpage4")
+  expect(await copy("photo-card", "Fifth Portrait")).toEqual({ type: "fifth-portrait" })
+  expect(await read(blockPaths("fifth-portrait", root).descriptor)).not.toContain("chosenpage")
+  expect((await definition("fifth-portrait")).preview!.primary).toHaveProperty("pages", [{}, {}])
 })
 
 const usage = vi.hoisted(() => vi.fn())

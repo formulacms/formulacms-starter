@@ -352,7 +352,7 @@ export function storedContentPreservation(
 }
 
 /** Reject new writes that contain empty or duplicate sibling Block IDs. */
-export function validateUniqueBlockIds(blocks: readonly Block[]): void {
+export function validateUniqueBlockIds(blocks: readonly { id: string }[]): void {
   if (!hasUniqueBlockIds(blocks)) {
     throw new ConvexError(INVALID_BLOCK_IDENTITY_MESSAGE)
   }
@@ -360,7 +360,7 @@ export function validateUniqueBlockIds(blocks: readonly Block[]): void {
 
 /**
  * Validate every rich-text field across a descriptor field map + stored value
- * bag (plan 029 C8). Same first-failure semantics as {@link validateBlocksRichText}.
+ * bag. Same first-failure semantics as {@link validateBlocksRichText}.
  *
  * Content-type descriptors declare rich-text fields via the same `richText()`
  * primitive that blocks use, so the walk + profile enforcement is identical —

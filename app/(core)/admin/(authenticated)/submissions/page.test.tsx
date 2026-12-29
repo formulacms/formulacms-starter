@@ -3,8 +3,10 @@ import { LONG_SENDER_NAME, render as renderWithLocale } from "@/test-utils/admin
 import { getFunctionName, type FunctionReference } from "convex/server"
 import { createTranslator } from "next-intl"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { MODULE_PARTICIPATION_FAILED } from "@/lib/modules/containment"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
+import InboxLayout from "./layout"
 import SubmissionsPage, { generateMetadata } from "./page"
 import SubmissionDetailPage from "./[id]/page"
 
@@ -23,6 +25,8 @@ vi.mock("@/components/admin/submissions/notification-actions", async (importOrig
   ...await importOriginal<typeof import("@/components/admin/submissions/notification-actions")>(),
   NotificationActions: () => null,
 }))
+vi.mock("@/components/admin/admin-module-state-provider", () => ({ useModuleGate: () => ({ state: "error" }) }))
+vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => {}, replace: () => {} }) }))
 vi.mock("convex/react", () => ({ useQuery: () => null, useMutation: () => vi.fn() }))
 vi.mock("@/components/admin/submissions/mark-read-button", () => ({ MarkReadButton: () => null }))
 vi.mock("@/lib/auth/server", () => ({
@@ -195,4 +199,18 @@ test("the FR message header wraps a long sender name inside a phone screen", asy
   expect(heading).toHaveClass("[overflow-wrap:anywhere]")
   expect(heading.parentElement).toHaveClass("min-w-0")
   expect(heading.parentElement?.parentElement).toHaveClass("flex", "flex-wrap", "items-start", "justify-between")
+})
+
+test.each([
+  ["en", "The Inbox couldn’t load"],
+  ["fr", "Impossible de charger la boîte de réception"],
+] as const)("an Inbox that cannot load says so in %s, not that Redirects failed", async (locale, sentence) => {
+  state.locale = locale
+  const signal = vi.spyOn(console, "error").mockImplementation(() => {})
+  render(await InboxLayout({ children: null }))
+  const card = screen.getByRole("alert")
+  expect(card).toHaveTextContent(sentence)
+  expect(card).not.toHaveTextContent(/redirec/i)
+  expect(signal.mock.calls.flat().join(" ")).toContain(MODULE_PARTICIPATION_FAILED)
+  signal.mockRestore()
 })

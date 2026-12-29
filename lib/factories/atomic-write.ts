@@ -1,6 +1,5 @@
 /**
- * Crash-safe single-file writer (block-fidelity plan §5 B2, "Single-file
- * durability"). A reader of the target always observes either the complete
+ * Crash-safe single-file writer. A reader of the target always observes either the complete
  * previous file or the complete new one — never a half-written reference
  * image, preserved original, or contract file.
  *

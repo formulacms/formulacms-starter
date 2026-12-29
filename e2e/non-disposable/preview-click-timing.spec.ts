@@ -36,8 +36,8 @@ import {
  * field's text (for the Rich Text body: the clicked paragraph). One more
  * starting point, code loaded: another block already selected. The first
  * block's one-line plain text field (the Hero's eyebrow) opens in place like
- * the Heading (PR A3, owner 2026-11-21). A rich text body opens in place too
- * (B398): a double and a triple click on its second paragraph.
+ * the Heading (PR A3, owner 2026-11-21). A rich text body opens in place
+ * too: a double and a triple click on its second paragraph.
  *
  * The seeded blocks come from the block registry by capability
  * (`clickTimingSeeds` in `e2e/support.ts`), so the spec names no block type
@@ -343,10 +343,10 @@ function expectStill(label: string, start: Place, places: Place[]) {
 }
 
 /**
- * Clicks `target` as `interaction` and checks (a)-(e). With `b398` set, the
+ * Clicks `target` as `interaction` and checks (a)-(e). With `known` set, the
  * case accepts either that known bug's outcome (the right selection never
- * comes and the selection stays empty) or the right selection, because B398
- * depends on machine speed. It records which one happened as a "B398"
+ * comes and the selection stays empty) or the right selection, because the bug
+ * depends on machine speed. It records which one happened as a "known bug"
  * annotation. Every other check stays hard.
  */
 async function interact(
@@ -355,7 +355,7 @@ async function interact(
   interaction: Interaction,
   label: string,
   target: FieldTarget = HEADING_FIELD,
-  b398 = false
+  known = false
 ) {
   const editor = frame.locator(editorOf(target))
   // The click point is read only once nothing moves.
@@ -450,16 +450,16 @@ async function interact(
   const selected = await selection()
   await page.keyboard.press("Escape")
   await expect(editor).toHaveCount(0)
-  if (b398) {
-    // Exactly two outcomes pass: B398's empty selection or the right one.
+  if (known) {
+    // Exactly two outcomes pass: the known bug's empty selection or the right one.
     const reproduced = selectionError !== null && selected === ""
     const correct = selectionError === null && selected === expected
     expect(
       reproduced || correct,
-      `${B398_REASON}; got neither that nor the right selection: "${selected}"`
+      `${KNOWN_BUG_REASON}; got neither that nor the right selection: "${selected}"`
     ).toBe(true)
     test.info().annotations.push({
-      type: "B398",
+      type: "known bug",
       description: reproduced ? "reproduced" : "not reproduced on this run",
     })
     return
@@ -606,19 +606,17 @@ const sessionFile = () =>
   join(test.info().project.outputDir, "click-timing-session.json")
 
 /**
- * Known bug B398 (docs/planning/bug-register-0.5.md): with the editor's
+ * Known bug: with the editor's
  * code cold, a double or triple click on the Heading selects nothing (the
- * editor opens, nothing moves). Oracle runs, seat 94 approved; logs in
- * ~/work/test-cleanup/results/, runs *-s3-m2 to *-r1-p3 (13 runs).
- * "fail": failed in every run (13 of 13). B398 depends on machine speed
- * (a faster CI runner selected correctly), so a marked case accepts B398's
+ * editor opens, nothing moves). Measured in 13 runs.
+ * "fail": failed in every run (13 of 13). The bug depends on machine speed
+ * (a faster CI runner selected correctly), so a marked case accepts its
  * exact outcome (an empty selection) or the right selection, and annotates
- * which one happened; anything else fails. The register row B398, not this
- * spec, tracks its fix. "fixme": failed only sometimes, so skipped until B398 is
- * fixed (settled 60 ms: 12 of 13 runs; settled 250 ms: 2 of 4; settled
+ * which one happened; anything else fails. "fixme":
+ * failed only sometimes, so skipped until the bug is fixed (settled 60 ms: 12 of 13 runs; settled 250 ms: 2 of 4; settled
  * triple: 3 of 4).
  */
-const B398: Record<string, "fail" | "fixme"> = {
+const KNOWN_BUG: Record<string, "fail" | "fixme"> = {
   "cold fresh double click, 60 ms apart": "fail",
   "cold fresh double click, 150 ms apart": "fail",
   "cold fresh double click, 250 ms apart": "fail",
@@ -628,8 +626,8 @@ const B398: Record<string, "fail" | "fixme"> = {
   "cold settled double click, 250 ms apart": "fixme",
   "cold settled triple click": "fixme",
 }
-const B398_REASON =
-  "B398: with cold code, a double or triple click on the Heading selects nothing"
+const KNOWN_BUG_REASON =
+  "with cold code, a double or triple click on the Heading selects nothing"
 
 test.describe("page preview: opening a field in place", () => {
   test.setTimeout(240_000)
@@ -700,10 +698,10 @@ test.describe("page preview: opening a field in place", () => {
     known?: "fail" | "fixme",
     missing = titled ? undefined : NO_TITLED
   ) {
-    const b398 = known === "fail"
+    const failsAlways = known === "fail"
     const declare = known === "fixme" ? test.fixme : test
-    const details = b398
-      ? { annotation: { type: "B398", description: B398_REASON } }
+    const details = failsAlways
+      ? { annotation: { type: "known bug", description: KNOWN_BUG_REASON } }
       : {}
     declare(`${title}: ${interaction.name}`, details, async ({ browser }) => {
       test.skip(missing !== undefined, missing)
@@ -717,7 +715,7 @@ test.describe("page preview: opening a field in place", () => {
             target.point?.selector ?? target.host,
             target.point?.nth ?? 0
           )
-        await interact(page, frame, interaction, title, target, b398)
+        await interact(page, frame, interaction, title, target, failsAlways)
       } finally {
         // Cold: the scripts stay held back through the clicks.
         if (code === "cold") await page.unrouteAll({ behavior: "wait" })
@@ -741,7 +739,7 @@ test.describe("page preview: opening a field in place", () => {
         context,
         interaction,
         HEADING_FIELD,
-        B398[`${code} ${context} ${interaction.name}`]
+        KNOWN_BUG[`${code} ${context} ${interaction.name}`]
       )
 
   for (const interaction of INTERACTIONS.slice(1))

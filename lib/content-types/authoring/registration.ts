@@ -260,7 +260,7 @@ function renderDraftInput(entry: ContentTypeManifestEntry): string {
     `const ${draftInputName(entry)} = v.object({`,
     `  pageType: v.literal(${JSON.stringify(entry.type)}),`,
     `  localized: ${entry.exportName}.localizedValidator,`,
-    ...(entry.blockBody ? ["  blocks: v.array(blockValidator),"] : []),
+    ...(entry.blockBody ? ["  blocks: v.array(storedBlockValidator),"] : []),
     "  ...perLanguageInput,",
     "})",
   ].join("\n")
@@ -301,7 +301,7 @@ export function renderInputShapesFile(
   }
   return generatedFile(source,
     'import { v } from "convex/values"',
-    'import { blockValidator } from "../blocks"',
+    'import { storedBlockValidator } from "../blocks"',
     'import type { ContentType } from "./index"',
     'import { perLanguageDraftValidatorFields as perLanguageInput } from "./perLanguageFields"',
     ...Object.values(sections)

@@ -177,7 +177,7 @@ export const saveCanonical = mutation({
       expectedUpdatedAt !== undefined &&
       expectedUpdatedAt !== (menu?.updatedAt ?? null)
     ) {
-      throw new Error("Menu changed since editing started")
+      throw new ConvexError({ code: "MENU_CHANGED" })
     }
     let nav = normalizeOptionalMenuText(submittedNav)
     validateCanonicalMenu(normalizeMenuTargetUrls(nav), siteUrl)
@@ -319,7 +319,7 @@ export const restore = mutation({
     await requireOperationAccess(ctx)
     const menu = await ctx.db.get("menus", id)
     if (!menu) throw new ConvexError("Menu not found")
-    // Purging targets must refuse before B24 strips unavailable page links.
+    // Purging targets must refuse before the save strips unavailable page links.
     await assertNavNotLinkingPurgingPage(ctx, menu.nav)
     const deadIds = new Set<Id<"pages">>()
     const linkedIds = new Set(

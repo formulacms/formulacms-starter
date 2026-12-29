@@ -124,7 +124,7 @@ test("membership is owner-only and ignores missing and soft-deleted menus", asyn
   await expect(f.t.query(membership, { pageId: f.pageId })).rejects.toThrow()
 })
 
-test("live menus list each live menu once by slug, skip deleted menus, and are owner-only (B230)", async () => {
+test("live menus list each live menu once by slug, skip deleted menus, and are owner-only", async () => {
   const f = await fixture()
   await f.insertMenu("primary", tree(f.pageId))
   await f.insertMenu("footer", tree(f.pageId))
@@ -135,7 +135,7 @@ test("live menus list each live menu once by slug, skip deleted menus, and are o
   await expect(f.t.query(liveMenus, { pageId: f.pageId })).rejects.toThrow()
 })
 
-test("Archive keeps the menu link stored and hides it from the resolved menu (B251)", async () => {
+test("Archive keeps the menu link stored and hides it from the resolved menu", async () => {
   const f = await fixture()
   const pageId = await f.create("kept")
   await f.owner.mutation(api.cms.publication.publishLocale, {
@@ -152,7 +152,7 @@ test("Archive keeps the menu link stored and hides it from the resolved menu (B2
   expect(await f.owner.query(liveMenus, { pageId })).toEqual({ slugs: ["primary"], truncated: false })
 })
 
-test("referrers name up to three published pages that use this page through a relation, then count the rest (B251)", async () => {
+test("referrers name up to three published pages that use this page through a relation, then count the rest", async () => {
   const f = await fixture()
   const publish = (pageId: Id<"pages">) => f.owner.mutation(api.cms.publication.publishLocale, {
     pageId, locale: "en", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
@@ -216,7 +216,7 @@ test("a queued home purge refuses a second request and every destructive worker 
   expect(await f.t.run((ctx) => ctx.db.query("redirects").collect())).toEqual(before)
 })
 
-test("B75: English published and French unpublished resolve /fr/target to the English language-fallback redirect", async () => {
+test("English published and French unpublished resolve /fr/target to the English language-fallback redirect", async () => {
   const f = await fixture()
   await f.owner.mutation(api.cms.publication.publishLocale, {
     pageId: f.pageId, locale: "en", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,

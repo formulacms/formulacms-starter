@@ -12,7 +12,7 @@ import {
  * The site check (ownership boundary design, section 5.4), one part of the
  * child's pre-build check (`pnpm check:factories`). It refuses what would break
  * the site, warns about the rest, and writes nothing. It never runs the
- * first-copy step: a build never copies anything (seat ruling S9b). This file
+ * first-copy step: a build never copies anything. This file
  * imports nothing from `scripts/starter/**`, and nothing that Convex bundles
  * may import it.
  *

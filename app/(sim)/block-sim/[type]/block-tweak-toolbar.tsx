@@ -145,7 +145,7 @@ function SideInput<A extends CellAxis>({
 
   // Tell the Save bar while a typed value waits to commit. The mouse-down on
   // Save is what blurs the field and commits it; a Save that is disabled at that
-  // moment gets no click (B580). The cleanup also covers unmount.
+  // moment gets no click. The cleanup also covers unmount.
   useEffect(() => {
     if (!pending) return
     reportRef.current?.(axis, true)

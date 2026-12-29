@@ -5,6 +5,8 @@ import { createRequire } from "node:module"
 import { dirname, join } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
+  drawingErrors,
+  undrawnFields,
   filesUsingDeletedBlock,
   summarizeGateOutput,
   summarizeBlockGateOutput,
@@ -86,13 +88,13 @@ export async function runTypecheckGate(
 ): Promise<void> {
   const output = await typecheckErrors(root)
   if (output !== null)
-    throw new Error(
+    throw Object.assign(new Error(
       `Generated block failed typecheck and was rolled back:\n${
         type
           ? summarizeBlockGateOutput(output, type)
           : summarizeGateOutput(output)
       }`
-    )
+    ), { drawing: type ? drawingErrors(output, type, root) : [] })
 }
 
 /** The site does not type-check without the block. `files` still use it; an
@@ -132,11 +134,9 @@ export async function runBlockGate(
       }
     )
   } catch (error) {
-    throw new Error(
-      `Generated block failed verification and was rolled back:\n${summarizeGateOutput(
-        commandOutput(error),
-        40
-      )}`
-    )
+    const output = commandOutput(error)
+    throw Object.assign(new Error(
+      `Generated block failed verification and was rolled back:\n${summarizeGateOutput(output, 40)}`
+    ), { undrawn: undrawnFields(output) })
   }
 }

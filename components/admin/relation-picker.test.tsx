@@ -36,6 +36,16 @@ describe("MultiRelationPicker", () => {
     })
   })
 
+  test.each([
+    ["2027-02-09T19:00:00.000Z", "Feb 9, 2027, 14:00"],
+    ["2027-02-09", "2027-02-09"],
+    ["Library", "Library"],
+  ])("an event chosen by its second line %s reads %s in Montreal", (subtitle, shown) => {
+    mocks.useQuery.mockReturnValue([{ id: "workshop" as Id<"pages">, type: "event", title: "Dance workshop", subtitle }])
+    render(<MultiRelationPicker pageTypes={["page"]} value={[]} onChange={mocks.onChange} locale="en" />)
+    expect(screen.getByRole("option", { name: /Dance workshop/ })).toHaveTextContent(shown)
+  })
+
   test("keeps an allowed Page target selectable without archive filtering", () => {
     render(
       <MultiRelationPicker

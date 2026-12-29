@@ -227,7 +227,7 @@ function withNestedPrimary(
     Reflect.set(installedBlockDefs, bannerType, installedOriginal)
   }
 }
-describe("B1 parent-owned field draft", () => {
+describe("parent-owned field draft", () => {
   it("NEW captures a qualified primary list path while preserving root items paths", blockProfile([]), () => {
     const originalDef = blockDefs[bannerType]
     const listTitle = richText({ profile: "inline" })
@@ -459,7 +459,7 @@ describe("B1 parent-owned field draft", () => {
       )
     ).toBe(true)
   })
-  it("B710 B751 a move of buttons without ids is structural, although the move gives them ids", blockProfile([]), () => {
+  it("a move of buttons without ids is structural, although the move gives them ids", blockProfile([]), () => {
     const { block } = fixture()
     const [demo, shop] = ["Demo", "Shop"].map((label) => ({ label, link: { type: "none" }, withIcon: false, enabled: true }))
     const before = { ...block, items: [demo, shop] } as unknown as typeof block

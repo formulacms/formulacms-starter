@@ -14,7 +14,7 @@ import { group, list, relation, text } from "./lib/blocks/primitives"
 const modules = import.meta.glob("./**/*.ts")
 
 /**
- * Plan 028 C2 scanner tests. These tests lock the invariants:
+ * Scanner tests. These tests lock the invariants:
  *
  *   1. A type without relation() values → zero rows inserted (regression: the
  *      scanner accidentally emitting a row for a non-relation primitive would

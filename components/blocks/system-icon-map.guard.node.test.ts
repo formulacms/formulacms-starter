@@ -3,7 +3,7 @@ import path from "node:path"
 import { describe, expect, test } from "vitest"
 
 /**
- * Guard for decided-list item 10 (Icons B1): the system icon map and the brand
+ * Guard: the system icon map and the brand
  * logos stay out of the public client bundle. A "use client" module pulls in
  * everything it imports, so no client module under components/blocks or
  * app/(public) may reach `system-icon-map` or `brand-icons`, directly or

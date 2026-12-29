@@ -1,8 +1,7 @@
 /**
- * Deterministic reference-image normalization (block-fidelity plan §5 B2,
- * "Normalized output").
+ * Deterministic reference-image normalization.
  *
- * Every stored comparison baseline and — from B3 onward — every captured
+ * Every stored comparison baseline and every captured
  * candidate passes through this one function, so a baseline hash and a
  * candidate hash are only ever compared under identical decoding assumptions.
  *

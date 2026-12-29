@@ -655,7 +655,7 @@ export async function settleAttempt(
     .query("aiSpendingAttempts")
     .withIndex("by_attemptKey", (q) => q.eq("attemptKey", args.attemptKey))
     .unique()
-  if (!row) return null // B5 final boundary: erased receipts never recreate rows.
+  if (!row) return null // Final boundary: erased receipts never recreate rows.
   const first = savedReceipt(row)
   if (first) return first
   const month = await ctx.db.get("aiSpendingMonths", row.monthId)

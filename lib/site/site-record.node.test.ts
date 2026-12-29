@@ -133,7 +133,7 @@ test("a list with a bad path, a repeated target or a manifest entry without its 
   expect(problems).toContain("not on the list")
 })
 
-test("B576: a child in a subfolder of a larger repository hashes its own committed file, not the top-level one", () => {
+test("a child in a subfolder of a larger repository hashes its own committed file, not the top-level one", () => {
   const outer = tmp()
   git(outer, "init", "-q", "-b", "main")
   put(outer, "package.json", "{\"name\":\"the larger repository\"}\n")

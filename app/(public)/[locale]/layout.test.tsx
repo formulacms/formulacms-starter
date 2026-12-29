@@ -204,7 +204,7 @@ test("hydrates each unique dynamic source through a locale-and-limit cache key",
   expect(menuReads.every(({ tags }) => tags.join() === "cms:menus")).toBe(true)
 })
 
-test("B223: the header gets the published Homes from one cached read for every locale", async () => {
+test("the header gets the published Homes from one cached read for every locale", async () => {
   render(
     await PublicLayout({
       children: <div>Page</div>,
@@ -218,7 +218,7 @@ test("B223: the header gets the published Homes from one cached read for every l
   ).toEqual([{ key: ["cms-home-alternates", "7"], tags: ["cms:pages"] }])
 })
 
-test("B223: a site with one language makes no Home read", async () => {
+test("a site with one language makes no Home read", async () => {
   const base = mocks.fetchQuery.getMockImplementation()!
   mocks.fetchQuery.mockImplementation(async (reference, args) =>
     getFunctionName(reference) === "cms/settings:getSiteConfig"

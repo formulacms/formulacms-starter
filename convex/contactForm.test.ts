@@ -105,7 +105,7 @@ describe("contact acceptance and personal data", () => {
   test("signed unverified callers share 20/hour; a verified visitor retains its own budget", async () => {
     const t = await fixture()
     const args = await signedContact()
-    for (let i = 0; i < 20; i++) expect((await t.mutation(api.cms.formSubmissions.submitContact, args)).ok).toBe(true)
+    for (let i = 0; i < 20; i++) expect((await t.mutation(api.cms.formSubmissions.submitContact, { ...args, message: `Message number ${i}` })).ok).toBe(true)
     const before = await effects(t)
     expect(before.rows).toHaveLength(20)
     expect(before.rows.every((row) => row.ipHash === undefined)).toBe(true)
@@ -114,7 +114,7 @@ describe("contact acceptance and personal data", () => {
     // A refusal consumes neither budget: 180 global tokens remain.
     expect(await t.run((ctx) => rateLimiter.check(ctx, "contactGlobal", { key: "global", count: 180 }))).toMatchObject({ ok: true })
     const verified = await signedContact("b".repeat(64))
-    for (let i = 0; i < 5; i++) expect((await t.mutation(api.cms.formSubmissions.submitContact, verified)).ok).toBe(true)
+    for (let i = 0; i < 5; i++) expect((await t.mutation(api.cms.formSubmissions.submitContact, { ...verified, message: `Verified message ${i}` })).ok).toBe(true)
     expect(await t.mutation(api.cms.formSubmissions.submitContact, verified)).toMatchObject({ ok: false, kind: "throttled" })
     expect((await effects(t)).rows).toHaveLength(25)
   })
@@ -237,6 +237,47 @@ async function failedContact(t: Awaited<ReturnType<typeof fixture>>) {
   })
   return submitted.submissionId!
 }
+
+describe("a visitor sends the same message again", () => {
+  const start = async () => {
+    const t = await fixture()
+    const send = async (message = contact.message) => t.mutation(api.cms.formSubmissions.submitContact, { ...await signedContact(), message })
+    const counts = async () => { const { rows, emails } = await effects(t); return [rows.length, emails.length] }
+    return { t, send, counts, first: await send() }
+  }
+
+  test("after a lost answer: one entry and one email, and both answers say sent", async () => {
+    const { send, counts, first } = await start()
+    expect(first).toMatchObject({ ok: true, throttled: false })
+    expect(await send()).toEqual(first)
+    expect(await counts()).toEqual([1, 1])
+  })
+
+  test("with another text: two entries", async () => {
+    const { send, counts, first } = await start()
+    expect((await send(`${contact.message}!`)).submissionId).not.toBe(first.submissionId)
+    expect(await counts()).toEqual([2, 2])
+  })
+
+  test("at the rate limit an exact copy gets the same answer as another text", async () => {
+    const { t, send, counts } = await start()
+    await t.run((ctx) => rateLimiter.limit(ctx, "contactGlobal", { key: "global", count: 199 }))
+    const copy = await send()
+    expect(copy).toMatchObject({ ok: false, throttled: true, kind: "throttled" })
+    expect(await send("Another text of a stranger.")).toEqual(copy)
+    expect(await counts()).toEqual([1, 1])
+  })
+
+  test.each(["more than an hour later", "after the owner deleted the first one"])("%s: it is stored", async (when) => {
+    const { t, send, first } = await start()
+    if (when.startsWith("more")) vi.setSystemTime(Date.now() + 61 * 60_000)
+    else await t.withIdentity(owner).mutation(api.cms.formSubmissions.remove, { id: first.submissionId! })
+    const second = await send()
+    expect(second.ok).toBe(true)
+    expect((await effects(t)).rows.at(-1)!._id).toBe(second.submissionId)
+    expect(second.submissionId).not.toBe(first.submissionId)
+  })
+})
 
 describe("owner sends a contact notification again", () => {
   test.each(["provider_rejected", "delivery_unknown"] as const)("a fast %s completion refuses a refreshed generation during the owner queue window without writes", async (reason) => {
@@ -484,6 +525,20 @@ describe("owner notification language", () => {
   })
 })
 
+test.each([
+  ["America/Montreal", "en", "At: February 7, 2027 at 19:30"],
+  ["America/Montreal", "fr", "Reçu le : 7 février 2027 à 19:30"],
+  [undefined, "en", "At: February 8, 2027 at 00:30"],
+])("the notification shows the time of receipt in the zone %s (%s)", async (timezone, defaultLocale, line) => {
+  const t = await fixture()
+  vi.setSystemTime(new Date("2027-02-08T00:30:00Z"))
+  await t.run((ctx) => ctx.db.insert("siteSettings", {
+    siteName: "A site", siteUrl: "https://example.test", defaultLocale, enabledLocales: [defaultLocale], timezone, updatedAt: 1,
+  }))
+  await t.mutation(api.cms.formSubmissions.submitContact, await signedContact())
+  expect((await effects(t)).emails[0]!.message?.text.split("\n")).toContain(line)
+})
+
 describe("truthful contact email stops", () => {
   test.each(["provider_off", "needs_setup"] as const)("a new contact records the specific %s reason without a send", async (reason) => {
     const t = await fixture()
@@ -510,7 +565,7 @@ test.each(["email", "smtp", "resend", "inbox", "form"] as const)("contact and st
     const provider = (await ctx.db.query("emailProviderState").unique())!
     await ctx.db.patch("emailProviderState", provider._id, { provider: { kind: "active", providerId: "smtp", configuration: {} }, lastTest: { ...provider.lastTest!, providerId: "smtp" } })
   })
-  const submit = () => signedContact().then((args) => t.mutation(api.cms.formSubmissions.submitContact, args))
+  const submit = (message = contact.message) => signedContact().then((args) => t.mutation(api.cms.formSubmissions.submitContact, { ...args, message }))
   expect((await submit()).ok).toBe(true)
   const rows = () => t.run(async (ctx) => ({ submissions: await ctx.db.query("formSubmissions").collect(), provider: await ctx.db.query("emailProviderState").collect() }))
   const before = await rows()
@@ -521,7 +576,7 @@ test.each(["email", "smtp", "resend", "inbox", "form"] as const)("contact and st
   }
   await toggle(false)
   expect(await rows()).toEqual(before)
-  const submitted = await submit()
+  const submitted = await submit("Another message, while the module is off.")
   if (moduleId === "smtp" || moduleId === "resend") {
     expect(submitted.ok).toBe(true)
     expect(await signedIn.query(api.cms.formSubmissions.listForAdmin, {})).toHaveLength(2)

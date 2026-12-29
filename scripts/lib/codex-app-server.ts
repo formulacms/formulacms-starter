@@ -1,8 +1,7 @@
 // Live `model/list` capability preflight for the Codex subscription CLI.
 //
 // This is the ONLY app-server-shaped interaction formulacms permits: `codex exec`
-// remains the generation surface, and app-server is never used to generate
-// (docs/planning/unit-e-per-cli-end-to-end-matrix-2026-07-12.md § Hard stops).
+// remains the generation surface, and app-server is never used to generate.
 //
 // `codex app-server` is a persistent stdio JSON-RPC server, not a one-shot exec,
 // so it cannot ride runSubscriptionCliProcess. It therefore runs its own bounded

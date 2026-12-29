@@ -6,6 +6,7 @@ import { HydrationExtensionAttributeCleanup } from "@/components/hydration-exten
 import { resolveAdminLocale } from "@/lib/i18n/admin-locale"
 import frenchMessages from "@/messages/admin/fr.json"
 import englishMessages from "@/messages/admin/en.json"
+import { SampleDataProvider } from "@/lib/site/sample-data"
 import { SimIntlProvider, SimThemeProvider } from "./intl-provider"
 import "../globals.css"
 // Each block's own style file (layer `site-blocks`), after globals.css so the
@@ -38,11 +39,12 @@ export default async function SimLayout({ children }: { children: ReactNode }) {
                 corners: messages.blocks.corners,
                 colours: messages.blocks.colours,
                 typography: messages.blocks.typography,
+                parts: messages.blocks.parts,
               },
               caughtErrors: messages.caughtErrors,
             }}
           >
-            {children}
+            <SampleDataProvider>{children}</SampleDataProvider>
           </SimIntlProvider>
           <Toaster
             richColors

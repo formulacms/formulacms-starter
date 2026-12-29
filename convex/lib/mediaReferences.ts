@@ -6,7 +6,7 @@ import type { Doc, Id } from "../_generated/dataModel"
 import { type Primitive, type Block } from "./blocks"
 import { isUploadedIconValue } from "./blocks/primitives"
 import { type LeafVisit, walkFieldMap, walkValue } from "./blocks/walk"
-import { hasBlockBody } from "./pages/blockBodyContent"
+import { currentPage, hasBlockBody } from "./pages/blockBodyContent"
 import { contentTypeDefs } from "./contentTypes"
 import type { ContentTypeDescriptor } from "./contentTypes/types"
 
@@ -82,7 +82,7 @@ export function visitPageLeaves(
     defs = contentTypeDefs,
   }: { enabledBlocksOnly?: boolean; defs?: DescriptorFieldMaps } = {}
 ): void {
-  // Plan 029 C10 — descriptor field-map walk. Runs on EVERY arm, including
+  // Descriptor field-map walk. Runs on EVERY arm, including
   // pure-form (`blockBody: false`) types like testimonial whose descriptor-
   // level `image()` fields (e.g. `personImage`) are the first non-card,
   // non-block image source in the system. Unknown pageType silently no-ops,
@@ -120,9 +120,10 @@ export function visitPageLeaves(
 
   // Pure-form arms (`blockBody: false`) have no block canvas — skip the
   // block walk. Card-image + descriptor references still apply.
-  if (!hasBlockBody(page)) return
+  const current = currentPage(page)
+  if (!hasBlockBody(current)) return
 
-  for (const [locale, localeContent] of Object.entries(page.content ?? {})) {
+  for (const [locale, localeContent] of Object.entries(current.content ?? {})) {
     const blocks = localeContent.blocks ?? []
     blocks.forEach((block: Block, blockIndex: number) => {
       if (enabledBlocksOnly && !readBlock(block).enabled) return

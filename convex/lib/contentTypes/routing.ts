@@ -1,5 +1,5 @@
 /**
- * Routing seam for the content-type registry (plan 028 C3).
+ * Routing seam for the content-type registry.
  *
  * Six places in the codebase mirror the "locale-relative body path" rule that
  * turns a `pages` document into a public URL: `localizedUrlsForPage` and
@@ -24,10 +24,10 @@
  *
  *   - Non-routable content type (`descriptor.routing` absent) → the URL builder
  *     returns null and callers skip URL emission (sitemap, revalidate, menu
- *     link resolution). Plan 028 §C1/C2 decision #4: non-routable types have
+ *     link resolution). Non-routable types have
  *     no public entry.
  *   - Non-empty `pathPrefix` → flat `/<prefix>/<slug>`, ignoring `ancestry`.
- *     Plan 028 §C1/C2 decision #6: a non-empty prefix acts as a virtual root,
+ *     A non-empty prefix acts as a virtual root,
  *     so this type opts OUT of `parentId` hierarchy.
  *   - Empty `pathPrefix` → `/<ancestry?>/<slug>`, honoring the parent chain
  *     (today's behavior for `page` / `post`).
@@ -178,7 +178,7 @@ export function buildLocaleRelativePath(
   const prefix = pathPrefixForContentType(args.pageType, defs)
   if (prefix === null) return null
   if (prefix.length > 0) {
-    // Non-empty prefix = virtual root; skip ancestry (plan 028 decision #6).
+    // Non-empty prefix = virtual root; skip ancestry.
     return `/${prefix}/${args.slug}`
   }
   // The Home page's address is "/". A page under it is "/slug", never "//slug".
@@ -217,7 +217,7 @@ export function resolveContentTypeByPath(
     if (d.routing.pathPrefix.length === 0) continue
     if (d.routing.pathPrefix !== first) continue
     const remaining = segments.slice(1)
-    // Flat mount per plan 028 §C1/C2 decision #6 — the URL shape is exactly
+    // Flat mount: the URL shape is exactly
     // `/<prefix>/<slug>` (one trailing segment). `/authors` alone or
     // `/authors/foo/bar` must NOT resolve; otherwise a canonical-guard
     // redirect masks a malformed URL as a synonym for a real page.

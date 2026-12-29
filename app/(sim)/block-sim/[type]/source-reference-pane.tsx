@@ -148,8 +148,7 @@ export function SourceReferencePane({
           ) : (
             /* Say what is true rather than implying a design exists to find:
                no mobile design was ever supplied for these blocks, and none is
-               invented by shrinking the desktop one (block-fidelity plan §5 B5
-               rules 4 and 5). The pane itself is the add action. */
+               invented by shrinking the desktop one. The pane itself is the add action. */
             <span className="flex flex-col items-center gap-2 px-6 text-center text-sm text-muted-foreground">
               <ImagePlus className="size-8" />
               <span>

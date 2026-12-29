@@ -1,4 +1,5 @@
 /** Identity-free workpool action: claim before any provider call. */
+import { currentBlocks } from "../lib/blocks/current"
 import { v } from "convex/values"
 import type { FunctionReturnType } from "convex/server"
 import { internalAction } from "../_generated/server"
@@ -80,7 +81,7 @@ export const runUnit = internalAction({
                 throw new Error("Missing saved section.")
               return {
                 type: readBlock(row.output).type,
-                text: flattenBlockText(row.output),
+                text: flattenBlockText(currentBlocks([row.output])[0]),
               }
             }),
         },

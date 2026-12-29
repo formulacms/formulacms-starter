@@ -564,6 +564,11 @@
   "dashboard": {
     "title": "Tableau de bord",
     "subtitle": "Gérez le contenu de votre site",
+    "newVersion": {
+      "available": "formulacms {version} est disponible. Ce site utilise la version {siteVersion}.",
+      "liveSite": "Faites la mise à jour dans votre environnement de développement, puis mettez le site en ligne.",
+      "link": "Voir les nouveautés et comment mettre à jour"
+    },
     "stats": {
       "pages": "Pages",
       "mediaFiles": "Fichiers médias"
@@ -3557,6 +3562,9 @@
     },
     "nameReserved": "Le nom « {name} » a déjà été utilisé par un bloc de vos pages. Choisissez un autre nom.",
     "nameUnverified": "Impossible de vérifier si le nom « {name} » a déjà été utilisé. Vérifiez votre connexion et votre session, puis réessayez.",
+    "parts": {
+      "noSample": "Aucun exemple pour cette partie"
+    },
     "corners": {
       "title": "Coins arrondis",
       "site": "Utiliser l’arrondi du site",
@@ -4055,6 +4063,8 @@
   },
   "caughtErrors": {
     "siteTimezoneRequired": "Terminez d'abord la configuration.",
+    "sitePaused": "La restauration du site a empêché l’enregistrement de vos modifications. Cliquez de nouveau sur « Enregistrer » dans quelques minutes.",
+    "sitePausedPublish": "La restauration du site a empêché la publication de votre page. Cliquez de nouveau sur « Publier » dans quelques minutes.",
     "aiJobRequiredFieldsMissing": "{code, select, list_overflow {L’IA a écrit plus d’éléments que {block} n’en permet. Décochez ce bloc ou relancez le Créateur de pages.} other {Certaines sections ne contiennent pas le texte requis. Décochez-les ou réessayez.}}",
     "aiModelUnavailable": "Ce modèle n’est plus disponible.",
     "aiBlockArchived": "Une section utilise un bloc archivé. Choisissez un autre bloc pour cette section, ou restaurez le bloc dans Blocs.",
@@ -4089,6 +4099,8 @@
     "slugTaken": "Cette adresse est déjà utilisée. Choisissez-en une autre.",
     "mediaFetchFailed": "Impossible de récupérer cette image. Vérifiez son URL.",
     "mediaNotImage": "Choisissez un fichier image ou une URL d’image.",
+    "blockFieldsChanged": "Cette page n’est plus à jour. Rechargez-la pour continuer.",
+    "restoreChoiceGone": "Cette version n’a pas été restaurée. Le champ « {field} » du bloc « {block} » n’a plus le choix « {choice} ». Remettez ce choix dans le code du bloc, puis restaurez de nouveau la version.",
     "mediaTrashed": "Cette image est dans la Corbeille. Restaurez-la depuis la Corbeille, ou choisissez une autre image. ({code})",
     "mediaTooLarge": "L’image doit faire moins de 10 Mo.",
     "folderNameRequired": "Saisissez un nom de dossier.",
@@ -4106,6 +4118,7 @@
     "redirectSourceReserved": "Cette adresse est réservée.",
     "redirectSourceInvalid": "Saisissez une adresse de ce site, par exemple /ancienne-page.",
     "menuTargetUnavailable": "Une page liée n’est plus disponible. Choisissez une autre page.",
+    "menuChanged": "Ce menu a été modifié ailleurs. Copiez vos modifications, puis rechargez la page.",
     "redirectChainTooLong": "Cette redirection créerait une chaîne de plus de 32 redirections. Choisissez l’adresse finale comme destination.",
     "pilotPageLimit": "Ce site a atteint sa limite de 499 pages et autres contenus, y compris ce qui est archivé ou dans la corbeille. Supprimez définitivement les contenus inutiles de la corbeille, puis réessayez. (PILOT_PAGE_LIMIT)",
     "revalidationUnconfigured": "Ajoutez l’adresse du site et le code privé correspondant, puis sélectionnez Réessayer maintenant.",
@@ -4250,6 +4263,8 @@
     "empty": "Aucun message pour l’instant.",
     "loading": "Chargement…",
     "loadMore": "Afficher plus",
+    "loadFailed": "Impossible de charger la boîte de réception",
+    "loadFailedDescription": "Une erreur est survenue pendant le chargement de vos messages. Le reste de l’administration fonctionne toujours.",
     "filter": {
       "label": "Filtrer par état",
       "all": "Tous les états",

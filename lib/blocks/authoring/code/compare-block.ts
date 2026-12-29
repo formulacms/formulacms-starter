@@ -599,10 +599,19 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   const asList = new Set<string>()
   const apart = new Set<string>()
   const byCode = new Map<string, ContentGroup[]>()
-  for (const group of list.groups) {
+  /** One text in each row, and only the first looks different: a label above lines, or a first line. Where the block has it apart from the list of the others, it is no row. */
+  const groups = list.groups.map((group): ContentGroup => {
+    const { rows, differences, likeness } = group
+    if (likeness !== "small-difference" || rows.length < 3 || !differences.every(one => isOdd(one, 0)) ||
+      !rows.every(({ element, items: [item, more] }) => !more && itemOf.get(item!)?.kind === "text" && /^(?:p|div)$/.test(pasted.get(element)?.tag ?? ""))) return group
+    const [label, ...lines] = rows.map(({ items: [item] }) => ofItem.get(item!)?.drawn[0]?.rows.map(({ list }) => list))
+    const apart = label && lists.some(({ path }) => !label.includes(path) && lines.every(line => line?.includes(path)))
+    return apart ? { ...group, rows: rows.slice(1), differences: [], likeness: "same" } : group
+  })
+  for (const group of groups) {
     const { id, element, rows, accepts } = group
     const place = pasted.get(element)?.place ?? itemOf.get(rows[0]!.items[0]!)?.place
-    const members = [...settled].flatMap(pair => strays.has(pair) || pair.quiet ? [] : pair.items[0]!.rows.filter(({ group }) => group === id)
+    const members = [...settled].flatMap(pair => strays.has(pair) || pair.quiet ? [] : pair.items[0]!.rows.filter(({ group }) => group === id && rows.some(({ items }) => items.includes(pair.items[0]!.id)))
       .map(({ row }) => ({ row, own: pair.items[0]!.rows.at(-1)!.group === id, found: pair.drawn[0]! })))
     const stray = [...strays].filter(([, group]) => group === id)
     if (stray.length >= Math.max(2, rows.length)) {
@@ -639,12 +648,12 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   }
   // Lists of which only the first or only the last row looks different. The code can say this, so there a difference is a fault, but see `noCodeSays`.
   // One code draws the inner lists of all outer rows: it can say it only when they all have the same odd row, and none is missing.
-  const isOdd = ({ kind, rows }: RowDifference, at: number) => {
+  function isOdd({ kind, rows }: RowDifference, at: number) {
     const there = rows.filter(({ element }) => element || kind === "decoration")
     const odd = there.find(({ row }) => row === at)
     return !!odd && there.length > 1 && there.every(one => one === odd || one.has !== odd.has)
   }
-  const missing = new Set(list.groups.filter(group => ![...byCode.values()].flat().includes(group)).flatMap(({ within }) => within?.group ?? []))
+  const missing = new Set(groups.filter(group => ![...byCode.values()].flat().includes(group)).flatMap(({ within }) => within?.group ?? []))
   const oddLists = new Map([...byCode.values()].filter(groups => !groups.some(({ within }) => within && missing.has(within.group)) && [0, -1].some(end => groups.every(({ likeness, differences, rows }) => {
     const looks = differences.filter(({ kind }) => kind === "class" || kind === "decoration")
     return likeness === "small-difference" && looks.length > 0 && looks.every(one => isOdd(one, end ? rows.length - 1 : 0))
@@ -660,7 +669,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     tag.holds.length || !pasted.has(tag.parent ?? "") ? oddRow(tag.holds) : oddRowOf(pasted.get(tag.parent!)!)
   /** One list was made of rows that differ, and the paste has exactly this difference. */
   const recorded = (kind: RowDifference["kind"], test: (difference: RowDifference, group: string) => boolean) =>
-    list.groups.some(({ id, likeness, differences }) => asList.has(id) && !oddLists.has(id) && likeness === "small-difference" &&
+    groups.some(({ id, likeness, differences }) => asList.has(id) && !oddLists.has(id) && likeness === "small-difference" &&
       differences.some(difference => difference.kind === kind && test(difference, id)))
 
   // Contents that have a place.
@@ -904,7 +913,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   }
   /** True: this class is such a difference, and it is told at the end. */
   function waits(name: string, { id, classes }: ContentElement, lost: boolean, tell: (loss?: LossId) => void) {
-    const difference = setsSight(name, classes) ? undefined : list.groups.flatMap(group => oddLists.has(group.id) ? group.differences : []).find(one =>
+    const difference = setsSight(name, classes) ? undefined : groups.flatMap(group => oddLists.has(group.id) ? group.differences : []).find(one =>
       one.kind === "class" && one.detail === name && one.rows.some(row => row.element === id && row.has === lost) && noCodeSays(one))
     if (difference) waiting.set(difference, [...waiting.get(difference) ?? [], { element: id, lost, tell }])
     return !!difference
@@ -1407,7 +1416,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   }
 
   // Panels of which only one shows, such as those of tabs: one list draws them only when that is the first or the last, so the line says what can.
-  const sight = list.groups.filter(({ id }) => asList.has(id)).flatMap(({ differences }) => differences).filter(({ kind, detail, rows }) => kind === "class" &&
+  const sight = groups.filter(({ id }) => asList.has(id)).flatMap(({ differences }) => differences).filter(({ kind, detail, rows }) => kind === "class" &&
     rows.some(({ element }) => setsSight(detail, pasted.get(element ?? "")?.classes ?? [])))
   const apartFaults = result.faults.filter(({ check, place, expected, found }) => /^class-(?:lost|added)$/.test(check) && sight.some(({ detail, rows }) =>
     `${expected} ${found}`.split(" ").includes(detail) && rows.some(({ element }) => pasted.get(element ?? "")?.place === place)))

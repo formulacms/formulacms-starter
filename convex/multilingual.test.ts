@@ -305,7 +305,7 @@ async function buildSite(
   }
   for (const pageId of [homeId, aboutId]) {
     for (const locale of locales) {
-      // B52 setup already publishes this exact empty Home once.
+      // Setup already publishes this exact empty Home once.
       if (state === "S1" && pageId === homeId) continue
       const args = await publishArgs(t, pageId, locale)
       if (pageId === aboutId && aboutPublicationTimes) {
@@ -1110,7 +1110,7 @@ function uniqueAddressReadDeltas(state: string): AllowedDelta[] {
       ),
     ],
     reason:
-      "B01, 0.5.2: the address check reads unpublished language states so a withdrawn language keeps its address without a draft row",
+      "the address check reads unpublished language states so a withdrawn language keeps its address without a draft row",
   })
   for (const read of [
     "get pages",
@@ -1142,6 +1142,11 @@ function allowedDeltas(key: string): AllowedDelta[] {
   // Seeded "disabled" rows start at configuration version 2.
   const version = variant === "disabled" ? 2 : 0
   return [
+    ...(state === "S2" ? ["en", "fr"] : ["en"]).map((locale) => ({
+      path: ["operations", "publicPageRead", locale],
+      addReads: [`query pagePublishedSnapshots.by_pageId_and_locale_and_generation [pageId Eq "<id:pages>", locale Eq "${locale}"] asc +operators [{"limit":1}]`],
+      reason: "a page keeps the time of its first publication: the oldest snapshot row of the page and language",
+    })),
     {
       path: ["operations", "publish"],
       addReads: [SETTINGS_READ],
@@ -1152,7 +1157,7 @@ function allowedDeltas(key: string): AllowedDelta[] {
       path: ["operations", "publish"],
       addReads: [MODULE_STATE_READ],
       reason:
-        "B1039: the Publish checklist reads which modules are on, so a contact form that visitors cannot see does not count in the H1 warning",
+        "the Publish checklist reads which modules are on, so a contact form that visitors cannot see does not count in the H1 warning",
     },
     ...(state === "S1" ? [{
       path: ["gates", "bootstrapInstallationResume"],
@@ -1162,7 +1167,7 @@ function allowedDeltas(key: string): AllowedDelta[] {
         'query siteSettings full-scan asc +operators [{"limit":2}]',
         'query siteLanguageAuthority.by_key [key Eq "site-language-v1"] asc +operators [{"limit":2}]',
       ],
-      reason: "B52 exact resume accepts published Home, validates the existing authority and ready occurrence counts, and never republishes",
+      reason: "exact resume accepts published Home, validates the existing authority and ready occurrence counts, and never republishes",
     }] : []),
     {
       path: ["gates", "assertNoLanguageTransitionConflicts"],
@@ -1187,7 +1192,7 @@ function allowedDeltas(key: string): AllowedDelta[] {
       reason:
         "PERMANENT-DELETE: a menu save may not link a Page that has a purge marker",
     },
-    // B24 checks a new or changed menu target before admitting the save.
+    // Check a new or changed menu target before admitting the save.
     {
       path: ["operations", "menuSave"],
       addReads: [
@@ -1196,7 +1201,7 @@ function allowedDeltas(key: string): AllowedDelta[] {
         'query pagePublicationPageStates.by_pageId [pageId Eq "<id:pages>"] asc +operators [{"limit":2}]',
         PAGE_PURGE_PAGE_READ,
       ],
-      reason: "B24 new menu target availability",
+      reason: "new menu target availability",
     },
     ...(state === "S1"
       ? [
@@ -1228,7 +1233,7 @@ function allowedDeltas(key: string): AllowedDelta[] {
     multilingualDescriptor(["gates", "modulesPreview"]),
     multilingualDescriptor(["gates", "modulesCommit", "redirectsEnable"]),
     multilingualDescriptor(["gates", "modulesCommit", "redirectsDisable"]),
-    // S2a/B3: the installed AI descriptor reads settings and each provider
+    // The installed AI descriptor reads settings and each provider
     // health row, even without a key. Retain the exact bounded read inventory.
     ...[
       ["gates", "modulesPreview"],
@@ -1250,7 +1255,7 @@ function allowedDeltas(key: string): AllowedDelta[] {
         readiness: "needs_setup",
         setup: "required",
       }],
-      reason: "S2a/B3 AI descriptor/readiness (module off, missing keys, persisted provider health)",
+      reason: "AI descriptor/readiness (module off, missing keys, persisted provider health)",
     })),
     ...(state === "S2"
       ? ["en", "fr"].map((locale) =>
@@ -1327,7 +1332,7 @@ async function expectedAfterC1(
     string,
     unknown
   >
-  // B303 deliberately removes the fabricated pre-setup UTC read fallback.
+  // There is deliberately no fabricated pre-setup UTC read fallback.
   // Keep the pre-C1 fixture immutable and change only that observed value.
   if (!key.startsWith("S1/")) {
     const config = (expected.gates as Record<string, { outcome: { ok: { timezone: string | null } } }>).getSiteConfig
@@ -1687,7 +1692,7 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/cms/publication.ts#restoreSnapshotAsDraft#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#writeEditorDraft#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#saveLocaleDraft#resolveDraftLocaleEligibility": 1,
-  // B53: a parent move checks only the site's public languages.
+  // A parent move checks only the site's public languages.
   "convex/cms/publication.ts#readParentMoveLocales#.kind": 1,
   "convex/cms/publication.ts#readParentMoveLocales#publicLocaleEligibility": 1,
   "convex/cms/publication.ts#readParentMoveLocales#readSiteLanguageState": 1,
@@ -1751,7 +1756,7 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   // C3b: reports the open migration; a named migration that is not open is IX.
   "convex/cms/multilingual.ts#getMultilingualState#readOpenDefaultMigration": 1,
   "convex/cms/multilingual.ts#needsReviewToAddLanguage#.kind": 1,
-  // B1: the shared conflict read picks the authority row for the continuity.
+  // The shared conflict read picks the authority row for the continuity.
   "convex/cms/multilingual.ts#readAddressConflictsFor#.kind": 2,
   "convex/cms/multilingual.ts#previewAdoption#.kind": 1,
   // A4 combined commands: the shared entry read, the token reader for invalid
@@ -1763,7 +1768,7 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/cms/modules.ts#readApplyPlan#.kind": 1,
   "convex/cms/modules.ts#commit#.kind": 1,
   "convex/lib/language/multilingual.ts#addLanguageInTransaction#.kind": 2,
-  // B1: the silent add repeats the same state and open-operation checks.
+  // The silent add repeats the same state and open-operation checks.
   "convex/lib/language/multilingual.ts#addLanguageSilentlyInTransaction#.kind": 2,
   "convex/lib/language/multilingual.ts#addLanguageSilentlyInTransaction#readOpenDefaultMigration": 1,
   "convex/lib/language/multilingual.ts#addLanguageInTransaction#readOpenDefaultMigration": 1,
@@ -1795,7 +1800,7 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/lib/language/impactPreview.ts#readLivePreviewState#readSiteLanguageState": 1,
   "convex/lib/language/impactPreview.ts#readSectionPage#.kind": 1,
   "convex/lib/language/impactPreview.ts#startImpactPreviewInTransaction#.kind": 2,
-  // B13 passes the captured default language to both initial and resumed menu walks.
+  // Pass the captured default language to both initial and resumed menu walks.
   "convex/lib/language/impactPreview.ts#stepImpactPreviewInTransaction#.kind": 1,
   // M05 C3b default migration: start refuses an open migration (M6); the
   // worker, listing and receipt read one live state of their own (≤ 6 reads)
@@ -5470,7 +5475,7 @@ async function measuredPreviewSite(pageCount: number) {
 }
 
 describe("M05 P11b bounded previews and receipts (preview half)", () => {
-  test("B12 reuses page eligibility reads within a batch and rechecks the next batch", async () => {
+  test("reuses page eligibility reads within a batch and rechecks the next batch", async () => {
     const { t, frPageId } = await previewSite()
     await t.run(async (ctx) => {
       // Snapshot lifecycle is authoritative even when retained legacy flags
@@ -5550,7 +5555,7 @@ describe("M05 P11b bounded previews and receipts (preview half)", () => {
       scheduledFunctionArgsBytes: 64 * KIB,
     }
     const ceilings: Record<string, Used> = {
-      // B12: measured with a per-batch lifecycle cache; 15 distinct pages
+      // Measured with a per-batch lifecycle cache; 15 distinct pages
       // require 30 extra reads (page existence and lifecycle authority).
       selections: { databaseQueries: 68, documentsRead: 82, ...common },
       other: { databaseQueries: 27, documentsRead: 47, ...common },
@@ -16082,7 +16087,7 @@ describe("M05 A4 owner-only (P2a)", () => {
   })
 })
 
-describe("B53 parent moves check unedited published languages", () => {
+describe("parent moves check unedited published languages", () => {
   async function conflictingFrenchMove() {
     const site = await buildSite("S2", "absent")
     const parentId = await createPage(site.owner, "parent", ["en", "fr"])

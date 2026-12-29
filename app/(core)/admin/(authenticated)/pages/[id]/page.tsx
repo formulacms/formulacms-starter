@@ -1,4 +1,5 @@
 import { notFound, redirect } from "next/navigation"
+import { currentPage } from "@/convex/lib/pages/blockBodyContent"
 import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import { fetchAuthQuery } from "@/lib/auth/server"
@@ -69,7 +70,7 @@ export default async function PageEditorPage({
   return (
     <PageEditor
       key={view.page._id}
-      page={view.page}
+      page={currentPage(view.page)}
       initialPanel={query?.panel === "settings" ? "settings" : "blocks"}
       requestedLocale={resolveRequestedEditorLocale(
         query?.locale,

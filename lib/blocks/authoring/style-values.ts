@@ -440,7 +440,7 @@ export function buildBlockStyleFile(input: {
       s.bg.forEach((n) => bgNames.add(n))
       s.text.forEach((n) => textNames.add(n))
       // A coloured background keeps its light colours, and so do the block-own text names on it. A site
-      // text name there follows the site in dark (best effort; see supported-limits.md). An inner
+      // text name there follows the site in dark (best effort). An inner
       // background that holds coloured text keeps its colours too; the outer element keeps today's
       // mapping to the site's dark background.
       const tinted = !s.root && s.bg.some(neutral) && s.text.some(coloured)

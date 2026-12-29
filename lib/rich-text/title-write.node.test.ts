@@ -38,7 +38,7 @@ test.each([["itemTitle", undefined, 3], ["blockTitle", 4, 4]] as const)("an HTML
 })
 
 describe("canonicalTitle", () => {
-  test("B770: an inner break stays; a trailing break is dropped", () => {
+  test("an inner break stays; a trailing break is dropped", () => {
     expect(canonicalTitle(heading([text("a"), br, text("b"), br]))).toBe(
       heading([text("a"), br, text("b")])
     )
@@ -135,7 +135,7 @@ describe("prepareBlockTitles keeps the lines of a title when it prepares a save"
   const withBreaks = heading([text("Un"), br, text("Deux"), br])
   const twoLines = heading([text("Un"), br, text("Deux")])
 
-  test("B770: a save and a draft read both keep the break", () => {
+  test("a save and a draft read both keep the break", () => {
     const saved = prepareBlockTitles([hero(withBreaks)], "en", [], true)
     expect(titleOf(saved.value[0])).toBe(twoLines)
     const draft = prepareBlockTitles([hero(withBreaks)], "en")
@@ -178,7 +178,7 @@ describe("prepareBlockTitles keeps the lines of a title when it prepares a save"
     expect(primary.body).toBe(body)
   })
 
-  test("row 4: B770: the public heading renders the stored break", () => {
+  test("row 4: the public heading renders the stored break", () => {
     const saved = titleOf(
       prepareBlockTitles([hero(withBreaks)], "en", [], true).value[0]
     )

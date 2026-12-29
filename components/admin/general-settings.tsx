@@ -320,7 +320,7 @@ export function GeneralSettings() {
           </>
         }
       />
-      {/* B162: a later failed read keeps the form and says so, with Try again. */}
+      {/* A later failed read keeps the form and says so, with Try again. */}
       {settingsQuery.error && (
         <div className="rounded-lg border bg-card p-4">
           <PartLoadError onRetry={settingsQuery.retry} showChangesSafe={dirty} />

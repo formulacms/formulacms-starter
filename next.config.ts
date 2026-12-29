@@ -63,8 +63,8 @@ const nextConfig: NextConfig = {
   allowedDevOrigins: ["127.0.0.1", "[::1]"],
   // `next dev --webpack` drops a compiled page after 60 s without a visit and
   // keeps 5 pages (Next 16.4 defaults), so an owner moving between admin
-  // screens waits for the same pages to compile again (B210, 2026-11-26: most
-  // of the measured slowness). Keep them for 30 minutes, up to 25 pages.
+  // screens waits for the same pages to compile again (measured
+  // 2026-11-26: most of the slowness). Keep them for 30 minutes, up to 25 pages.
   // Development only (docs: next-config-js/onDemandEntries; used by Next's
   // webpack on-demand entry handler); `next build` and Turbopack ignore it.
   // webpack dev only; Turbopack uses its own cache.
@@ -89,7 +89,7 @@ const nextConfig: NextConfig = {
     serverActions: {
       // Block reference ingestion uploads the design at full resolution — the
       // comparison baseline is derived from those exact bytes, and the upload
-      // itself is preserved (block-fidelity plan §5 B2). The 1 MB default would
+      // itself is preserved. The 1 MB default would
       // force a downscale before the file ever reached the server, which is the
       // fidelity loss that model exists to remove.
       //

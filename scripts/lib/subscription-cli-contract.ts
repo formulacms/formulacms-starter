@@ -32,8 +32,6 @@ export interface ActualSubscriptionCliIdentity {
  * - `selected-only` — argv plus an installed-catalog preflight prove SELECTION,
  *   not resolution (`codex exec --json` does not expose the resolved starting
  *   model or effort). An honest success state, not a failure.
- *
- * See docs/planning/subscription-cli-invariants.md § Identity evidence.
  */
 export type SubscriptionCliIdentityEvidence =
   | "transcript-observed"

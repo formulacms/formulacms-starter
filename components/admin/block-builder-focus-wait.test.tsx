@@ -75,6 +75,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   gate.release()
   vi.doUnmock("@/components/admin/rich-text-editor")
   stubbed.forEach(([target, key], i) => {
@@ -102,6 +103,7 @@ async function renderFocusedRichTextField(generate?: FieldGenerate, isStillCurre
   })
   const block: Block = { ...createSampleBlock(bannerType), id: "wait" }
   Reflect.set(block.primary, "features", [{ title: "{}" }])
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
   const view = render(
     <BlockBuilder
       blocks={[block]}
@@ -126,11 +128,13 @@ async function renderFocusedRichTextField(generate?: FieldGenerate, isStillCurre
   return { view, field }
 }
 
-// Longer than the former fixed 300 ms retry, so a timed retry cannot pass.
+// Longer than the former fixed 300 ms retry, so a timed retry cannot pass. The
+// clock stands still from the first render, so a busy computer never reaches
+// the limit at which the builder gives up waiting.
 async function waitPastFixedRetry() {
-  await act(async () => {
-    await new Promise<void>((resolve) => setTimeout(resolve, 400))
-  })
+  await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())))
+  await act(() => vi.advanceTimersByTimeAsync(400))
+  vi.useRealTimers()
 }
 
 describe("BlockBuilder focus for a lazily loaded editor", () => {

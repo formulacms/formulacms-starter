@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 
-// Owner, 2026-11-26 (B206): "ui consistency improvment replace all button
+// Owner, 2026-11-26: "ui consistency improvment replace all button
 // with ok label  to save label". A bare "OK" label hides what the button does;
 // admin actions say what they do (Save, Apply, Close…).
 const dir = path.join(__dirname, "../messages/admin")

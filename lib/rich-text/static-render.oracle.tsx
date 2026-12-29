@@ -257,7 +257,8 @@ function renderNode(
       const level = positiveInteger(attrs.level)
       if (!level || !PROFILE_SPECS[profile].headingLevels.has(level))
         return null
-      return createElement(`h${level}`, { key }, children)
+      // The heading font of the site came later (0.5.10).
+      return createElement(`h${level}`, { key, className: "font-public-heading" }, children)
     }
     case "bulletList":
       return <ul key={key}>{children}</ul>

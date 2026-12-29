@@ -1,8 +1,8 @@
 # Community access
 
-ADR-0053 defines the accepted fresh Community target: one durable installation
-owner with one fixed code-defined `admin` role. Ownership and role identity
-remain distinct.
+formulacms is made for one person who owns the site. That is why a new site has
+one durable owner with one fixed code-defined `admin` role. Ownership and role
+identity remain distinct.
 
 Fresh Community has no additional CMS members, invitations, Editor/Viewer
 roles, custom roles, or configurable permission policies. Preserved legacy

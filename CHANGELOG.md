@@ -7,6 +7,115 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.5.10
+
+0.5.10 supports fresh installs only; there is no upgrade path from 0.5.9.
+Start a new site and a new Convex deployment from v0.5.10. Do not merge or
+pull this release into an older site or reuse its Convex deployment.
+`scripts/check-release-transition.ts` refuses the 0.5.9 to 0.5.10 hop as
+unsupported and exits 1.
+
+### Added
+
+- Your own data tables, for example for bookings. Give each table one file in
+  `site/tables/`, such as `site/tables/bookings.ts`. An update never changes
+  these files. The names that formulacms uses already, and every name that
+  begins with `cms`, are refused, so a later table of formulacms never has the
+  name of yours. See "Your own data" in `docs/starter/site-folder.md`.
+- A block can show data from your site's database. A part in `site/parts/` reads
+  your own table with `useLiveData` and names a sample, which the Block editor
+  shows. See "Show it in a block" in the same guide.
+- Change the fields of a block that pages use already. A field that you remove
+  goes from the editor and from every page at once, in each language. Its words
+  are deleted everywhere, also in older versions: on your computer at the next
+  start of `pnpm dev`, on the live site at the end of `pnpm site:prod`. Both
+  make a backup first. A field that you add is empty on each page, and visitors
+  see nothing there. Only a required image is different: visitors see a grey
+  placeholder in its place until you choose a picture. See "Change the fields of a block" in
+  `docs/starter/site-folder.md`.
+- `pnpm dev` names the file and line of a `renderer.tsx` that still uses a field
+  that its block no longer has.
+- The Dashboard says when a newer version of formulacms exists, on your computer
+  and on the live site, with a link to the page of that version. The server of
+  your site asks GitHub once a day and sends nothing about your site.
+
+### Changed
+
+- Your own blocks: an empty field stops Publish only when it is required. A
+  field with `.optional()` in `descriptor.ts` is not required.
+- `update-model` refuses to change the type of a field. Remove the field and add
+  a new one with another name.
+- `pnpm site:push` is now `pnpm site:prod`. It deploys your code to your
+  live site; `git push` only saves your code. Its messages name each version of
+  your site by its date. The setting for the number of backups is in
+  `formulacms.versions.json`; it was in `formulacms.push.json`. See
+  `docs/starter/put-online.md`.
+- While you put your live site back to an earlier version, visitors can still
+  read it, but it accepts no messages and no changes. Messages that came in
+  after that version stay in the backup.
+
+### Fixed
+
+- Block editor: the size, the line height and the text colour that you pick for
+  a formatted text now change its words. Before, it had no Font size and no Line
+  height cell, and its colour often stayed the same.
+- From code: a formatted text keeps the pasted size of `prose-sm`, `prose-lg`
+  and so on, and the pasted colour `--tw-prose-body`. Blocks that you made
+  before stay as they are.
+- One block that fails no longer takes the page away. Visitors see the other
+  blocks, `pnpm build` goes on, and the log of the server names the page, the
+  block and the error. The page editor opens, shows the other blocks and names
+  the block that fails. See "When a file has a fault" in
+  `docs/starter/site-folder.md`.
+- `pnpm site:prod` stops when a block, the header or the footer has an error
+  on a page that it builds. It names what fails and the page, and your live
+  site stays as it is.
+- The contact form keeps the text of your visitor when it cannot be sent, for
+  example without a connection, or when you put a new version online while the
+  form is open. A sentence says to copy the message and reload the page if a
+  second try does not help.
+- A contact message that a visitor sends again within an hour, for example
+  after a lost connection, is in the Inbox only once.
+- Duplicate copies a block with a page field. The copy starts without a page.
+- Going back from a later release to this one: Settings, Media, the Inbox and
+  the page editor open although your data has a field that only the later
+  release knows. Settings and the page editor also save, and the field stays in
+  your data. The schema check of Convex still refuses such data at a deploy:
+  the older release must be deployed with that check off.
+- When the Inbox cannot load, its message now says that the Inbox could not
+  load. It said that Redirects could not load.
+- Block editor: when a part of a block fails, only that part gives way to "No
+  sample for this part". You can still change and save the rest of the block.
+- A field with a date and a time shows the time that you typed, in the time zone
+  of your computer. It showed another time after saving, and a change of the
+  day alone moved the time on the site. Open the events that you changed in
+  this way and check their time.
+- Block editor: a reload just after a good save no longer says that the change
+  is not saved.
+- A block that formulacms makes for you shows a date with its time, in the time
+  zone of your site, wherever the server stands. It showed no time, and the day
+  could be wrong. A day without a time stays as written. Blocks that you made
+  before keep their code: use `formatSiteDate` from `@/components/block-kit`
+  there. The email about a contact message gives its time in the same zone.
+- "Go to field" opens the block and puts the cursor in the empty field, also
+  before the first Save. For a button or a link, the cursor goes to the part
+  that is empty.
+- The lists of pages for a button, a link and a menu entry show every page of
+  your site. They stopped at 100, and the newest page could be missing.
+- A page keeps its first publish date when you publish it again.
+- The heading font of your site shows in the titles of the blocks that come with
+  formulacms, on the pages for a missing address and an error, and in new blocks
+  that you make with "Use site styles". A block that you make with "Import block
+  styles" keeps its own font.
+- Save of a page works when the tab is older than your code and still holds a
+  field that its block no longer has. The field is left out, without a message.
+- From code makes a list also from two lines, and from lines with a label before
+  them.
+- Block editor: a click opens a closed part of a block, such as an answer.
+- `pnpm test:run` and `pnpm lint` stay green when you add your own tables,
+  functions and blocks. The tests name each function of yours that anyone can
+  call.
+
 ## 0.5.9
 
 0.5.9 supports fresh installs only; there is no upgrade path from 0.5.8.
@@ -1115,18 +1224,15 @@ unsupported and exits 1.
 - The page editor works in production builds. <!-- #221 -->
 - An invalid site address is refused. <!-- #223 -->
 - Settings > AI describes the controls that are available, without promising
-  editor write, refine or translate controls that are not there. <!-- #219 B06 -->
+  editor write, refine or translate controls that are not there.
 - Settings pages have one main landmark for assistive technology.
-  <!-- #219 B59 -->
 - The selected-language accent stays in the page editor and crowded controls,
   such as the menu editor. Simple language pickers use neutral styling.
-  <!-- #219 B61 -->
 - The Unpublish dialog says that the page's link will be hidden in navigation.
-  <!-- #219 B62 -->
 
 ### Known limits
 
-- An AI attempt admitted just before the stop can still run once. <!-- B17 -->
+- An AI attempt admitted just before the stop can still run once.
 - In a production build, an unpublished French version with its own French
   address answers 404. One that shares the English address redirects to English.
   Both cases will answer 404 in 0.5.3.

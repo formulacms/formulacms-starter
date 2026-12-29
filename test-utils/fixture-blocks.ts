@@ -1,4 +1,5 @@
 import { toCamel } from "../lib/blocks/authoring/naming"
+import { storedBlocks } from "@/convex/lib/blocks/keptFields"
 import { v, type GenericValidator, type Infer } from "convex/values"
 import { group, image, link, list, richText, text } from "@/convex/lib/blocks/primitives"
 import { LayoutGrid } from "lucide-react"
@@ -353,6 +354,7 @@ export function withFixtureBlocks<T extends Registry>(
     blockDefs,
     installedBlockDefs,
     blockValidator: extend(actual.blockValidator),
+    storedBlockValidator: storedBlocks(Object.keys(blockDefs)) as typeof actual.storedBlockValidator,
     installedBlockValidator: installed
       ? extend(actual.installedBlockValidator)
       : actual.installedBlockValidator,

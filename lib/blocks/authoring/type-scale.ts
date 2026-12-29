@@ -2,8 +2,7 @@
  * Single source of truth for the source-markup-to-design-token mapping the
  * block-authoring prompts teach an agent translating raw Tailwind fixed-size
  * type classes (`text-4xl`, `text-5xl`, …) into the site's fluid type-scale
- * tokens (`text-title`, `text-display`, …) — see `agent-prompts.ts` (A1,
- * 2026-08-04, `docs/planning/slice-fidelity-implementation-2026-08-04.md`).
+ * tokens (`text-title`, `text-display`, …) — see `agent-prompts.ts`.
  *
  * `kind: "exact"` means the token's fluid clamp tops out at precisely the
  * Tailwind class's fixed size, so collapsing that class into a different

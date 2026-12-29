@@ -16,7 +16,7 @@ import { readPublicationAuthority } from "../lib/publishing/snapshots"
 import { snapshotPickerRowForPage, type PagePickerRow } from "./pages"
 
 /**
- * Relation-picker query surface (plan 028 C2, ADR-0037).
+ * Relation-picker query surface (ADR-0037).
  *
  * Backs the admin `RelationPicker` component. Given a set of allowed target
  * content types (declared by a descriptor's `relation({ pageTypes })` field),

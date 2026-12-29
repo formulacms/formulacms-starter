@@ -11,7 +11,6 @@ import { readFileSync } from "node:fs"
 import { mkdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createElement } from "react"
-import { renderToStaticMarkup } from "react-dom/server"
 import { validate } from "convex-helpers/validators"
 import {
   blockDefs,
@@ -34,6 +33,7 @@ import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { validateStrict } from "@/convex/lib/richtext/strict"
 import { isPageType } from "@/convex/lib/pages/types"
 import { EDITABLE_FIELD_KINDS } from "@/components/admin/fields/editable-kinds"
+import { renderSample } from "@/lib/blocks/authoring/render-sample"
 import { getBlockReference } from "@/lib/blocks/authoring/reference"
 import {
   inspectRendererRoot,
@@ -492,7 +492,7 @@ export async function verifyBlock(
     failures.push(...validateEditableKinds(def.items, "items"))
 
   try {
-    const html = renderToStaticMarkup(
+    const html = renderSample(
       createElement(BlockList, {
         blocks: [sample],
         outline: resolvePageOutline({
@@ -527,18 +527,18 @@ export async function verifyBlock(
       if (!duplicate.files.some((file) => mine.test(file))) continue
       const others = duplicate.files.filter((file) => !mine.test(file))
       failures.push(
-        `reference image is byte-identical to ${others.join(", ") || "another variant of this type"} — a block reference must be a crop of this block's section, not a shared page screenshot (ADR-0044)`
+        `reference image is byte-identical to ${others.join(", ") || "another variant of this type"} — a block reference must be a crop of this block's section, not a shared page screenshot`
       )
     }
     for (const tall of integrity.tall) {
       if (!mine.test(tall.file)) continue
       warnings.push(
-        `reference ${tall.file} is ${tall.width}×${tall.height} (taller than ${TALL_ASPECT_LIMIT}:1) — this looks like a full-page screenshot; crop it to the block section (ADR-0044)`
+        `reference ${tall.file} is ${tall.width}×${tall.height} (taller than ${TALL_ASPECT_LIMIT}:1) — this looks like a full-page screenshot; crop it to the block section`
       )
     }
   }
 
-  // Settled fixture content (block-fidelity plan §5 B5 rule 3). The tracked
+  // Settled fixture content. The tracked
   // contract — not the presence of an image file — decides which designs are
   // compared, so it also decides which need content that stays put. This sits
   // above the comparison block on purpose: `BLOCK_FIDELITY=off` and
@@ -555,7 +555,7 @@ export async function verifyBlock(
     )
   }
 
-  // Fidelity comparison (ADR-0044 §4; block-fidelity plan §5 B3). The committed
+  // Fidelity comparison (ADR-0044 §4). The committed
   // reference is the baseline and the capture is a candidate, but neither the
   // comparison's existence nor its geometry is inferred from the files any
   // more: the tracked contract says which designs have an accepted width, and
@@ -583,7 +583,7 @@ export async function verifyBlock(
 
         const entry = contract.entries.get(referenceContractKey(type, variant))
         if (!entry) {
-          // Still a warning, and no longer a staging window: B4's repository
+          // Still a warning, and no longer a staging window: the repository
           // gate (`pnpm check:blocks:references`) fails any *committed* design
           // that has no accepted width, so this branch is only reachable for a
           // design an author has just dropped in and not yet accepted. Failing
@@ -612,7 +612,7 @@ export async function verifyBlock(
           )
           continue
         }
-        // Declared shape checks (plan §5 D2). These run before the pixel
+        // Declared shape checks. These run before the pixel
         // comparison and never `continue` past it: they answer a different
         // question — "does this still have the shape the design was accepted
         // for" — and an author fixing a width is helped by learning in the same
@@ -652,7 +652,7 @@ export async function verifyBlock(
           0.02
         ) {
           failures.push(
-            `fidelity(${variant}): height differs by more than 2% — reference ${refDims.height}px vs candidate ${candDims.height}px; either the render diverges structurally from the design or the reference is not a section crop (ADR-0044 §4)`
+            `fidelity(${variant}): height differs by more than 2% — reference ${refDims.height}px vs candidate ${candDims.height}px; either the render diverges structurally from the design or the reference is not a section crop`
           )
           continue
         }

@@ -1,7 +1,7 @@
 import { canAxisGoNegative } from "./capabilities"
 import { isSpacingSuffix } from "./write"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
-import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, CORNER_AXES, LINE_AXES, SITE_CORNER, SPACING_AXES, TEXT_AXES, type BorderAxis, type ColourAxis, type LineAxis, type StyleAxis, type CornerAxis, type TextAxis } from "./map-target"
+import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, CORNER_AXES, LINE_AXES, RICH_TEXT_AXES, SITE_CORNER, SPACING_AXES, TEXT_AXES, type BorderAxis, type ColourAxis, type LineAxis, type RichTextAxis, type StyleAxis, type CornerAxis, type TextAxis } from "./map-target"
 import { SPACING_SCOPES, spacingScopePrefix, type SpacingScreen as TweakScope } from "./responsive-spacing"
 
 export const cornerProperties = {
@@ -26,9 +26,13 @@ export function isBorder(axis: string): axis is BorderAxis {
   return Object.hasOwn(borderProperties, axis)
 }
 
-export function isText(axis: string): axis is TextAxis {
-  return TEXT_AXES.some((text) => text === axis)
+export function isText(axis: string): axis is TextAxis | RichTextAxis {
+  return [...TEXT_AXES, ...RICH_TEXT_AXES].some((text) => text === axis)
 }
+
+/** A look of the words of a formatted text, not of the tag around them. */
+export const isRich = (axis: string) => axis.includes("rich:")
+export const plainText = (axis: TextAxis | RichTextAxis) => axis.replace("rich:", "") as TextAxis
 
 export function isColour(axis: string): axis is ColourAxis {
   return COLOUR_AXES.some((colour) => colour === axis)
@@ -74,8 +78,8 @@ const textForms: Record<TextAxis, RegExp> = {
 }
 
 /** The number a text class holds: whole px, or a ratio of up to three decimals. */
-export function textSuffix(axis: TextAxis, value: number): string | null {
-  const scale = axis === "text" ? 1 : 1000
+export function textSuffix(axis: TextAxis | RichTextAxis, value: number): string | null {
+  const scale = plainText(axis) === "text" ? 1 : 1000
   const steps = Math.round(value * scale)
   return steps > 0 && Number.isSafeInteger(steps) ? String(steps / scale) : null
 }
@@ -97,10 +101,16 @@ export const TWEAK_SCOPE_LABELS: Record<TweakScope, string> = {
 export function scopedSpacingSuffix(token: string, axis: StyleAxis, scope: TweakScope): string | null {
   if (isColour(axis)) return scope === "desktop" ? colourSuffix(token, axis) : null
   if (isLine(axis)) return scope === "desktop" ? lineSuffix(token, axis) : null
-  const prefix = spacingScopePrefix(scope)
+  const prefix = spacingScopePrefix(scope, isRich(axis))
   if (!token.startsWith(prefix)) return null
+  if (isText(axis)) {
+    const name = plainText(axis)
+    const value = token.slice(prefix.length)
+    // The words of a formatted text take only the class with its `!`, all other words only the one without.
+    const own = isRich(axis) ? /^(.*[^!])!$/.exec(value)?.[1] : value
+    return (own?.startsWith(`${name}-`) && textForms[name].exec(own.slice(name.length + 1))?.[1]) || null
+  }
   const match = new RegExp(`^(-?)${axis}-(.+)$`).exec(token.slice(prefix.length))
-  if (isText(axis)) return (match && !match[1] && textForms[axis].exec(match[2])?.[1]) || null
   if (axis === SITE_CORNER) return match && !match[1] && match[2] === "lg" ? "lg" : null
   // The editor stores quarter-rem steps. Radius and border utilities require a
   // length, so accept only the exact whole-pixel form emitted below.
@@ -117,7 +127,7 @@ export function scopedSpacingSuffix(token: string, axis: StyleAxis, scope: Tweak
  *  Not a colour: the words of a link take the colour of the link. */
 export function isEditorClass(token: string): boolean {
   return SPACING_SCOPES.some((scope) =>
-    [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES].some((axis) => scopedSpacingSuffix(token, axis, scope) !== null)
+    [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES, ...RICH_TEXT_AXES].some((axis) => scopedSpacingSuffix(token, axis, scope) !== null)
   )
 }
 
@@ -132,8 +142,8 @@ export function emitScopedSpacingUtility(
 ): string {
   if (isColour(axis)) return suffix.startsWith("hover:dark:") ? suffix : `${COLOUR_PREFIX[axis]}-${suffix}`
   if (isLine(axis)) return axis === "border-width" ? suffix === "0" ? "border-0" : "border" : `${axis.slice(0, -"style".length)}${suffix}`
-  const prefix = spacingScopePrefix(scope)
-  if (isText(axis)) return `${prefix}${axis}-[${suffix}${axis === "text" ? "px" : ""}]`
+  const prefix = spacingScopePrefix(scope, isRich(axis))
+  if (isText(axis)) return `${prefix}${plainText(axis)}-[${suffix}${plainText(axis) === "text" ? "px" : ""}]${isRich(axis) ? "!" : ""}`
   if (isCorner(axis) || isBorder(axis)) return `${prefix}${axis}-[${Number(suffix) * 4}px]`
   if (axis === SITE_CORNER) return `${prefix}${axis}-${suffix}`
   const negative = suffix.startsWith("-")

@@ -79,7 +79,7 @@ describe.each(schemas)("TitleInput in the %s", (_name, extensionsOf) => {
     expect(JSON.stringify(target.getJSON())).toBe(before)
   })
 
-  test("B770: Shift+Enter adds one line break and Backspace takes it away", () => {
+  test("Shift+Enter adds one line break and Backspace takes it away", () => {
     const target = mount("<p>ab</p>")
     target.commands.setTextSelection(2)
     const before = JSON.stringify(target.getJSON())

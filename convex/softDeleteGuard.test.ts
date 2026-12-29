@@ -83,7 +83,7 @@ async function currentRows(t: ReturnType<typeof convexTest>, targetId: Id<"pages
   )
 }
 
-describe("soft-delete guard for Page references (B180)", () => {
+describe("soft-delete guard for Page references", () => {
   test("5. ancestry rows only, even from a referrer-type page: Trash of the parent allowed", async () => {
     const { t, owner } = await activeFixture()
     const parentId = await owner.mutation(api.cms.pages.create, {

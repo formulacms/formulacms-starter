@@ -277,7 +277,7 @@ describe("an empty required field keeps its host in the editor preview", () => {
   })
 })
 
-// Case 6 (B432): the kit host for the icon field. Only our seam is tested: the
+// Case 6: the kit host for the icon field. Only our seam is tested: the
 // icon drawing itself is BlockIcon (render-helpers.test.tsx).
 describe("KitIcon draws a system icon field", () => {
   const descriptor = {

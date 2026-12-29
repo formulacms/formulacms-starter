@@ -108,19 +108,19 @@ async function cancelLeaving(role: "link" | "button", name: string) {
   return rest
 }
 
-test("B902: on a phone, Cancel after a side-menu link puts the focus on the sidebar toggle", async () => {
+test("on a phone, Cancel after a side-menu link puts the focus on the sidebar toggle", async () => {
   const { toggle, sheet } = await cancelLeaving("link", "Media")
   expect(sheet).not.toBeInTheDocument()
   await waitFor(() => expect(toggle).toHaveFocus())
 })
 
-test("B902: on a phone, Cancel after Sign out puts the focus back on it in the open sheet", async () => {
+test("on a phone, Cancel after Sign out puts the focus back on it in the open sheet", async () => {
   const { sheet, pressed } = await cancelLeaving("button", "Sign out")
   expect(sheet).toBeInTheDocument()
   await waitFor(() => expect(pressed).toHaveFocus())
 })
 
-test("B902: on a phone, the question after Sign out takes the focus from the open sheet and keeps it", async () => {
+test("on a phone, the question after Sign out takes the focus from the open sheet and keeps it", async () => {
   const { question, cancel } = await askToLeave("button", "Sign out")
   const confirm = within(question).getByRole("button", {
     name: en.common.confirm,

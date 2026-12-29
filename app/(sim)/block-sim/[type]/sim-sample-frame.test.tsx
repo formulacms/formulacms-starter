@@ -1065,8 +1065,8 @@ test.each([false, true])("H5 settled cross-document blur restores unless formatt
   } finally { button.remove() }
 })
 
-// Run12f B3: ending a nonempty edit must advance the next edit's fallback.
-test.each(["en", "fr"] as const)("B3 %s cross-document blur ends the nonempty editing session", blockProfile([]), async (locale) => {
+// Ending a nonempty edit must advance the next edit's fallback.
+test.each(["en", "fr"] as const)("%s: a cross-document blur ends the nonempty editing session", blockProfile([]), async (locale) => {
   vi.spyOn(document, "hasFocus").mockReturnValue(true)
   const seed = createSampleBlock("fixture-cards", { locale })
   const outline = resolvePageOutline({blocks:[seed],locale,mode:"section"})

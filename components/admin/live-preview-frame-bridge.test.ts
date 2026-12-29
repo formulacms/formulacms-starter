@@ -278,7 +278,7 @@ function setup(editorBuildId = input.buildId) {
     },
   }
 }
-describe("B1 serializable frame admission", () => {
+describe("serializable frame admission", () => {
   it("NEW forwards only finite field-selection activation results from the current child", blockProfile([]), () => {
     const view = setup()
     const field = { blockId: bannerType, fieldPath: "primary.description" }

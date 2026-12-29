@@ -2197,7 +2197,7 @@ describe("ED1REC real snapshot save refusal", () => {
   )
 })
 
-describe("B26 public snapshot card media", () => {
+describe("public snapshot card media", () => {
   test("a snapshot relation card suppresses a directly trashed image", async () => {
     const t = app(), owner = t.withIdentity(OWNER)
     await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
@@ -2235,4 +2235,54 @@ describe("B26 public snapshot card media", () => {
     await t.run((ctx) => ctx.db.patch("media", mediaId, { deletedAt: 2 }))
     expect((await read())[pageId]?.image?.url).toBeUndefined()
   })
+})
+
+// A visitor's search engine reads datePublished from publishedAt and dateModified from updatedAt.
+test("a page keeps its first publication time per language when it is published again, also after it was offline", async () => {
+  vi.useFakeTimers()
+  try {
+    const t = app()
+    const owner = t.withIdentity(OWNER)
+    const pageId = await installSnapshotFixture(t, owner)
+    const expected = async (locale: string) => {
+      const state = await publicationState(t, pageId, locale)
+      return {
+        state,
+        args: { pageId, locale, expectedPublicGeneration: state?.publicGeneration ?? 0, expectedLifecycleGeneration: 1 },
+      }
+    }
+    // Ten minutes after the last publication.
+    const publish = async (locale: string) => {
+      vi.setSystemTime(Date.now() + 600_000)
+      const { state, args } = await expected(locale)
+      const { publishedAt } = await owner.mutation(api.cms.publication.publishLocale, {
+        ...args,
+        expectedDraftGeneration: state?.draftGeneration ?? 1,
+        expectedSharedDraftGeneration: 1,
+        expectedReleaseGeneration: state?.releaseGeneration ?? 0,
+      })
+      return publishedAt
+    }
+    const dates = async (locale: string) => {
+      const page = await t.query(api.cms.pages.getPublicPageById, { id: pageId, locale, languageVersion: 0 })
+      return page && [page.publishedAt, page.updatedAt]
+    }
+
+    const first = await publish("en")
+    expect(await dates("en")).toEqual([first, first])
+    const again = await publish("en")
+    const french = await publish("fr")
+    expect(again).toBeGreaterThan(first)
+    expect(await dates("en")).toEqual([first, again])
+    expect(await dates("fr")).toEqual([french, french])
+
+    const { state, args } = await expected("en")
+    await owner.mutation(api.cms.publication.withdrawLocale, { ...args, expectedSnapshotId: state!.currentSnapshotId! })
+    expect(await dates("en")).toBeNull()
+    const back = await publish("en")
+    expect(await dates("en")).toEqual([first, back])
+    expect(await dates("fr")).toEqual([french, french])
+  } finally {
+    vi.useRealTimers()
+  }
 })

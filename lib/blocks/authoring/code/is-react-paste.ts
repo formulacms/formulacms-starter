@@ -20,7 +20,7 @@ const opensMarkup = /(?:=>|&&|\?)\s*(?:\(\s*)?$/
  * True when a paste is a React component (JSX or TSX). Comments, script and style
  * contents and quoted attribute values are ignored. Ordinary text, braces, arrows
  * and capitalized tags alone stay HTML, and so does a paste that reads the same as
- * HTML and as JSX, such as `<p>{name}</p>` (docs/planning/supported-limits.md).
+ * HTML and as JSX, such as `<p>{name}</p>`.
  */
 export function isReactPaste(code: string): boolean {
   let depth = 0

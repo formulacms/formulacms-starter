@@ -1,5 +1,6 @@
 import { blockPaths, assertBlockNotArchived, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
-import { readListSource } from "../../site/list-source"
+import { readListSource, SITE_BLOCK_MANIFEST } from "../../site/list-source"
+import { REMOVED_FIELDS_PATH, removedPaths, withRemovals } from "../../site/removed-fields"
 import { siteCss } from "../../site/generated-outputs"
 import { RECORD_PATH, readRecord, serializeRecord, withDeletedItem } from "../../site/record"
 import { readPlace } from "../../place"
@@ -38,7 +39,6 @@ import {
   type FieldSpec,
   type BlockSpec,
 } from "./scaffold"
-import { analyzeBlockUpdate } from "./update-safety"
 import { button, imagePrimitive } from "@/convex/lib/blocks/fields"
 import type { Primitive } from "@/convex/lib/blocks"
 import {
@@ -153,6 +153,7 @@ export type BlockPersistenceStage =
   | "registration:siteChrome"
   | "registration:siteFonts"
   | "registration:siteText"
+  | "registration:siteTables"
   | "cleanup"
 
 export type BlockPersistencePreviewFile = {
@@ -614,6 +615,25 @@ function withBlockIconOptIns<S extends BlockFields>(spec: S, stored?: BlockField
   const items = rows(spec)
   return { ...spec, primary: withIconOptIns(spec.primary, stored?.primary),
     ...(spec.items && items ? { items: { ...spec.items, item: withIconOptIns(items, rows(stored)).item } } : {}) }
+}
+
+/** A field that an update adds is not required: the pages that use the block
+ * have no value for it, and each of them would stop at Publish (owner,
+ * 2026-12-28). A spec that wants it required says `"optional": false`. */
+function withNewFieldsOptional<F extends FieldSpec>(field: F, raw: unknown, stored?: FieldSpec): F
+function withNewFieldsOptional(field: FieldSpec, raw: unknown, stored?: FieldSpec): FieldSpec {
+  const input = isRecord(raw) ? raw : {}
+  if (field.kind === "list")
+    return { ...field, item: withNewFieldsOptional(field.item, input.item, stored?.kind === "list" ? stored.item : undefined) }
+  if (field.kind !== "group") return field
+  const inputs = isRecord(input.fields) ? input.fields : {}
+  const before = stored?.kind === "group" ? stored.fields : {}
+  return { ...field, fields: Object.fromEntries(Object.entries(field.fields).map(([name, child]) => {
+    const own = inputs[name]
+    const next = withNewFieldsOptional(child, own, before[name])
+    return [name, before[name] || ["group", "boolean", "select"].includes(child.kind) ? next
+      : { ...next, optional: !(isRecord(own) && own.optional === false) } as FieldSpec]
+  })) }
 }
 
 /** The comparison with the paste tells which links had no name, never a model or an update.
@@ -1246,12 +1266,21 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal, 
     if (!isRecord(raw.items)) fail("items must be an object")
     items = {
       item: validateFieldSpec(raw.items.item, "items.item"),
+      ...optionalFlag(raw.items),
       min: optNumber(raw.items, "min"),
       max: optNumber(raw.items, "max"),
     }
   }
 
   if (creation || stored) ({ primary, items } = withBlockIconOptIns({ primary, items }, stored))
+  if (stored) {
+    primary = withNewFieldsOptional(primary, raw.primary, stored.primary)
+    if (items && isRecord(raw.items)) {
+      const { item } = items
+      items = { ...items, item: withNewFieldsOptional(item, raw.items.item, stored.items?.item),
+        ...(!stored.items && raw.items.optional !== false && { optional: true }) }
+    }
+  }
 
   if (proposal && isRecord(raw.preview)) {
     if (hasOwn(raw.preview, "primary"))
@@ -1412,19 +1441,6 @@ function registeredBlockTypes(source: string): Set<string> {
   )
 }
 
-/** `usageCount` is the live uses plus 1 when retained publish history holds
- * the type (decision U, ADR-0045 amendment 2026-11-22): a breaking change needs
- * no live use AND no history. Delete reads only the live uses. */
-function assertSafeBlockUpdate(
-  prev: BlockSpec,
-  next: BlockSpec,
-  usageCount: number
-): void {
-  if (usageCount === 0) return
-  const blocker = analyzeBlockUpdate(prev, next).blockers[0]
-  if (blocker) failBlock(blocker.operationMessage)
-}
-
 /** Shared preflight/final admission: CLI dry-run, creation and the retained
  * admin action all pass through these persistence entry points. */
 function assertGeneratedFieldCoverage(spec: BlockSpec, source: string, rendererPath: string): string {
@@ -1435,6 +1451,7 @@ function assertGeneratedFieldCoverage(spec: BlockSpec, source: string, rendererP
       ? {
           items: specToPrimitive({
             kind: "list",
+            ...(spec.items.optional && { optional: true }),
             item: spec.items.item,
             config: { min: spec.items.min, max: spec.items.max },
           }),
@@ -2123,9 +2140,11 @@ export async function setBlockArchived(
   )
 }
 
+const definitionOf = ({ primary, items }: BlockSpec) =>
+  ({ primary: specToPrimitive(primary), items: items && specToPrimitive({ kind: "list", item: items.item }) })
+
 export async function updateBlockType(
   inputSpec: BlockSpec,
-  opts: { usageCount: number },
   root = projectRoot()
 ): Promise<UpdatedBlock> {
   assertSiteBlockWritable(inputSpec.type, root)
@@ -2143,7 +2162,8 @@ export async function updateBlockType(
       const spec = withStoredTitleLevels(
         withStoredUnnamedLinks(withBlockIconOptIns(inputSpec, previousSpec), previousSpec),
         { preview, localizedSample: previousSpec.localizedSample })
-      assertSafeBlockUpdate(previousSpec, spec, opts.usageCount)
+      const removed = removedPaths(blockType, definitionOf(previousSpec), definitionOf(spec))
+      const writesRemovals = removed.length > 0 && readListSource(root).blocks === SITE_BLOCK_MANIFEST
       admitBlockSpec(spec, existingAdmissionExemptions(previousAdmissionSpec, entry.admission.exempt))
       assertBlockSpecHasValidDefaults(spec)
       assertBlockSpecPreview(spec)
@@ -2175,6 +2195,8 @@ export async function updateBlockType(
         only: ["builder"],
       })
 
+      if (writesRemovals) await writeExistingSource(root, REMOVED_FIELDS_PATH, withRemovals(root, blockType, removed))
+
       const rendererSource = await readSource(root, rendererPath)
       const topLevelAdded = addedTopLevelFields(previousSpec, spec)
       const unrenderedFields = unrenderedTopLevelFields(
@@ -2189,6 +2211,7 @@ export async function updateBlockType(
           descriptorPath,
           ...(manifestChanged ? [readListSource(root).blocks] : []),
           ...synced.files,
+          ...(writesRemovals ? [REMOVED_FIELDS_PATH] : []),
         ],
         unrenderedFields,
       }

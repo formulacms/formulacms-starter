@@ -1,6 +1,6 @@
 /**
- * The one definition of "how wide was this design made for?" (block-fidelity
- * plan §5 B2). Deliberately free of any `"use client"` directive and of Node
+ * The one definition of "how wide was this design made for?"
+ * Deliberately free of any `"use client"` directive and of Node
  * built-ins, so the browser prompt, the two server actions, and the CLI all
  * share the rule instead of re-typing it — four copies is how they drift.
  */

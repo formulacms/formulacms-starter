@@ -2,7 +2,7 @@ import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
 
 /**
- * Publishing pipeline: page-editor presence (plan 028 C0).
+ * Publishing pipeline: page-editor presence.
  *
  * Tracks which authenticated users are currently editing a page. The row is
  * refreshed by client heartbeats (`touchPagePresence`) and deleted on

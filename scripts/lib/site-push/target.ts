@@ -1,7 +1,7 @@
 export type BackendIdentity = { deploymentName: string; url: string }
 export type PushTarget = { selector: string[]; deploymentName?: string }
 
-export function convexSelector(target: PushTarget, command: "function-spec" | "export" | "import" | "deploy"): string[] {
+export function convexSelector(target: PushTarget, command: "function-spec" | "export" | "import" | "run" | "deploy"): string[] {
   // deploy's own implicitProd selection is the same production target, but
   // unlike the read/import/export commands its CLI accepts no --prod option.
   return command === "deploy" ? [] : [...target.selector]
@@ -13,7 +13,7 @@ export function selectPushTarget(env: Record<string, string | undefined>): PushT
   if (env.CONVEX_SELF_HOSTED_URL) {
     if (key || env.CONVEX_DEPLOYMENT || !env.CONVEX_SELF_HOSTED_ADMIN_KEY) {
       throw new Error(
-        "Self-hosted pushes need CONVEX_SELF_HOSTED_ADMIN_KEY and no Convex deploy key or CONVEX_DEPLOYMENT."
+        "A self-hosted backend needs CONVEX_SELF_HOSTED_ADMIN_KEY and no Convex deploy key or CONVEX_DEPLOYMENT."
       )
     }
     return { selector: [] }
@@ -25,7 +25,7 @@ export function selectPushTarget(env: Record<string, string | undefined>): PushT
     // Convex's deploymentTypeFromAdminKey rule (convex 1.51): legacy keys
     // without a colon are production; dev/preview/project keys are refused.
     if ((key.includes(":") ? key.split(":")[0] : "prod") !== "prod") {
-      throw new Error("site:push needs a production Convex deploy key.")
+      throw new Error("The Convex deploy key is not a production key. Use the production deploy key of your site.")
     }
     const prefix = key.includes("|") ? key.split("|")[0] : undefined
     const deploymentName = prefix?.replace(/^prod:/, "")
@@ -80,7 +80,7 @@ export function assertPushIdentity(
     actual.backend.url !== expected.backend.url ||
     actual.backend.deploymentName !== expected.backend.deploymentName ||
     actual.vercelProjectId !== expected.vercelProjectId
-  ) throw new Error("The backend or Vercel project does not match the push record. Nothing was pushed.")
+  ) throw new Error("The backend or the Vercel project does not match your saved versions. Check which Convex backend and Vercel project this folder uses.")
 }
 
 /** Runs inside deploy --cmd, before Convex's backend write. */
@@ -88,5 +88,5 @@ export function assertPushBuildTarget(env: Record<string, string | undefined>): 
   if (
     !env.FORMULACMS_PUSH_BACKEND_URL ||
     backendUrl(env.NEXT_PUBLIC_CONVEX_URL) !== backendUrl(env.FORMULACMS_PUSH_BACKEND_URL)
-  ) throw new Error("The build backend URL does not match the backup. The backend was not pushed.")
+  ) throw new Error("The backend of the build is not the backend of the backup. Nothing was put online.")
 }

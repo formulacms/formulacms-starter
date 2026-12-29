@@ -161,7 +161,7 @@ export interface BlockSpec {
    *  add a governed taxonomy value instead of overloading `misc`. */
   group: string
   primary: GroupSpec
-  items?: { item: FieldSpec; min?: number; max?: number }
+  items?: { item: FieldSpec; min?: number; max?: number; optional?: boolean }
   preview?: BlockSpecPreview
   aiHint?: { purpose?: string; fields?: string[] }
   /** Definition facts, carried verbatim so a factory-made copy keeps them. */
@@ -734,7 +734,7 @@ export function settlePreviewValue(
  * A copy of the spec whose supplied preview values are settled by
  * `settlePreviewValue`: primary fields, groups, lists and the legacy
  * `items` list. Run it BEFORE the shared preview validation, because that check
- * refuses a missing or null required icon (seat S7: the run never refuses over
+ * refuses a missing or null required icon (the run never refuses over
  * an icon). Rich-text plain strings are converted to stored documents; other
  * values are left as the AI wrote them for strict validation. Values that need no change are
  * shared with the input, not cloned. The input spec is not changed.
@@ -930,6 +930,7 @@ function buildDescriptor(spec: BlockSpec): string {
     ? {
         kind: "list",
         item: spec.items.item,
+        ...(spec.items.optional && { optional: true }),
         config: { min: spec.items.min, max: spec.items.max },
       }
     : undefined
@@ -998,7 +999,7 @@ function buildDescriptor(spec: BlockSpec): string {
         ]
       : []),
     ``,
-    `/** ${spec.label.replaceAll("*/", "* /").replace(/[\r\n\u2028\u2029]/g, " ")} block descriptor — scaffolded (ADR-0016 M2). Tune the aiHint`,
+    `/** ${spec.label.replaceAll("*/", "* /").replace(/[\r\n\u2028\u2029]/g, " ")} block descriptor — scaffolded. Tune the aiHint`,
     ` *  and replace the renderer stub with designed JSX before merging. */`,
     `export const ${camel}Def = {`,
     `  type: "${spec.type}" as const,`,
@@ -1169,7 +1170,7 @@ function emitFieldJsx(
     helpers.add("RichText")
     const { contract } = resolveFieldContract(spec.config)
     if (contract === "title")
-      return `${pad}<RichText fields={fields} ${fieldPathAttribute(fieldPath)} ctx={ctx} className="max-w-content text-display font-black text-on-surface" />`
+      return `${pad}<RichText fields={fields} ${fieldPathAttribute(fieldPath)} ctx={ctx} className="max-w-content font-public-heading text-display font-black text-on-surface" />`
     const className =
       lower.includes("description") ||
       lower.includes("subtitle") ||
@@ -1190,7 +1191,8 @@ function emitFieldJsx(
     return `${pad}{${access}?.pageId && ctx.relationCards?.[${access}.pageId] && (\n${pad}  <article className="space-y-1 rounded-md border p-4">\n${pad}    <p className="text-xs font-medium uppercase text-muted-foreground">{ctx.relationCards[${access}.pageId]?.pageType}</p>\n${pad}    <p className="font-semibold">{ctx.relationCards[${access}.pageId]?.title}</p>\n${pad}    {ctx.relationCards[${access}.pageId]?.excerpt && (\n${pad}      <p className="text-sm text-muted-foreground">{ctx.relationCards[${access}.pageId]?.excerpt}</p>\n${pad}    )}\n${pad}  </article>\n${pad})}`
   }
   if (spec.kind === "date" || spec.kind === "datetime") {
-    return `${pad}{${access} && <time className="text-sm text-muted-foreground" dateTime={${access}}>{new Intl.DateTimeFormat(ctx.locale).format(new Date(${access}))}</time>}`
+    helpers.add("formatSiteDate")
+    return `${pad}{${access} && <time className="text-sm text-muted-foreground" dateTime={${access}}>{formatSiteDate(${access}, ctx)}</time>}`
   }
   if (spec.kind === "geopoint") {
     return `${pad}{${access} && <p className="text-sm text-muted-foreground">{${access}.lat}, {${access}.lng}</p>}`
@@ -1246,6 +1248,9 @@ const HELPER_NAMES = [
   "BlockIcon",
 ] as const
 
+/** What a renderer imports from the block kit. `formatSiteDate` is the one that is no tag. */
+const KIT_HELPERS = ["RichText", "Text", "Buttons", "KitImage", "KitIcon", "formatSiteDate"]
+
 const HELPER_REGEXPS = new Map(
   HELPER_NAMES.map((name) => [name, new RegExp(`<${name}\\b`)])
 )
@@ -1277,18 +1282,15 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
   if (customBody) {
     for (const h of helpersUsedIn(customBody)) helpers.add(h)
     if (/\bblockLinkAttrs\(/.test(customBody)) helpers.add("blockLinkAttrs")
+    if (/\bformatSiteDate\(/.test(customBody)) helpers.add("formatSiteDate")
     return [
       `import type { ${pascal}Block } from "@/convex/lib/blocks"`,
       `import type { BlockRenderContext } from "@/lib/blocks/links"`,
       `import { ${camel}Def } from "@/convex/lib/blocks"`,
       `import { bindBlockFields${
-        [...helpers].some((name) =>
-          ["RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
-        )
+        [...helpers].some((name) => KIT_HELPERS.includes(name))
           ? `, ${[...helpers]
-              .filter((name) =>
-                ["RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
-              )
+              .filter((name) => KIT_HELPERS.includes(name))
               .sort()
               .join(", ")}`
           : ""
@@ -1314,7 +1316,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
           ]
         : []),
       ``,
-      `// Renderer authored by the block-renderer agent (ADR-0016, Phase 2).`,
+      `// Renderer authored by the block-renderer agent.`,
       `export function ${rendererComponentName(spec.type)}({`,
       `  block,`,
       `  ctx,`,
@@ -1389,8 +1391,9 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
             ]
           }
           if (field.kind === "date" || field.kind === "datetime") {
+            helpers.add("formatSiteDate")
             return [
-              `              {${access} && <time className="text-sm text-muted-foreground" dateTime={${access}}>{new Intl.DateTimeFormat(ctx.locale).format(new Date(${access}))}</time>}`,
+              `              {${access} && <time className="text-sm text-muted-foreground" dateTime={${access}}>{formatSiteDate(${access}, ctx)}</time>}`,
             ]
           }
           if (field.kind === "geopoint") {
@@ -1420,9 +1423,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
     itemsJsx,
   ].filter(Boolean).join("\n")
   const kitHelpers = [...helpers]
-    .filter((name) =>
-      ["RichText", "Text", "Buttons", "KitImage", "KitIcon"].includes(name)
-    )
+    .filter((name) => KIT_HELPERS.includes(name))
     .sort()
   const legacyHelpers = [...helpers]
     .filter((name) =>
@@ -1440,7 +1441,7 @@ function buildRenderer(spec: BlockSpec, customBody?: string): string {
       ? [`import { ${legacyHelpers.join(", ")} } from "./render-helpers"`]
       : []),
     ``,
-    `// TODO(ADR-0016): scaffolded renderer; close-enough first pass from snapshot.`,
+    `// TODO: scaffolded renderer; close-enough first pass from snapshot.`,
     `// Replace with the designed JSX/Tailwind after reviewing the generated model.`,
     `export function ${rendererComponentName(spec.type)}({`,
     `  block,`,

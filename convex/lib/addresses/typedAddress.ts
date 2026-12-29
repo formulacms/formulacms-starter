@@ -57,7 +57,7 @@ export async function convertTypedMenuAddresses(
     changed.set(path, target.url)
     return target
   })
-  // B21: ordinary saves (including internal targets) do no conversion reads.
+  // Ordinary saves (including internal targets) do no conversion reads.
   if (changed.size === 0) return next
   const settings = await ctx.db.query("siteSettings").first()
   const addressConfig = {
@@ -79,7 +79,7 @@ export async function convertTypedMenuAddresses(
   })
 }
 
-/** B77: only site paths reach this seam; absolute URLs are never converted. */
+/** Only site paths reach this seam; absolute URLs are never converted. */
 export async function matchTypedRedirectAddress(
   ctx: QueryCtx,
   value: string,

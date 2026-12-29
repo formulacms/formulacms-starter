@@ -1,9 +1,12 @@
+import { currentContent } from "../lib/blocks/current"
 import { ConvexError, v } from "convex/values"
+import type { CurrentPage } from "../lib/pages/blockBodyContent"
 import { mutation } from "../_generated/server"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
 import type { Doc, Id } from "../_generated/dataModel"
 import { pageDocValidator } from "../schema"
 import { requireOperationAccess } from "../lib/access/policy"
+import { namedFields } from "../lib/namedFields"
 import {
   readFrozenSnapshotProjection,
   readPublicationAuthority,
@@ -205,7 +208,7 @@ export const getPreviewPage = mutation({
     const previewContent = draft.content as Record<string, unknown>
     return {
       page: {
-        ...page,
+        ...namedFields(pageDocValidator, page),
         ...owned.descriptor,
         ...owned.system,
         seo: mergedSeoForProjection(owned.system.seo, previewContent),
@@ -214,8 +217,8 @@ export const getPreviewPage = mutation({
             ? previewContent.cardExcerpt
             : undefined,
         slug: draft.slug,
-        content: { [renderLocale]: draft.content },
-      } as Doc<"pages">,
+        content: { [renderLocale]: currentContent(draft.content) },
+      } as CurrentPage,
       requestedLocale: locale,
       renderLocale,
       isFallback: renderLocale !== locale,

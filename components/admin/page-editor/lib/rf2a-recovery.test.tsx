@@ -44,7 +44,7 @@ describe("RF2a recovery readers", () => {
             id: "hero",
             type: "hero",
             enabled: true,
-            primary: { title: heading, description: "" },
+            primary: { heading, description: "" },
             items: [{ itemId: "row-1", id: "button-1", label: "Go" }],
           },
         ],
@@ -56,12 +56,12 @@ describe("RF2a recovery readers", () => {
     const recovered = readRecoveryDraft(pageId, "en") as unknown as {
       version: number
       blocks: Array<{
-        primary: { title: string }
+        primary: { heading: string }
         items: Array<{ itemId: string }>
       }>
     }
     expect(recovered.version).toBe(3)
-    expect(JSON.parse(recovered.blocks[0]!.primary.title).content[0].type).toBe(
+    expect(JSON.parse(recovered.blocks[0]!.primary.heading).content[0].type).toBe(
       "heading"
     )
     expect(recovered.blocks[0]?.items[0]?.itemId).toBe("row-1")

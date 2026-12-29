@@ -1,11 +1,12 @@
+import { currentContent, type CurrentContent } from "../blocks/current"
 import type { Doc } from "../../_generated/dataModel"
 import { contentTypeDefs } from "../contentTypes"
 import type { PublicPage } from "../contentTypes/publicProjection"
-import type { Block } from "../blocks"
+import { type Block } from "../blocks"
 
 /**
  * Type guard + content-shape alias for the block-body arms of the
- * `pages` table union (plan 029 C10 task 8 continuation).
+ * `pages` table union.
  *
  * A pure-form type (`blockBody: false`) in the discriminated union widens
  * `pages.content[locale]` from the `{title, ..., blocks: [...]}` arms to a
@@ -47,7 +48,27 @@ type KeepBlockBodyArm<T> = T extends {
     : never
   : never
 
-export type BlockBodyDoc = KeepBlockBodyArm<Doc<"pages">>
+/** A page whose blocks are read through the definitions of today. */
+export type CurrentPage<T = Doc<"pages">> = T extends {
+  content?: Record<string, infer Localized>
+}
+  ? Omit<T, "content"> & { content?: Record<string, CurrentContent<Localized>> }
+  : T
+
+/** The one step from a stored page to a page that a reader may walk. */
+export function currentPage<T extends { content?: Record<string, object> }>(page: T): CurrentPage<T>
+export function currentPage(page: { content?: Record<string, object> }) {
+  return page.content
+    ? {
+        ...page,
+        content: Object.fromEntries(
+          Object.entries(page.content).map(([locale, content]) => [locale, currentContent(content)])
+        ),
+      }
+    : page
+}
+
+export type BlockBodyDoc = KeepBlockBodyArm<CurrentPage>
 
 /** Block-body arm of the strict anonymous page projection. */
 export type PublicBlockBodyPage = KeepBlockBodyArm<PublicPage>

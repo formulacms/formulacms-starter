@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest"
 import { SCHEMA_VERSION } from "../convex/lib/versions"
 
 /**
- * Drift guard for the engine version manifest (plan 023 Phase 4 #1-minimal).
+ * Drift guard for the engine version manifest.
  * Downstream forks read `engine.manifest.json` during an upgrade sync; if it
  * lies about versions or names a migration that no longer exists, the
  * playbook's compatibility check silently breaks. This test keeps the
@@ -78,7 +78,7 @@ describe("engine.manifest.json", () => {
       []
     )
     expect(manifest.compatibility.note).toContain(
-      "Release 0.5.9 supports fresh installs only"
+      "Release 0.5.10 supports fresh installs only"
     )
     expect(manifest.compatibility.note).toContain(
       "Upgrades from schema version 3 or older are unsupported"

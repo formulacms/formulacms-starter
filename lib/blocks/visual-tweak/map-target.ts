@@ -89,6 +89,9 @@ export type BorderAxis = (typeof BORDER_AXES)[number]
 /** Font size (px) and line height (a number without a unit) of one text. */
 export const TEXT_AXES = ["text", "leading"] as const
 export type TextAxis = (typeof TEXT_AXES)[number]
+/** The same two of a formatted text: the kit draws its words in a `.prose` of their own inside the tag. */
+export const RICH_TEXT_AXES = ["rich:text", "rich:leading"] as const
+export type RichTextAxis = (typeof RICH_TEXT_AXES)[number]
 /** The colours of a tag, each with its class of dark mode, in the order that
  *  Tailwind ranks them. A colour has no screen size: it is kept under "desktop". */
 const COLOURS = {
@@ -101,16 +104,18 @@ const COLOURS = {
   "border-left-color": "border-l",
 } as const
 const COLOUR_VARIANTS = ["", "hover:", "dark:", "dark:hover:"] as const
-export type ColourAxis = `${(typeof COLOUR_VARIANTS)[number]}${keyof typeof COLOURS}`
-export const COLOUR_PREFIX = Object.fromEntries(COLOUR_VARIANTS.flatMap((variant) =>
-  Object.entries(COLOURS).map(([property, prefix]) => [variant + property, variant + prefix]))) as Record<ColourAxis, string>
+/** The colour of all the words of a formatted text, by the variant `rich` of app/globals.css. */
+const RICH_COLOURS = { "rich:color": "rich:text", "dark:rich:color": "dark:rich:text" } as const
+export type ColourAxis = `${(typeof COLOUR_VARIANTS)[number]}${keyof typeof COLOURS}` | keyof typeof RICH_COLOURS
+export const COLOUR_PREFIX = Object.fromEntries([...COLOUR_VARIANTS.flatMap((variant) =>
+  Object.entries(COLOURS).map(([property, prefix]) => [variant + property, variant + prefix])), ...Object.entries(RICH_COLOURS)]) as Record<ColourAxis, string>
 export const COLOUR_AXES = Object.keys(COLOUR_PREFIX) as ColourAxis[]
 /** The plain classes of a border for all screen sizes: `border` gives a box its first one, `border-none` takes each one away.
  *  Each condition has an axis of its own: a line style there would show the border again. Kept under "desktop", as a colour. */
 const LINE_CONDITIONS = ["", "sm:", "md:", "lg:", "xl:", "2xl:", "hover:", "focus:", "focus-visible:", "group-hover:", "dark:", "dark:hover:"] as const
 export type LineAxis = "border-width" | `${(typeof LINE_CONDITIONS)[number]}border-style`
 export const LINE_AXES: readonly LineAxis[] = ["border-width", ...LINE_CONDITIONS.map((condition) => `${condition}border-style` as const)]
-export type StyleAxis = SpacingAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | ColourAxis | LineAxis
+export type StyleAxis = SpacingAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis
 
 export type SpacingAxis = (typeof SPACING_AXES)[number]
 

@@ -1,13 +1,14 @@
 "use client"
 
 import { useState } from "react"
-import { useTranslations } from "next-intl"
+import { useFormatter, useTranslations } from "next-intl"
 import { useQuery } from "convex/react"
 import { ChevronDown, ChevronUp } from "lucide-react"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { PageType } from "@/convex/lib/pages/types"
 import type { Locale } from "@/lib/i18n/config"
+import { formatLocalDateTime } from "@/lib/i18n/local-date-format"
 import { useDebouncedValue } from "@/lib/use-debounced-value"
 
 export type RelationPickerCard = {
@@ -16,6 +17,13 @@ export type RelationPickerCard = {
   title: string
   subtitle?: string
   href?: string
+}
+
+/** The start of an event is stored as a UTC moment. It reads as every other time in the admin. */
+function Subtitle({ text }: { text: string }) {
+  const format = useFormatter()
+  const at = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(text) ? Date.parse(text) : NaN
+  return Number.isNaN(at) ? text : formatLocalDateTime(format, at)
 }
 
 type RelationPickerProps = {
@@ -49,7 +57,7 @@ type RelationPickerProps = {
 }
 
 /**
- * Relation picker (plan 028 C2). Editors bind a `relation()` field to a target
+ * Relation picker. Editors bind a `relation()` field to a target
  * document from the `pages` table constrained by `pageTypes`. The picker is
  * currently dormant — no shipped descriptor uses `relation()` yet (C5 wires
  * post's byline as the first live consumer). It ships now so C5 lands as pure
@@ -114,7 +122,7 @@ export function RelationPicker({
                 </p>
                 {selectedCard.subtitle && (
                   <p className="truncate text-xs text-muted-foreground">
-                    {selectedCard.subtitle}
+                    <Subtitle text={selectedCard.subtitle} />
                   </p>
                 )}
                 <p className="mt-1 text-[10px] tracking-wide text-muted-foreground uppercase">
@@ -198,7 +206,7 @@ export function RelationPicker({
                     </span>
                     {card.subtitle && (
                       <span className="truncate text-xs text-muted-foreground">
-                        {card.subtitle}
+                        <Subtitle text={card.subtitle} />
                       </span>
                     )}
                     <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
@@ -225,7 +233,7 @@ type MultiRelationPickerProps = {
   pageTypes: readonly PageType[]
   /**
    * Ordered selection. Position is meaningful — index 0 is the lead entry
-   * by convention (plan 029 C10 §Q6, the post byline's lead author).
+   * by convention (the post byline's lead author).
    */
   value: Id<"pages">[]
   onChange: (next: Id<"pages">[]) => void
@@ -237,7 +245,7 @@ type MultiRelationPickerProps = {
 }
 
 /**
- * Multi-select relation picker (plan 029 C10 task 14). Sibling of
+ * Multi-select relation picker. Sibling of
  * `RelationPicker` for `list(relation())` fields that need an ordered,
  * add/remove/reorder UI rather than a single slot. Its first consumer, the
  * post byline, left mother with the post type (2026-12-02). Kept bespoke rather than routed through
@@ -357,7 +365,7 @@ export function MultiRelationPicker({
                   </span>
                   {card.subtitle && (
                     <span className="truncate text-xs text-muted-foreground">
-                      {card.subtitle}
+                      <Subtitle text={card.subtitle} />
                     </span>
                   )}
                   <span className="text-[10px] tracking-wide text-muted-foreground uppercase">
@@ -426,7 +434,7 @@ function MultiRelationSelectedRow({
             </p>
             {card.subtitle && (
               <p className="truncate text-xs text-muted-foreground">
-                {card.subtitle}
+                <Subtitle text={card.subtitle} />
               </p>
             )}
           </>

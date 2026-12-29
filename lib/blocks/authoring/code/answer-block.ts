@@ -26,6 +26,7 @@ import { readRichText } from "./read-block"
 import { codeFaults, pasteFaults, repairFault, type RepairFault } from "./repair"
 import { reachedButtons } from "./script-reach"
 import { sampleFitsPublication, tooLargeToPublish } from "./server"
+import { withTitleFont } from "./site-styles"
 import { withClasses } from "./tag-styles"
 import { insideBody, preparedPaste, takeOut } from "./take-out"
 import { isSyntaxError } from "./tree"
@@ -268,7 +269,7 @@ export async function aiBlockWithoutPaste(
     const { spec, wrong } = answered
     const taken = await takenName(type, root)
     if (taken || wrong.length) return reasons(taken ?? wrongTexts(wrong))
-    const body = withLabelSpans(answer.body.trim())
+    const body = withTitleFont(withLabelSpans(answer.body.trim()), spec.primary.fields)
     const spacingRemStep = await siteSpacingRemStep(root)
     const block = await finishBlock(spec, body, root, body =>
       finalBlockWithoutPaste({ body, fields: spec.primary.fields, spacingRemStep, root })).catch(thrown)
@@ -286,7 +287,7 @@ export async function aiBlockWithoutPaste(
 export function heldSpec(paste: string, { spec: stored, body, styleSource }: AiBlock): BlockSpec | undefined {
   const spec = parseBlockSpecJson(JSON.stringify(stored), { newBlock: true })
   const read = readContentList(preparedPaste(paste))
-  if (!read.ok || styleSource !== styleOf(spec.type) || aiRendererResult(body, spec.primary.fields).refused.length) return
+  if (!read.ok || ![styleOf(spec.type), styleOf(spec.type, true)].includes(styleSource) || aiRendererResult(body, spec.primary.fields).refused.length) return
   // The parse removes the marks of the links without a name: they come from our own comparison only.
   return withUnnamedLinks(spec, compared(read.list, spec, body).unnamed ?? [])
 }

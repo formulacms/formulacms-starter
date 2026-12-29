@@ -1,7 +1,6 @@
 /**
  * Wait until the block simulator can actually answer, before a fidelity run
- * photographs it or the click check opens it (block-fidelity plan §5 D1,
- * rules 3–4).
+ * photographs it or the click check opens it.
  *
  * "The port is open" is the wrong question. The simulator page needs two things
  * running, not one: the site, and the content backend behind it. With the

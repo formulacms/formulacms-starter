@@ -201,11 +201,11 @@ describe("scaffoldContentType — renderer emission", () => {
     expect(source).toContain("applyUrl (link)")
   })
 
-  test("carries a docblock skeleton with the ADR-0039 justification prompt", () => {
+  test("carries a docblock skeleton that asks for the reason of the type", () => {
     const source = scaffoldContentType(customRendererSpec()).rendererSource!
 
     expect(source).toContain("Public renderer for `job-opening`")
-    expect(source).toContain("ADR-0039 justification")
+    expect(source).toContain("the reason why it is a content type")
   })
 
   test("refuses a routable pure-form type that asks for the shared renderer", () => {

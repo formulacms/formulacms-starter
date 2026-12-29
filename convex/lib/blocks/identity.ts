@@ -1,3 +1,4 @@
+import type { StoredBlock } from "./keptFields"
 import type { GenericValidator } from "convex/values"
 import type { Primitive } from "./primitives"
 import type { AIHint, Block } from "."
@@ -246,11 +247,12 @@ type BlockRead<T> = [Exclude<T, null | undefined>] extends [never]
 export function readBlock<T extends BlockStructure | null | undefined>(
   value: T
 ): BlockRead<T>
+export function readBlock<T extends StoredBlock>(value: T): T
 /** `"items" in block` proves only a bare key when no installed block has a list. */
 export function readBlock<T extends Omit<BlockStructure, "items"> & Record<"items", unknown>>(
   value: T
 ): T & { items: unknown[] }
-export function readBlock(value: BlockStructure | null | undefined) {
+export function readBlock(value: BlockStructure | StoredBlock | null | undefined) {
   return value
 }
 

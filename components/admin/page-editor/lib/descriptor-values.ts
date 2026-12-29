@@ -8,7 +8,7 @@ import {
 } from "./system-owned-fields"
 
 /**
- * Descriptor-generic value extractors (plan 029 C8 Phase 3).
+ * Descriptor-generic value extractors.
  *
  * The generic Content panel reads a bag keyed by descriptor field name;
  * these helpers project a `Page` document into that shape and fill any
@@ -74,7 +74,7 @@ export type TranslatableLeaf = {
 
 /**
  * Collect the descriptor localized text/richText leaves that should be
- * routed through the `localizePage` action (plan 029 C9a). Skips
+ * routed through the `localizePage` action. Skips
  * system-owned localized fields (title/meta already flow through explicit
  * action args) and non-translatable primitives (image, relation, select,
  * boolean, date, …). Empty values pass through so a targeted translation

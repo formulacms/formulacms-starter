@@ -46,7 +46,7 @@ const CLAUDE_KEY_NAMES = ["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"] as const
 const CODEX_KEY_NAMES = ["CODEX_API_KEY"] as const
 // The Codex docs do not say whether `codex exec` uses OPENAI_API_KEY over a
 // ChatGPT sign-in, so a plan sign-in with that key present is "unknown"
-// (seat decision, 2026-11-15).
+// (decided 2026-11-15).
 const CODEX_UNCLEAR_KEY_NAMES = ["OPENAI_API_KEY"] as const
 
 // `claude auth status` JSON `authMethod` values

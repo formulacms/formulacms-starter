@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { existsSync } from "node:fs"
 import { createConnection } from "node:net"
 import { resolve } from "node:path"
 import nextEnv from "@next/env"
@@ -10,6 +11,7 @@ import {
   type DevServerOrigin,
 } from "./lib/dev-server-origin"
 import { runLocalSetup } from "./lib/local-setup"
+import { deleteRemovedWords } from "./lib/site-push/own-computer"
 import { watchSiteModels } from "../lib/site/watch-site-models"
 
 async function assertPortAvailable(config: DevServerOrigin): Promise<void> {
@@ -43,6 +45,22 @@ async function assertPortAvailable(config: DevServerOrigin): Promise<void> {
   })
 }
 
+/** The type check of the drawings runs in its own process: it needs much memory for a few seconds. */
+function checkDrawings(root: string) {
+  const waiting = new Set<string>()
+  let timer: NodeJS.Timeout | undefined
+  const run = (types: string[]) =>
+    spawn(process.execPath, ["--import", "tsx", "scripts/check-block-drawings.ts", ...types], { cwd: root, stdio: "inherit" }).on("error", () => {})
+  if (existsSync(resolve(root, "site/blocks"))) run([])
+  return {
+    changed(type: string) {
+      waiting.add(type)
+      clearTimeout(timer)
+      timer = setTimeout(() => { run([...waiting]); waiting.clear() }, 1_000).unref()
+    },
+  }
+}
+
 async function main(): Promise<void> {
   const projectRoot = process.cwd()
   // Before loadEnvConfig: the step writes the secrets it fills into
@@ -68,7 +86,9 @@ async function main(): Promise<void> {
   // Last, so the owner setup code does not scroll away in the Convex log.
   if (setup.box) console.log(setup.box)
 
-  watchSiteModels(projectRoot)
+  void deleteRemovedWords({ root: projectRoot, env: process.env })
+  const drawings = checkDrawings(projectRoot)
+  watchSiteModels(projectRoot, drawings.changed)
 
   const nextBinary = resolve(projectRoot, "node_modules/next/dist/bin/next")
   const child = spawn(

@@ -17,7 +17,7 @@ import allowedModules from "./import-allowlist.json"
  *   and 3D packages that the block quality rules already refuse;
  * - the formulacms modules in ALLOWED_MOTHER_MODULES, written with `@/`.
  *
- * Test files are outside the list (seat decision S11b): a file under `site/`
+ * Test files are outside the list: a file under `site/`
  * whose name is one of `TEST_FILE_PATTERNS` is not checked, because C3d leaves
  * it out of the site's build. So that a test file is no way around the list, a
  * file that is not a test file may not import one.

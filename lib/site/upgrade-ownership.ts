@@ -36,7 +36,7 @@ export type ChildHashes = Readonly<Record<string, string | null | "unsupported">
 
 const additionalGenerated = new Set([
   "lib/site/parts.generated.tsx", "app/site-styles.generated.css", "lib/site/chrome.generated.tsx",
-  "lib/site/fonts.generated.ts", "lib/site/text.generated.ts",
+  "lib/site/fonts.generated.ts", "lib/site/text.generated.ts", "convex/lib/siteTables.generated.ts",
 ])
 /** Files that tools write in a child: the installer's two records and AGENTS.md. */
 const toolRewritten = new Set([

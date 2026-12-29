@@ -1,6 +1,8 @@
 import { posix } from "node:path"
 import { blockModulePaths, readListSource } from "../../site/list-source"
 import { toCamel, toPascal } from "./naming"
+import { specToPrimitive, type BlockSpec, type FieldSpec } from "./scaffold"
+import { walkDef } from "../../../convex/lib/blocks/walk"
 
 const DEFAULT_ERROR_LINE_COUNT = 24
 
@@ -49,6 +51,53 @@ export function filesUsingDeletedBlock(
   }
   return [...(certain.size ? certain : possible)]
 }
+
+/** The places in the renderer of a block that do not match its fields. Empty
+ * when one error stands anywhere else: then the fields themselves are at fault. */
+export function drawingErrors(
+  output: string,
+  type: string,
+  root = process.cwd()
+): string[] {
+  const { renderer } = blockModulePaths(type, readListSource(root))
+  const errors = output.split(/\r?\n(?=\S)/)
+    .map((error) => /^(.+?)\((\d+),\d+\): error TS/.exec(error))
+  return errors.every((error) => error?.[1] === renderer)
+    ? [...new Set(errors.map((error) => `${renderer}:${error![2]}`))]
+    : []
+}
+
+/** The fields that the renderer of a block does not show yet, by name. Empty when
+ * the check of the block found anything else: then the fields are at fault. */
+export function undrawnFields(output: string): string[] {
+  const failures = (output.split(/ failures:\r?\n/)[1] ?? "").split(/\r?\n/).filter((line) => line.trim())
+  const paths = failures.map((line) =>
+    /^field coverage .+: (?:primary\.)?(\S+): missing (?:kit binding \(\w+\)|emitted kit host)$/.exec(line)?.[1])
+  return paths.every((path) => path !== undefined)
+    ? [...new Set(paths.map((path) => path!.replace(/\[\d+\]|\.\d+(?=\.|$)/g, "[]")))]
+    : []
+}
+
+/** The fields that an update adds, removes or gives another kind, named as in
+ * `undrawnFields`. Only they excuse a drawing that does not follow yet. */
+export function changedFields(before: BlockSpec, after: BlockSpec): Set<string> {
+  const fields = ({ primary, items }: BlockSpec) => {
+    const found = new Map<string, string>()
+    const read = (field: FieldSpec, path: string) => walkDef(specToPrimitive(field), ({ path: at, def }) => {
+      const own = Object.entries(def.config).filter(([key]) => key !== "fields" && key !== "item")
+      found.set(at.replace(/^primary\./, ""), JSON.stringify([def.kind, def.validator.isOptional, own]))
+    }, { path })
+    read(primary, "primary")
+    if (items) read({ kind: "list", item: items.item }, "items")
+    return found
+  }
+  const [old, now] = [fields(before), fields(after)]
+  return new Set([...old.keys(), ...now.keys()].filter((path) => old.get(path) !== now.get(path)))
+}
+
+/** Whether a line of the drawing is about one of these fields. */
+export const namesField = (line: string | undefined, fields: Iterable<string>): boolean =>
+  [...fields].some((path) => line?.split(/\W+/).includes(path.split(/\.|\[\]/).filter(Boolean).at(-1)!))
 
 export function summarizeGateOutput(
   output: string,

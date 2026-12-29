@@ -218,9 +218,9 @@ describe("case 1: a paired link the Block creator cannot prove", () => {
   })
 })
 
-// B1229: `<Button asChild>` gives its look to its only child and draws no tag of its own, so the link in it is as
+// `<Button asChild>` gives its look to its only child and draws no tag of its own, so the link in it is as
 // proven as a link that stands directly in the section or in a row.
-describe("B1229: a link in a button of the site", () => {
+describe("a link in a button of the site", () => {
   const part = 'import { Button } from "@/site/parts/ui/button"\nimport { Badge } from "@/site/parts/ui/badge"\nimport Link from "next/link"\n'
   const places = {
     "the section": { html: "<section><div><a>Contact sales</a></div></section>", path: "primary.link1" },

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { connection } from "next/server";
 import { api } from "@/convex/_generated/api";
 import { fetchAuthQuery } from "@/lib/auth/server";
@@ -9,6 +10,7 @@ import { adminContentTypeSingularMessageKey } from "@/lib/admin/content-types";
 import { formatLocalDate } from "@/lib/i18n/local-date-format";
 import { getFormatter, getTranslations } from "next-intl/server";
 import { RefreshPartLoadError } from "@/components/admin/part-load-error";
+import { VersionNotice } from "@/components/admin/version-notice";
 
 const DASHBOARD_QUERY_TIMEOUT_MS = 1_500;
 
@@ -57,6 +59,11 @@ export default async function AdminDashboardPage() {
         <h1 className="text-2xl font-semibold">{t("title")}</h1>
         <p className="text-sm text-muted-foreground mt-1">{t("subtitle")}</p>
       </div>
+
+      {/* Loaded apart: the page never waits for GitHub. */}
+      <Suspense fallback={null}>
+        <VersionNotice />
+      </Suspense>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         {stats.map((stat) =>

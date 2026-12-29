@@ -37,7 +37,7 @@ export default function ErrorPage({ error, reset }: ErrorPageProps) {
 
       <h1
         id="error-heading"
-        className="text-title text-on-surface"
+        className="font-public-heading text-title text-on-surface"
       >
         {messages.error.title}
       </h1>

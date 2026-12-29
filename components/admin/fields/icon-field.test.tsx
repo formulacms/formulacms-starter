@@ -47,7 +47,7 @@ it.each(["sparse", "exhausted", "matching"])("My icons bounds automatic pages fo
   mediaMocks.files = []
 })
 
-// The icon field widget and the shared picker dialog (Icons B1, step 2).
+// The icon field widget and the shared picker dialog.
 // Real cases: a site owner opens the picker from an icon field in the page
 // editor side panel, searches in English or French, picks an icon or "No icon".
 

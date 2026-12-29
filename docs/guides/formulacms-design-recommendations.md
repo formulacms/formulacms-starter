@@ -27,10 +27,10 @@ Production code must follow the repo's conventions:
 
 - Next.js and React patterns already used by the app.
 - Tailwind v4 utilities for styling.
-- The site design-system tokens in `app/globals.css`.
+- The site design-system tokens in `site/styles/tokens.css`.
 - Existing shared components and block patterns before new primitives.
 - shadcn/Radix primitives for standard interface controls.
-- The existing `motion` package for meaningful animation.
+- CSS for meaningful animation.
 - Typed block descriptors and field primitives for CMS-editable content.
 
 This is the central contract:
@@ -122,7 +122,8 @@ remaining flexible enough to respect strong design work.
   conventions.
 - Styling uses Tailwind v4 utilities and the site design-system tokens.
 - Colors, type scale, and container roles bind to tokens first.
-- The site's `globals.css` gives a block's outer `<section>` its space. Write a
+- The site gives a block's outer `<section>` its space, with the two
+  `--public-block-…` values in `site/styles/tokens.css`. Write a
   padding or margin class on it only for a side whose space the design really
   shows; a shown 0 counts (a full-width band writes `p-0`). If a side is not
   shown, write nothing. Never invent a value. Use standard numeric utilities.
@@ -130,7 +131,7 @@ remaining flexible enough to respect strong design work.
   primitives.
 - Icons use the existing icon approach, currently `lucide-react`, unless a
   brand asset or custom illustration is required.
-- Motion uses the existing `motion` package when animation needs JavaScript.
+- Motion uses CSS. When it needs JavaScript, add a client part by hand.
 - CMS fields store content and structural intent, not pure visual styling.
 - Block descriptors are typed. Do not use `v.any()`.
 - Generated or pasted code must be reviewed and normalized before merge.
@@ -148,8 +149,6 @@ remaining flexible enough to respect strong design work.
   tabs, accordions, tooltips, navigation menus, and form controls.
 - Prefer CSS transitions or Tailwind animation utilities for small state
   changes.
-- Prefer `motion` for choreographed entrance, layout, drag, gesture, or
-  scroll-linked animation.
 
 ### Escape Hatch
 
@@ -360,10 +359,10 @@ Use this decision table.
 | Semantic markup | Content hierarchy and structure | React components and block renderers |
 | Repeated DOM blocks | Lists, groups, and field shape | Typed field primitives |
 | Tailwind classes | Layout, spacing, responsive clues | Tailwind v4 plus design-system tokens |
-| Raw CSS colors | Brand and surface intent | Token roles in `app/globals.css` |
+| Raw CSS colors | Brand and surface intent | Token roles in `site/styles/tokens.css` |
 | Font sizes | Type hierarchy | `text-display`, `text-title`, `text-heading`, `text-lead`, etc. |
 | Pixel spacing | Visual rhythm | `gap-stack` or local layout utilities; the outer `<section>` follows the outer-space rule above |
-| JavaScript animation | Motion intent | Existing `motion` package or CSS transitions |
+| JavaScript animation | Motion intent | CSS transitions |
 | Third-party component markup | Interaction intent | shadcn/Radix or existing shared UI |
 
 Do not copy pasted HTML, JSX, or CSS directly into production unless it already
@@ -560,9 +559,9 @@ The animation should feel quick and calm, not playful.
 Decision:
 
 ```md
-Use `motion` if the reveal is important to the experience and already requires
-viewport detection or stagger orchestration. Use CSS transitions only for simple
-hover/focus states. Do not add GSAP or another animation package.
+Use CSS transitions for the fade and the stagger. A small client part, added by
+hand, sees when the section enters the viewport. Do not add GSAP or another
+animation package.
 ```
 
 Implementation requirements:
@@ -576,8 +575,8 @@ Implementation requirements:
 Good agent summary:
 
 ```md
-Implemented a reduced-motion-aware card reveal with the existing `motion`
-package. The cards render in place, use a short opacity/translate transition,
+Implemented a reduced-motion-aware card reveal with CSS and a small
+client part. The cards render in place, use a short opacity/translate transition,
 and remain readable without relying on animation for layout.
 ```
 
@@ -625,18 +624,18 @@ formulacms blocks are code-first and typed.
 
 When a design becomes a block:
 
-- Follow the block authoring guide in `.agents/skills/formulacms/AUTHORING.md`.
+- Follow "Create a Block Type" in `docs/starter/content-model-authoring.md`.
 - Use a block name that describes layout or intent.
 - Model repeated structures as lists.
-- Model optional content as optional fields.
-- A list, group or list row has no completeness rule of its own: a list needs `min` rows, a group is complete when its required children are.
+- Model optional content as optional fields. What stops Publish is in "What the
+  code of a block needs" in the same guide.
 - Use relation fields for references to existing content.
 - Keep styling out of the descriptor.
 - Put renderer styling in JSX classes, CSS, and tokens.
 - Include an `aiHint` that names fields clearly for content-generation agents.
 - Verify the block after hand-tuning generated output.
 
-Per ADR-0044, run reuse triage before creation. Reuse a registered Block Type
+Read `docs/starter/block-reuse-triage.md` before you create a block. Reuse a registered Block Type
 unchanged only when its editorial job and structural contract match exactly.
 Never widen an existing schema to absorb a meaningfully different design;
 structural siblings and genuinely new contracts receive new types.
@@ -657,8 +656,8 @@ Important rules:
 - Use the real `BlockSpec` shape from `lib/blocks/authoring/scaffold.ts`.
 - Keep design notes outside the JSON block.
 - Use exact primitive names: `richText`, not `rich-text`.
-- Choose one existing group: `heroes`, `content`, `features`, `commerce`, or
-  `navigation`.
+- Choose one existing group: `heroes`, `cta`, `faq`, `features`, `forms`,
+  `body-copy` or `misc`.
 - Use `{ "kind": "ref", "ref": "button" }` for shared button fields.
 - Use `items` for a repeated top-level block region.
 - Use nested `list` fields for repeated content inside a group.
@@ -766,7 +765,7 @@ Example for pricing cards:
   "label": "Pricing Comparison Cards",
   "description": "Pricing cards with feature lists and plan CTAs.",
   "icon": "CreditCard",
-  "group": "commerce",
+  "group": "features",
   "primary": {
     "kind": "group",
     "fields": {
@@ -867,7 +866,7 @@ Supported field kinds:
 | `boolean` | True/false structural intent |
 | `select` | A closed set of structural choices |
 | `number` | Numeric content or configuration that is not pure styling |
-| `date` / `datetime` | Dates and scheduled/event-like content |
+| `date` / `datetime` | Dates and scheduled/event-like content. The renderer writes both with `formatSiteDate(primary.startsAt, ctx)` from `@/components/block-kit`, in the time zone of the site |
 | `geopoint` | Location coordinates |
 | `embed` | External embeds |
 | `table` | Structured tabular content |
@@ -886,8 +885,8 @@ fonts, classes or HTML. Effects needing distinct content or JavaScript require
 a new block; client parts are added by hand after review.
 
 Each formulacms site has one design-system token layer. It lives in
-`app/globals.css` and defaults to shadcn Neutral values until the site owner
-overrides it.
+`site/styles/tokens.css` and defaults to shadcn Neutral values until the site
+owner changes it. That file also names the fonts; `site/fonts.ts` loads them.
 
 Use tokens for:
 
@@ -941,8 +940,7 @@ Implementation preference:
 
 - CSS transitions or Tailwind utilities for simple hover, focus, opacity, and
   transform states.
-- `motion` for coordinated, gesture-based, layout, scroll, or entrance
-  animation.
+- A client part, added by hand, for motion that CSS cannot do.
 - No new motion dependency without an escape-hatch rationale.
 
 ## Accessibility Rules
@@ -1034,7 +1032,7 @@ the content.
 - Existing blocks and components were checked first.
 - The output uses Tailwind v4 and site tokens.
 - Standard UI uses shared components or shadcn/Radix.
-- Motion uses CSS or the existing `motion` package.
+- Motion uses CSS or a client part added by hand.
 - CMS fields store content and structural intent only.
 - Repeated regions are modeled as lists.
 - Renderer geometry preserves the design.

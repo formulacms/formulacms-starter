@@ -536,7 +536,7 @@ export function writableRequiredGaps(
   options?: RequiredOptions
 ): { code: "required_empty"; field: string }[] {
   const writable = blockOutputShape(def).filter((field) => field.writable)
-  return blockFieldGaps(def, block, options).flatMap((gap) => {
+  return blockFieldGaps(def, block, { optional: true, ...options }).flatMap((gap) => {
     if (gap.code === "placeholder_image" || gap.code === "placeholder_icon") return []
     return (gap.emptyPaths ?? [gap.path]).flatMap((path) => {
       const schemaPath = path.replace(/\.\d+(?=\.|$)/g, "[]")
@@ -646,7 +646,7 @@ export function pageCreatorBlockTypes(
     const parsed = assemblePageCreatorBlock(type, fullSentinelOutput(type))
     const shape = blockOutputShape(readInstalledBlockDefinition(type))
     return parsed.parseGaps.length === 0 &&
-      blockFieldGaps(readInstalledBlockDefinition(type), parsed.block).every((gap) => {
+      blockFieldGaps(readInstalledBlockDefinition(type), parsed.block, { optional: true }).every((gap) => {
         if (gap.code === "placeholder_image" || gap.code === "placeholder_icon" || gap.kind === "link" || gap.kind === "relation") return true
         const path = gap.path.replace(/\.\d+(?=\.|$)/g, "[]")
         if (shape.some((field) => field.path === path && !field.writable && (field.kind === "text" || field.kind === "richText"))) return true

@@ -9,7 +9,13 @@ import {
 } from "./primitives"
 import { walkDef, walkFieldMap } from "./walk"
 
-type Definition = Pick<BlockDescriptorStructure, "primary" | "items">
+type Definition = Pick<BlockDescriptorStructure, "primary" | "items"> & { type?: string }
+
+/** The shipped blocks store their fields as optional only for old rows: an
+ * empty one still stops publishing (owner, 2026-12-06). */
+const STORAGE_OPTIONAL_TYPES = ["contact-form", "hero", "rich-text"]
+const countsOptional = (def: Definition, options?: RequiredOptions) =>
+  options?.optional === true || STORAGE_OPTIONAL_TYPES.includes(def.type ?? "")
 
 export interface BlockFieldGap {
   code: "required_empty" | "placeholder_image" | "placeholder_icon" | "link_pair"
@@ -68,34 +74,39 @@ function pairLabel(path: string, def: Primitive): string | undefined {
   return `${path.slice(0, path.lastIndexOf(".") + 1)}${key}`
 }
 
-function pairLabels(nodes: Map<string, Primitive>): Set<string> {
-  const labels = new Set<string>()
+/** The label of each pair, with the name of its link. */
+function pairLabels(nodes: Map<string, Primitive>): Map<string, string> {
+  const labels = new Map<string, string>()
   for (const [path, def] of nodes) {
     const label = pairLabel(path, def)
-    if (label && nodes.has(label)) labels.add(label)
+    if (label && nodes.has(label)) labels.set(label, path.slice(path.lastIndexOf(".") + 1))
   }
   return labels
 }
 
-/** `titles: true` also counts title fields, for a check that wants them filled. */
+/** For a check that wants content filled: `titles: true` also counts title
+ * fields, `optional: true` also counts fields that are not marked as required. */
 export interface RequiredOptions {
   titles?: boolean
+  optional?: boolean
 }
 
 /**
- * Storage optionality preserves legacy reads; editorial content is required.
- * A title is the exception: an empty heading never stops publishing (owner,
- * 2026-12-23), so only a caller that asks for titles by name counts them.
+ * An empty field stops publishing only when it is marked as required, which
+ * is a field without `.optional()` (owner, 2026-12-28). A title never does
+ * (owner, 2026-12-23), so only a caller that asks for titles counts them.
  */
 function requiredAt(
   nodes: Map<string, Primitive>,
   path: string,
-  { titles = false }: RequiredOptions = {}
+  { titles = false, optional = false }: RequiredOptions = {}
 ): boolean {
   const def = nodes.get(path)
   if (!def || def.kind === "group" || def.config.editorial === false) return false
+  if (!optional && isOptionalField(def)) return false
   if (!titles && def.kind === "richText" && def.config.contract === "title") return false
-  if (["boolean", "number", "select"].includes(def.kind)) return false
+  // A check for filled content is for copy: a number is not something it asks for.
+  if (["boolean", "select", ...(optional ? ["number"] : [])].includes(def.kind)) return false
   return true
 }
 
@@ -112,7 +123,7 @@ export function isRequiredField(
   const nodes = definitionNodes(def)
   const at = dotted(path)
   if (block !== undefined && isInactive(at, block, nodes)) return false
-  return requiredAt(nodes, schemaPath(at), options)
+  return requiredAt(nodes, schemaPath(at), { ...options, optional: countsOptional(def, options) || asksForIcon(at, block) })
 }
 
 const dotted = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
@@ -163,20 +174,43 @@ function isInactive(
   return false
 }
 
+/** "With icon" is on: the person asked for an icon, so it is needed. */
+const asksForIcon = (path: string, values: unknown) =>
+  /(?:^|\.)icon$/.test(path) && readAt(values, path.replace(/icon$/, "withIcon")) === true
+
+/** Nobody chose a destination yet. An address that does not work is a fault, not an empty link. */
+const hasNoDestination = (value: unknown) => ["none", undefined].includes(readAt(value, "type") as string | undefined)
+
+/** A field that is not marked as required, or that is in one, and has no value. */
+function isLeftOut(path: string, values: unknown, nodes: Map<string, Primitive>): boolean {
+  const parts = path.split(".")
+  return parts.some((_, i) => {
+    const at = parts.slice(0, i + 1).join(".")
+    const def = nodes.get(schemaPath(at))
+    return def !== undefined && isOptionalField(def) &&
+      (def.kind === "group" ? readAt(values, at) === undefined
+        : def.kind === "link" ? hasNoDestination(readAt(values, at))
+        : isPrimitiveValueEmpty(def, readAt(values, at)))
+  })
+}
+
 /** Pure, client-safe gaps. Callers decide whether a placeholder blocks Accept. */
 export function blockFieldGaps(
   def: Definition,
   block: BlockStructure,
-  options?: RequiredOptions
+  asked?: RequiredOptions
 ): BlockFieldGap[] {
   if (block.enabled === false) return []
+  const options = { ...asked, optional: countsOptional(def, asked) }
   const nodes = definitionNodes(def)
   const labels = pairLabels(nodes)
   const gaps: BlockFieldGap[] = []
   const add = (code: BlockFieldGap["code"], path: string, kind: string) => {
     gaps.push({ code, blockId: block.id, blockType: block.type, path, kind })
   }
-  // Storage-optional lists still require at least one active editorial row.
+  const skip = (path: string) =>
+    isInactive(path, block, nodes) || (!options.optional && isLeftOut(path, block, nodes))
+  // A list that is marked as required needs at least one active row.
   for (const [schema, field] of nodes) {
     if (field.kind !== "list") continue
     const minimum = Math.max(1, typeof field.config.min === "number" ? field.config.min : 0)
@@ -185,7 +219,7 @@ export function blockFieldGaps(
       const activeRows = Array.isArray(rows)
         ? rows.filter((row) => !row || typeof row !== "object" || !("enabled" in row) || row.enabled !== false).length
         : 0
-      if (!isInactive(path, block, nodes) && activeRows < minimum) {
+      if (!skip(path) && activeRows < minimum) {
         add("required_empty", path, field.kind)
       }
     }
@@ -195,7 +229,8 @@ export function blockFieldGaps(
     { primary: block.primary, items: block.items },
     (leaf) => {
       const path = dotted(leaf.path)
-      if (isInactive(path, block, nodes)) return
+      const icon = asksForIcon(path, block)
+      if (icon ? isInactive(path, block, nodes) : skip(path)) return
       const labelPath = pairLabel(path, leaf.def)
       const labelDef = labelPath ? nodes.get(schemaPath(labelPath)) : undefined
       if (labelPath && labelDef) {
@@ -204,14 +239,19 @@ export function blockFieldGaps(
           labelDef,
           readAt(block, labelPath)
         )
-        // Both members are editorial content, including storage-optional pairs.
-        if (destinationEmpty || labelEmpty) {
+        const labelMayBeEmpty = !options.optional && isOptionalField(labelDef)
+        if (destinationEmpty || (labelEmpty && !labelMayBeEmpty)) {
           gaps.push({ code: "link_pair", blockId: block.id, blockType: block.type, path, kind: leaf.def.kind,
             emptyPaths: [...(destinationEmpty ? [path] : []), ...(labelEmpty ? [labelPath] : [])] })
         }
         return
       }
-      if (labels.has(schemaPath(path)) || !requiredAt(nodes, schemaPath(path), options))
+      // The link speaks for its label, except when the link is left out.
+      const link = labels.get(schemaPath(path))
+      if (link && !skip(path.slice(0, path.lastIndexOf(".") + 1) + link)) return
+      // An address that does not work is a fault, also in a link that is not required.
+      const broken = leaf.def.kind === "link" && !hasNoDestination(leaf.value)
+      if (!requiredAt(nodes, schemaPath(path), icon || broken ? { ...options, optional: true } : options))
         return
       if (!isPrimitiveValueEmpty(leaf.def, leaf.value)) return
       // Only the approved grey asset warns; a missing URL is a blocker.
@@ -239,7 +279,7 @@ export function blockOutputShape(def: Definition): BlockOutputField[] {
   return Array.from(nodes, ([path, field]) => ({
     path,
     kind: field.kind,
-    required: requiredAt(nodes, path, { titles: true }),
+    required: requiredAt(nodes, path, { titles: true, optional: true }),
     writable: isEditorialTextPrimitive(field) && field.config.ownerOnly !== true && !ownerLabels.has(path),
   }))
 }

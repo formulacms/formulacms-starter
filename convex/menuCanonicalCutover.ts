@@ -18,7 +18,7 @@ function result(slugs: Set<string>, count = slugs.size) {
 }
 
 /**
- * Final Plan 035 C3 data gate. The narrowed schema proves that every menu has
+ * The last data check of the menu cutover. The narrowed schema proves that every menu has
  * canonical `nav`; this query additionally proves slug uniqueness and the
  * semantic save invariants that schema validation cannot express.
  */

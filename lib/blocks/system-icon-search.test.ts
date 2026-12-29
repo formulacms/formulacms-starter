@@ -6,7 +6,7 @@ import {
   searchPickerIcons,
 } from "./system-icon-search"
 
-// Icon picker search (Icons B1, decision D21): the owner types an English or
+// Icon picker search: the owner types an English or
 // French name, in any case and with or without accents.
 describe("system icon search", () => {
   it("lists all 311 system icons in group order when the text is empty", () => {

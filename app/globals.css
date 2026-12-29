@@ -32,6 +32,28 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* The words of a formatted text stand in a `.prose` inside the tag, with colours
+ * of their own. `rich:text-primary` on the tag colours all of them; a code sample
+ * keeps its colours. The Block editor writes this class (colour-rows.ts draws it
+ * in its canvas before Save). A new colour must reach each word:
+ * https://github.com/tailwindlabs/tailwindcss-typography/issues/102 */
+@custom-variant rich {
+  & > .prose,
+  & > .prose :where(p, h1, h2, h3, h4, h5, h6, li, strong, em, a, blockquote, figcaption, th, td, code):not(:where(pre *)),
+  & > .prose :where(li)::marker {
+    @slot;
+  }
+}
+
+/* A formatted text that is open for typing in the page stands in two `.prose`:
+ * the inner one takes the size of the outer one, as it is after closing. */
+@layer utilities {
+  .prose > .prose[data-preview-inline-editor] {
+    font-size: inherit;
+    line-height: inherit;
+  }
+}
+
 /* A pasted icon in a text line keeps its size (KitIcon, place="pasted"). An svg
  * is a replaced element; the span that holds ours is not, so `width` would not
  * apply to it (https://developer.mozilla.org/en-US/docs/Web/CSS/width). This
@@ -733,3 +755,9 @@ body:has([data-development-badge]) [data-pinned-page-header] {
   white-space: pre-wrap;
 }
 /* admin-preview-editor-white-space:end */
+
+/* A part of this block failed: visitors see the page without the block. Outside the layers, so that it wins over the
+ * styles of the block. */
+[data-block]:has(template[data-block-failed]) {
+  display: none;
+}

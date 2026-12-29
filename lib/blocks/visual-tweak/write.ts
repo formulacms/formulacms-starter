@@ -10,7 +10,7 @@
  *
  * One writer remains: `applySpacingTweak` patches a spacing utility in a
  * renderer className. The typography half — a first-match role-token edit in
- * `app/globals.css` — was retired in Plan 033 Phase 2; site-wide token edits
+ * `app/globals.css` — is retired; site-wide token edits
  * belong to `/admin/design-system`, which addresses a declaration by exact
  * source span rather than by the first variable name it happens to match.
  *
@@ -206,7 +206,7 @@ export function applySpacingTweak(
  * Typography properties that live on a role token in the site stylesheet.
  *
  * The type survives so a stale caller still typechecks against a refusal, but
- * the writer behind it is gone (Plan 033 Phase 2). Editing a site-wide token by
+ * the writer behind it is gone. Editing a site-wide token by
  * searching the stylesheet for the first matching variable name could not name
  * the selector, cascade layer, register or mode it had just changed — ADR-0046
  * moved that work to `/admin/design-system`, where the change is addressed by

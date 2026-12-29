@@ -7,6 +7,7 @@ import {
   readListFile, readListSource, SITE_BLOCK_MANIFEST, type ListSource,
 } from "../../site/list-source"
 import { renderSiteChrome, renderSiteFonts, renderSiteParts, renderSiteStyles, renderSiteText } from "../../site/generated-outputs"
+import { removedTableNotes, renderSiteTables } from "../../site/own-tables"
 
 /**
  * Block-registration emitter (ADR-0021). `lib/blocks/blocks.manifest.json` is
@@ -95,6 +96,7 @@ const SITE_FILES = {
   siteChrome: { path: "lib/site/chrome.generated.tsx", render: renderSiteChrome },
   siteFonts: { path: "lib/site/fonts.generated.ts", render: renderSiteFonts },
   siteText: { path: "lib/site/text.generated.ts", render: renderSiteText },
+  siteTables: { path: "convex/lib/siteTables.generated.ts", render: renderSiteTables },
 }
 type SiteFile = keyof typeof SITE_FILES
 const isSiteFile = (file: RegistrationFile): file is SiteFile => file in SITE_FILES
@@ -133,6 +135,7 @@ const ALL_FILES: RegistrationFile[] = [
   "siteChrome",
   "siteFonts",
   "siteText",
+  "siteTables",
 ]
 
 export function toRegistration(entry: BlockManifestEntry, source?: ListSource): BlockRegistration {
@@ -218,23 +221,40 @@ export function composeBlockProfile(
  * `blockCandidateTypes` in scripts/starter/release-lib.ts.
  */
 export function isManifestEntry(value: unknown): value is BlockManifestEntry {
-  if (!value || typeof value !== "object") return false
-  const e = value as Record<string, unknown>
-  return (
-    typeof e.type === "string" &&
-    typeof e.label === "string" &&
-    typeof e.description === "string" &&
-    typeof e.icon === "string" &&
-    typeof e.group === "string" &&
-    (e.origin === "system" || e.origin === "user") &&
-    !!e.admission && typeof e.admission === "object" && !Array.isArray(e.admission) &&
-    Array.isArray((e.admission as { exempt?: unknown }).exempt) &&
-    (e.admission as { exempt: unknown[] }).exempt.every((rule) =>
-      typeof rule === "string" && (BLOCK_RECORDABLE_EXEMPTIONS as readonly string[]).includes(rule)
-    ) &&
-    (e.selected === undefined || typeof e.selected === "boolean") &&
-    (e.archived === undefined || typeof e.archived === "boolean")
-  )
+  return !!value && typeof value === "object" && !wrongKey(value as Record<string, unknown>)
+}
+
+const isText = (value: unknown) => typeof value === "string"
+const isChoice = (value: unknown) => value === undefined || typeof value === "boolean"
+const ENTRY_KEYS: Record<keyof BlockManifestEntry, (value: unknown) => boolean> = {
+  type: isText,
+  label: isText,
+  description: isText,
+  icon: isText,
+  group: isText,
+  origin: (value) => value === "system" || value === "user",
+  admission: (value) => {
+    const exempt = (value as { exempt?: unknown } | null | undefined)?.exempt
+    return Array.isArray(exempt) &&
+      exempt.every((rule) => (BLOCK_RECORDABLE_EXEMPTIONS as readonly unknown[]).includes(rule))
+  },
+  selected: isChoice,
+  archived: isChoice,
+}
+const wrongKey = (entry: Record<string, unknown>) =>
+  Object.entries(ENTRY_KEYS).find(([key, isRight]) => !isRight(entry[key]))?.[0]
+
+/** What is wrong with the first refused entry, in one sentence. */
+function entryFault(entries: unknown[]): string {
+  const index = entries.findIndex((entry) => !isManifestEntry(entry))
+  const entry = entries[index]
+  if (!entry || typeof entry !== "object") return `entry ${index + 1} is not an object`
+  const keys = entry as Record<string, unknown>
+  const key = wrongKey(keys)!
+  const unknown = Object.keys(keys).filter((name) => !(name in ENTRY_KEYS)).map((name) => `"${name}"`)
+  return `the entry ${isText(keys.type) ? `"${keys.type}"` : index + 1} ` +
+    (key in keys ? `has a wrong value for the key "${key}"` : `has no key "${key}"`) +
+    (unknown.length ? ` and has the unknown key ${unknown.join(", ")}` : "")
 }
 
 /** Approved developer-facing refusal, shared by async and release readers. */
@@ -292,6 +312,7 @@ export function validateManifestEntries(
       }
     }
     if (parsed.every(isManifestEntry)) return parsed
+    throw new Error(`${file} is not a valid block manifest: ${entryFault(parsed)}.`)
   }
   throw new Error(`${file} is not a valid block manifest.`)
 }
@@ -739,6 +760,7 @@ export async function syncRegistration(
         if (!opts.dryRun) {
           assertAuthoringPath(root, absPath)
           writeBlockFileAtomically(root, relPath, next)
+          if (file === "siteTables") for (const note of removedTableNotes(root, current, next)) console.warn(note)
           await opts.afterWrite?.(file, relPath)
         }
         changed.push(relPath)

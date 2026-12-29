@@ -1,3 +1,5 @@
+import { publicBlocks } from "../blocks/current"
+import type { StoredBlock } from "../blocks/keptFields"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { Primitive } from "../blocks/primitives"
 import { contentTypeDefs, type ContentType } from "."
@@ -104,7 +106,7 @@ function projectPublicDescriptorDocument(
   const localizedValues = contentByLocale?.[locale]
   if (!localizedValues) return null
 
-  const pageValues = page as unknown as Record<string, unknown>
+  const pageValues: Record<string, unknown> = { ...page }
   const publicLocalized = copyPublicDescriptorFields(
     descriptor.localizedFields,
     localizedValues
@@ -113,7 +115,7 @@ function projectPublicDescriptorDocument(
     descriptor.capabilities.blockBody &&
     localizedValues.blocks !== undefined
   ) {
-    publicLocalized.blocks = localizedValues.blocks
+    publicLocalized.blocks = publicBlocks(localizedValues.blocks as StoredBlock[])
   }
 
   return {
@@ -144,7 +146,7 @@ export function projectPublicPage(
   if (!projected) return null
 
   const { descriptor, document } = projected
-  const pageValues = page as unknown as Record<string, unknown>
+  const pageValues: Record<string, unknown> = { ...page }
   const seo = projectPublicSeo(page.seo)
   return {
     _id: page._id,

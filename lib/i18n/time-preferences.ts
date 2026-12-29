@@ -25,7 +25,7 @@ export function resolveTimePreferences(
 
 /**
  * 12-hour time as Intl's numeric hour: "7:10 AM" in English and French (owner, 2026-12-04).
- * Documented limit (coordinator, 2026-12-04): some languages (for example hr, bs, lt) print
+ * Documented limit: some languages (for example hr, bs, lt) print
  * a two-digit hour even when the numeric hour is requested ("07:10 AM"). That is the
  * language's own convention and it wins; no string surgery removes the zero there.
  */

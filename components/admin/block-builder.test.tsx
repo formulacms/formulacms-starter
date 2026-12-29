@@ -1863,7 +1863,7 @@ it("R9/R10 disclosures identify stable regions and section-specific actions", bl
   expect(toggle).toHaveAttribute("aria-controls", id)
 })
 
-describe("B158 native drag press intent", () => {
+describe("native drag press intent", () => {
   let originalScroll: PropertyDescriptor | undefined
   beforeEach(() => {
     originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollIntoView")
@@ -1904,7 +1904,7 @@ describe("B158 native drag press intent", () => {
 
   for (const surface of ["header", "grip", "grip child"] as const) {
     for (const selected of [null, "two"]) {
-      it.each(["down", "up"] as const)(`B158 ${surface}, selected ${selected}: press → row focus → %s drop and back`, blockProfile([]), (direction) => {
+      it.each(["down", "up"] as const)(`${surface}, selected ${selected}: press → row focus → %s drop and back`, blockProfile([]), (direction) => {
         const view = setup(selected)
         const before = view.expanded()
         function move(from: number, to: number, expected: string[]) {
@@ -1937,7 +1937,7 @@ describe("B158 native drag press intent", () => {
     }
   }
 
-  it("B158 a completed click still selects after press without dragging", blockProfile([]), () => {
+  it("a completed click still selects after press without dragging", blockProfile([]), () => {
     const view = setup()
     const header = view.headers()[0]
     press(header, "grip child")
@@ -1950,7 +1950,7 @@ describe("B158 native drag press intent", () => {
     expect(view.onChange).not.toHaveBeenCalled()
   })
 
-  it.each(["cancel", "release outside", "mouse release outside", "drag end", "keyboard", "window blur"] as const)("B158 %s clears intent before later normal focus", blockProfile([]), (ending) => {
+  it.each(["cancel", "release outside", "mouse release outside", "drag end", "keyboard", "window blur"] as const)("%s clears intent before later normal focus", blockProfile([]), (ending) => {
     const view = setup()
     const header = view.headers()[0]
     press(header, "grip")
@@ -1968,7 +1968,7 @@ describe("B158 native drag press intent", () => {
     expect(view.onChange).not.toHaveBeenCalled()
   })
 
-  it("B158 keyboard move buttons reorder both ways without selecting or scrolling", blockProfile([]), () => {
+  it("keyboard move buttons reorder both ways without selecting or scrolling", blockProfile([]), () => {
     const view = setup("two")
     const before = view.expanded()
     const down = view.getAllByRole("button", { name: /Move .* down/ })[0]
@@ -2097,8 +2097,15 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
       () =>
         new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     )
-  const wait = (ms: number) =>
-    act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  // The clock stands still unless a test moves it: the later scroll hangs on
+  // a time limit, and a busy computer would pass that limit by itself.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
   const row = (view: ReturnType<typeof render>) =>
     view.container.querySelectorAll<HTMLElement>("[tabindex='-1']")[0]!
 
@@ -2151,10 +2158,8 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
           configurable: true,
           value: () => new DOMRect(0, 2_000, 300, 40),
         })
-        await waitFor(
-          () => expect(field.contains(document.activeElement)).toBe(true),
-          { timeout: 15_000 }
-        )
+        // By frames: `waitFor` needs the clock that stands still here.
+        while (!field.contains(document.activeElement)) await nextFrame()
         // Clicks 2 and 3 of a triple click, 150 ms apart.
         await wait(150)
         view.rerender(
@@ -2205,7 +2210,7 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
   )
 
   it(
-    "B1038 (e) an empty-spot click puts the cursor in the words of the title, not on its tag list, with no scroll, then one nearest scroll after the click",
+    "an empty-spot click puts the cursor in the words of the title, not on its tag list, with no scroll, then one nearest scroll after the click",
     blockProfile([]),
     async () => {
       const spy = spyScrolls()
@@ -2255,7 +2260,7 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
     ["waits for a title that loads late", false],
     ["stops waiting when the owner clicks elsewhere", true],
   ])(
-    "B1038 an empty-spot click %s",
+    "an empty-spot click %s",
     blockProfile([]),
     async (_name, clicksElsewhere) => {
       const view = render(builder(null, null))
@@ -2369,7 +2374,7 @@ describe("BlockBuilder: a click sequence in the preview never scrolls", () => {
 })
 
 
-it("B154 full preview keeps padding selection, block controls, drag and keyboard reorder working", blockProfile([]), async () => {
+it("full preview keeps padding selection, block controls, drag and keyboard reorder working", blockProfile([]), async () => {
   // The real canvas/TipTap need browser geometry APIs absent from jsdom.
   const geometry = [
     [Range.prototype, "getClientRects", () => [new DOMRect()]],

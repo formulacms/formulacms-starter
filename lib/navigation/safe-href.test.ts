@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { safeHref, safeMenuHref } from "./safe-href"
 
-describe("B77 public href allowlist", () => {
+describe("public href allowlist", () => {
   test.each([
     "javascript:void(0)",
     "JaVaScRiPt:console.log(1)",

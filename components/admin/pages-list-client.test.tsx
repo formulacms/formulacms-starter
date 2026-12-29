@@ -261,7 +261,7 @@ describe("PagesListClient filters", () => {
     { name: "FR, one published referrer", locale: "fr" as const, slugs: [], referrers: ["Équipe"], title: "Archiver « Fixture » ?", description: ["Elle sera archivée dans toutes les langues.", "Encore utilisée par : Équipe."], confirmText: "Archiver quand même", action: "Archiver" },
     { name: "EN, no referrer, one menu", locale: "en" as const, slugs: ["primary"], referrers: [] as string[], title: "Archive “Fixture”?", description: ["It will be archived in every language.", "Its link is hidden from: Main navigation."], confirmText: "Archive", action: "Archive" },
     { name: "FR, no referrer, no menu", locale: "fr" as const, slugs: [], referrers: [], title: "Archiver « Fixture » ?", description: ["Elle sera archivée dans toutes les langues."], confirmText: "Archiver", action: "Archiver" },
-  ])("Archive dialog (B251): $name", async (fixture) => {
+  ])("Archive dialog: $name", async (fixture) => {
     liveMenus.mockResolvedValue({ slugs: fixture.slugs, truncated: false })
     referrers.mockResolvedValue({ pages: fixture.referrers.slice(0, 3).map((title, i) => ({ pageId: `ref-${i}`, title })), more: Math.max(0, fixture.referrers.length - 3) })
     snapshotResults.push({
@@ -475,7 +475,7 @@ describe("PagesListClient filters", () => {
     { locale: "en" as const, slugs: ["footer", "primary"], action: "Move to trash", expected: { title: "Move “Fixture” to trash?", description: "It will also be removed from: Main navigation, Footer navigation.", confirmText: "Move to trash", destructive: true } },
     { locale: "fr" as const, slugs: ["primary", "footer"], action: "Mettre à la corbeille", expected: { title: "Mettre « Fixture » à la corbeille ?", description: "Elle sera aussi retirée de : Navigation principale, Navigation du pied de page.", confirmText: "Mettre à la corbeille", destructive: true } },
     { locale: "en" as const, slugs: [], action: "Move to trash", expected: { title: "Move “Fixture” to trash?", confirmText: "Move to trash", destructive: true } },
-  ])("Trash names the live menus the page leaves ($locale, $slugs.length menus) (B230)", async (fixture) => {
+  ])("Trash names the live menus the page leaves ($locale, $slugs.length menus)", async (fixture) => {
     liveMenus.mockResolvedValue({ slugs: fixture.slugs, truncated: false })
     snapshotResults.push({
       _id: "page-1", pageType: "page", slug: "fixture", status: "draft", updatedAt: 1,

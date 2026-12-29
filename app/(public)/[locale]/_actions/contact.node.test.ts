@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto"
 import { convexTest } from "convex-test"
+import { ConvexError } from "convex/values"
 import { getFunctionName, type FunctionArgs } from "convex/server"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import actionRetrierTest from "@convex-dev/action-retrier/test"
@@ -188,7 +189,7 @@ describe("contact Server Action and registered backend composition", () => {
       const refused = await submitContactAction(INITIAL_STATE, contactData({ sourcePath: `/${locale}/contact`, sourceLocale: locale, email: "a@b" }))
       expect(refused).toMatchObject({ status: "error", kind: "validation", fields: ["email"], message: getPublicMessages(locale).contactForm.formError })
       expect(await backend().run((ctx) => ctx.db.query("formSubmissions").collect())).toEqual(before)
-      await expect(submitContactAction(INITIAL_STATE, contactData({ sourcePath: `/${locale}/contact`, sourceLocale: locale }))).resolves.toEqual({ status: "success" })
+      await expect(submitContactAction(INITIAL_STATE, contactData({ sourcePath: `/${locale}/contact`, sourceLocale: locale, message: `Independent message ${index}` }))).resolves.toEqual({ status: "success" })
       const after = await backend().run((ctx) => ctx.db.query("formSubmissions").collect())
       expect(after).toHaveLength(before.length + 1)
       expect(after.at(-1)).toMatchObject({ sourcePath: `/${locale}/contact`, sourceLocale: locale })
@@ -324,4 +325,16 @@ describe.each(["en", "fr"])("native POST action-state round trip (%s)", (locale)
     for (const issue of zod.error.issues) expect(serialized).not.toContain(issue.message)
     expect(serialized).not.toContain("x_f7k2")
   })
+})
+
+test.each([
+  { error: new ConvexError({ code: "SITE_PAUSED" }), kind: "unavailable" },
+  { error: new ConvexError({ code: "OTHER" }), kind: "network" },
+])("a send that the backend refuses ($error.data.code) keeps the text and says $kind", async ({ error, kind }) => {
+  vi.stubEnv("CONTACT_IP_PROOF_SECRET", "contact-postback-fixture")
+  mocks.headers.mockResolvedValue(new Headers({ host: "contact.example.test" }))
+  mocks.fetchMutation.mockRejectedValue(error)
+  const values = { name: "Ada", email: "ada@example.test", message: "Please send me more details." }
+  expect(await submitContactAction(INITIAL_STATE, contactData({ ...values, sourceLocale: "en" }))).toMatchObject({ status: "error", kind, values })
+  vi.unstubAllEnvs()
 })

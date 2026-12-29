@@ -229,7 +229,7 @@ describe("site URL validation", () => {
     ["an empty name", ""],
     ["a name of spaces only", "   "],
   ])(
-    "B905: updateSettings refuses %s without changing settings",
+    "updateSettings refuses %s without changing settings",
     async (_case, siteName) => {
       const t = await makeSettingsTest()
       const before = await readSettingsRows(t)
@@ -245,7 +245,7 @@ describe("site URL validation", () => {
     }
   )
 
-  test("B905: updateSettings stores the site name without its outer spaces and refreshes the site once", async () => {
+  test("updateSettings stores the site name without its outer spaces and refreshes the site once", async () => {
     const t = await makeSettingsTest()
     const owner = t.withIdentity(ownerIdentity)
     const scheduledCount = () =>
@@ -298,7 +298,7 @@ describe("site URL validation", () => {
     expect(await stored()).toBe("")
   })
 
-  test("B905: updateSettings leaves an omitted site name unchanged", async () => {
+  test("updateSettings leaves an omitted site name unchanged", async () => {
     const t = await makeSettingsTest()
 
     await t

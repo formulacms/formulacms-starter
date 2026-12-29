@@ -38,7 +38,7 @@ const importantClasses = (value: string) =>
 const temporaryClassExceptions = [{
   path: "components/admin/page-editor/components/editor-split.tsx",
   token: "max-xl:block!",
-  reason: "B621: react-resizable-panels writes display:flex inline; removed by step 1b",
+  reason: "react-resizable-panels writes display:flex inline; removed by step 1b",
 }] as const
 
 function literalClassViolations(path: string, content: string): string[] {

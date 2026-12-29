@@ -32,7 +32,7 @@ vi.mock("./sim-frame-bridge", async (importOriginal) => {
 })
 
 // A typed number over an "auto" margin always counts as a change, also when it
-// equals the pixels that "auto" gives now (B598 follow-up of the spacing unit).
+// equals the pixels that "auto" gives now.
 
 function press(button: HTMLElement) {
   const enabledAtMouseDown = !(button as HTMLButtonElement).disabled
@@ -112,7 +112,7 @@ beforeEach(() => {
   })
 })
 
-test("B880: a typed 'abc' over an auto margin puts auto back and saves nothing", () => {
+test("a typed 'abc' over an auto margin puts auto back and saves nothing", () => {
   render(tree(make(ELEMENTS["Hero card"], 40), "desktop"))
   expect(field("margin left").value).toBe("auto")
   const input = type("margin left", "abc")

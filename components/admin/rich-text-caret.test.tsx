@@ -1,10 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { getSchema } from "@tiptap/core"
+import { Editor, getSchema } from "@tiptap/core"
 import { Node as PMNode } from "@tiptap/pm/model"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { extensionsForProfile } from "@/lib/rich-text/extensions"
 import { renderStaticRichTextDocument } from "@/lib/rich-text/static-render"
 import {
+  applyPreviewClickToEditor,
   nextPendingClick,
   placeInputCaret,
   placeRichTextCaret,
@@ -166,6 +167,24 @@ describe("rich-text caret from a preview click", () => {
     expect(previewTextOffsetAt(root, outside.firstChild!, 2)).toBeUndefined()
     // jsdom has no caret-from-point API, so the browser cannot tell.
     expect(previewTextOffsetFromPoint(root, 1, 1)).toBeUndefined()
+  })
+})
+
+describe("a preview field opened with the keyboard", () => {
+  it("has the caret at the end, and never takes the focus back from the form field that the person went to", () => {
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((frame) => frames.push(frame))
+    const element = document.createElement("div"), form = document.createElement("input")
+    document.body.append(element, form)
+    const editor = new Editor({ element, extensions: extensionsForProfile("full"), content: documentJson })
+    frames.length = 0
+    editor.view.focus()
+    applyPreviewClickToEditor(editor, undefined)
+    expect(editor.state.selection.head).toBe(editor.state.doc.content.size - 1)
+    form.focus()
+    frames.forEach((frame) => frame(0))
+    expect(document.activeElement).toBe(form)
+    editor.destroy()
   })
 })
 

@@ -86,7 +86,7 @@ describe("linkToHref", () => {
     "mailto:javascript:alert(1)",
     "mailto:team@example.com?body=%0d%0aBcc:attacker@example.com",
     "tel:javascript:alert(1)",
-    // Case 3 (B430): mistaken or hostile addresses near a site-relative one.
+    // Case 3: mistaken or hostile addresses near a site-relative one.
     "/\\evil.com",
     "/\\/evil.com",
     "/\t/evil.com",
@@ -101,15 +101,15 @@ describe("linkToHref", () => {
     expect(linkToHref({ type: "external", url }, ctx)).toBeUndefined()
   })
 
-  // Not rendered yet (B657): the owner may mean "/contact" or an https:// URL.
+  // Not rendered yet: the owner may mean "/contact" or an https:// URL.
   test.each(["contact", "www.example.com"])(
-    "external does not render schemeless address %j yet (B657)",
+    "external does not render schemeless address %j yet",
     (url) => {
       expect(linkToHref({ type: "external", url }, ctx)).toBeUndefined()
     }
   )
 
-  // Case 1 (B430): External "/contact" renders, with no language prefix.
+  // Case 1: External "/contact" renders, with no language prefix.
   test.each(["/contact", "/contact?x=1#top", "/fr/contact", "/a?b=1#c", "/"])(
     "external keeps site-relative address %s in English and French",
     (url) => {
@@ -119,7 +119,7 @@ describe("linkToHref", () => {
     }
   )
 
-  // Case 3 (B430) guard: the resolved path must not name another host.
+  // Case 3 guard: the resolved path must not name another host.
   test.each(["/..//evil.com", "/.//evil.com", "/%2e%2e//evil.com"])(
     "dot-segment address %s is refused by the predicate and the renderer",
     (url) => {
@@ -128,7 +128,7 @@ describe("linkToHref", () => {
     }
   )
 
-  // Case 4 (B430): the predicate step 2 will use.
+  // Case 4: the predicate step 2 will use.
   test.each([
     ["/contact", true],
     ["https://example.com", false],
@@ -198,7 +198,7 @@ describe("linkToHref", () => {
     "https:/%2e%2e//evil.com",
     "http:/..//evil.com",
     "https:evil.com/x",
-  ])("media refuses unsafe URL %j (B659 for the dot-segment inputs)", (url) => {
+  ])("media refuses unsafe URL %j, dot segments included", (url) => {
     expect(linkToHref({ type: "media", url }, ctx)).toBeUndefined()
   })
 

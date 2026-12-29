@@ -34,7 +34,7 @@ import { FIRST_COPIES_SOURCE, lockTargets, withSiteStepLock } from "./step-lock"
  *  5. build everything in `.site-staging/`, record last;
  *  6. validate the staged copy (import allowlist, typecheck), one rename;
  *  7. run the block and content-type syncs.
- * It never commits (seat ruling S4b). It never writes through a link: every
+ * It never commits. It never writes through a link: every
  * target of the run is checked in `decide`, before the lock and before the
  * first change, and each writer checks again (`linked-paths.ts`).
  */

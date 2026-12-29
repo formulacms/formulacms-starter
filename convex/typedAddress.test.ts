@@ -112,7 +112,7 @@ describe("typed published addresses", () => {
   })
 
   test.each(["internal", "unchanged", "locale", "localized"] as const)(
-    "B21 conversion performs no reads for %s saves", async (kind) => {
+    "conversion performs no reads for %s saves", async (kind) => {
       const query = vi.fn(() => { throw new Error("Unexpected conversion read") })
       const ctx = { db: { query } } as unknown as QueryCtx
       const external = nav({ type: "external", url: `${SITE}/our-story` })
@@ -235,7 +235,7 @@ describe("typed published addresses", () => {
 
   test.each(["/our-story?q=1", "/our-story#x", "/missing"])("refuses a non-page site-path destination %s", async (path) => {
     const f = await fixture()
-    // B77, owner-approved prototype v3 (2026-11-25): only published pages are admitted.
+    // Owner, 2026-11-25: only published pages are admitted.
     await expect(f.create(path)).rejects.toMatchObject({ data: { code: "REDIRECT_TARGET_UNAVAILABLE" } })
     expect(await f.t.run((ctx) => ctx.db.query("redirects").take(10))).toEqual([])
   })
@@ -245,13 +245,13 @@ describe("typed published addresses", () => {
     await expect(f.create("/our-story", "en", "/our-story"))
       .rejects.toMatchObject({ data: { code: "REDIRECT_SOURCE_PUBLISHED" } })
     expect(await f.t.run((ctx) => ctx.db.query("redirects").take(10))).toEqual([])
-    // Direct insert represents a legacy literal chain that B77 admission now refuses.
+    // Direct insert represents a legacy literal chain that a save now refuses.
     await f.t.run((ctx) => ctx.db.insert("redirects", {
       fromPath: "/a", toPath: "/missing", locale: "en", statusCode: 301,
       createdAt: 1, updatedAt: 1,
     }))
     const before = await f.t.run((ctx) => ctx.db.query("redirects").take(10))
-    // B77, owner-approved prototype v3 (2026-11-25): refuse before the loop walk.
+    // Owner, 2026-11-25: refuse before the loop walk.
     await expect(f.create("/a", "en", "/missing"))
       .rejects.toMatchObject({ data: { code: "REDIRECT_TARGET_UNAVAILABLE" } })
     expect(await f.t.run((ctx) => ctx.db.query("redirects").take(10))).toEqual(before)
@@ -282,7 +282,7 @@ describe("typed published addresses", () => {
       const cutover = (await ctx.db.query("pagePublicationCutover").first())!
       await ctx.db.patch("pagePublicationCutover", cutover._id, { phase: "legacy" })
     })
-    // B77, owner-approved prototype v3 (2026-11-25): legacy authority cannot admit new non-pages.
+    // Owner, 2026-11-25: legacy authority cannot admit new non-pages.
     await expect(f.create("/missing", "en", "/our-story"))
       .rejects.toMatchObject({ data: { code: "REDIRECT_TARGET_UNAVAILABLE" } })
     expect(await f.t.run((ctx) => ctx.db.query("redirects").take(10))).toEqual([])

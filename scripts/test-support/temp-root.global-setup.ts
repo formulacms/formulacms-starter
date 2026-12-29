@@ -10,9 +10,17 @@ export default function setup() {
   }
   const root = mkdtempSync(join(tmpdir(), "formulacms-vitest-"))
   for (const key of ["TMPDIR", "TMP", "TEMP"] as const) process.env[key] = root
+  // Vitest skips the teardown below when a signal stops the run. It ends
+  // SIGINT and SIGTERM with process.exit(); a closed terminal (SIGHUP) does not.
+  const remove = () => rmSync(root, { recursive: true, force: true })
+  const hangUp = () => process.exit(129)
+  process.once("exit", remove)
+  process.once("SIGHUP", hangUp)
   console.log(`[temp-root] created ${root}`)
 
   return () => {
+    process.off("exit", remove)
+    process.off("SIGHUP", hangUp)
     try {
       try {
         // Node's module.enableCompileCache(): https://nodejs.org/api/module.html#moduleenablecompilecachecachedir
@@ -30,7 +38,7 @@ export default function setup() {
           )
       } finally {
         try {
-          rmSync(root, { recursive: true, force: true })
+          remove()
         } finally {
           for (const key of ["TMPDIR", "TMP", "TEMP"] as const) {
             if (previous[key] === undefined) delete process.env[key]

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import { promisify } from "node:util"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { diffBackups, readBackup, restoreWarning, type BackupRow, type BackupTables } from "./zip"
+import { localTime } from "./store"
 import { checkedCommand, runCommand } from "./process"
 
 let root: string
@@ -83,8 +84,21 @@ describe("export ZIP warning counts", () => {
     expect(warning).toContain("Pages changed since then (their changes will be lost): 2")
     expect(warning).toContain("Contact messages: 1 (newest")
     expect(warning).toContain("Images: 1 (hero.jpg)")
-    expect(warning).toContain("Sign-in: the password from that push comes back. If you changed it since then, sign in with the old one.")
+    expect(warning).toContain("Sign-in: the password from that version comes back. If you changed it since then, sign in with the old one.")
     expect(warning).not.toMatch(/PRIVATE/)
+  })
+
+  test("names each own table that changed, with its counts and no value of a row; other tables and unchanged ones give no line", () => {
+    const before = tables({ bookings: [row("a"), row("b"), row("gone")], days: [row("d")], authSessions: [row("s")] })
+    const after = tables({ bookings: [row("a", { name: "PRIVATE NAME" }), row("b"), row("c"), row("e")], days: [row("d")], authSessions: [row("s", { n: 2 }), row("t")] })
+    const record = { number: 1, utcTime: "2026-12-04T10:20:00.000Z", commitSha: "a".repeat(40) }
+    const warning = restoreWarning(record, diffBackups(before, after), ["bookings", "days", "empty"])
+    // The last line of the list: menus and settings have no line of their own.
+    const rest = "  Everything else that you changed in the admin since then also goes back, such as menus and settings."
+    expect(warning).toContain(`  Images: 0\n  Your table bookings: 2 added, 1 changed, 1 removed\n${rest}\n\n`)
+    expect(warning).not.toMatch(/PRIVATE|days|empty|authSessions/)
+    const engineOnly = diffBackups(tables({ bookings: [row("a")], authSessions: [] }), tables({ bookings: [row("a")], authSessions: [row("s")] }))
+    expect(restoreWarning(record, engineOnly, ["bookings"])).not.toContain("Your table")
   })
 
   test("caps title output at two, removes terminal control codes and preserves blank/no-change warning", () => {
@@ -96,8 +110,9 @@ describe("export ZIP warning counts", () => {
     expect(warning).not.toContain("SECRET THIRD TITLE")
     expect(warning).not.toContain("\u001b")
     const empty = restoreWarning(record, diffBackups(tables({}), tables({})))
-    expect(empty).toContain("Nothing was added or changed since that push.")
+    expect(empty).toContain("Nothing was added or changed since that version.")
     expect(empty).not.toContain("Download them first")
+    expect(empty).not.toContain("Everything else")
     expect(empty).toContain("r  Restore anyway")
   })
 
@@ -106,8 +121,14 @@ describe("export ZIP warning counts", () => {
     vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function (locale, options) {
       return new DateTimeFormat(locale, { ...options, timeZone: "America/Toronto" })
     })
+    vi.useFakeTimers({ now: new Date("2026-12-12T15:20:00Z"), toFake: ["Date"] })
     const warning = restoreWarning({ number: 1, utcTime: "2026-12-04T15:20:00Z", commitSha: "a".repeat(40) }, diffBackups(tables({}), tables({})))
-    expect(warning.split("\n")[0]).toBe("Restore code and data to push 1 (Fri Dec 4, 10:20 AM, commit aaaaaaa)?")
+    expect(warning.split("\n")[0]).toBe("Restore the code and data of the version of Fri Dec 4, 10:20 (number 1), commit aaaaaaa?")
+    vi.setSystemTime(new Date("2026-12-10T15:20:00Z"))
+    expect(localTime("2026-12-04T15:20:00Z")).toBe("Fri 10:20")
+    vi.setSystemTime(new Date("2027-01-02T15:20:00Z"))
+    expect(localTime("2026-12-31T15:20:00Z")).toBe("Thu Dec 31, 2026, 10:20")
+    vi.useRealTimers()
   })
 })
 

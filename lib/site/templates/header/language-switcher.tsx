@@ -142,7 +142,7 @@ export function LocaleSwitcher({ homeLinks, ...props }: LocaleSwitcherProps) {
       <Suspense fallback={<LocaleSwitcherFallback {...props} />}>
         <LocaleSwitcherInner {...props} />
       </Suspense>
-      {/* B223: useSearchParams() leaves only the fallback label in the server
+      {/* useSearchParams() leaves only the fallback label in the server
           HTML, so without JavaScript these plain links switch the language. */}
       <PlainLanguageLinks
         locale={props.currentLocale}

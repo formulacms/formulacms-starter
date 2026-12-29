@@ -55,6 +55,8 @@ import {
 } from "@/convex/lib/richtext/contracts"
 import { PAGE_HEADING_HOST_OCCURRENCE } from "@/components/block-kit"
 import { PageHeadingHost } from "@/components/blocks/_shared/page-heading-host"
+import { BlockBoundary } from "@/components/blocks/block-boundary"
+import { BlockFailed } from "@/components/blocks/block-failed"
 import { BlockList, blocksForOutline } from "@/components/blocks/block-list"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { drawParts } from "@/lib/blocks/open-parts"
@@ -1095,6 +1097,7 @@ function AdminBlockPreviewZone({
           </button>
           )}
           {!pageHost && entries}
+          <BlockBoundary content={block} failed={<BlockFailed type={readBlock(block).type} locale={adminLocale} />}>
           {render
             ? render({
                 ...ctx,
@@ -1244,6 +1247,7 @@ function AdminBlockPreviewZone({
                 },
               })
             : null}
+          </BlockBoundary>
           {!pageHost && (
           <div
             aria-hidden={true}

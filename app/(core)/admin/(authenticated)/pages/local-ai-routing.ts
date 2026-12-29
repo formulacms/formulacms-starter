@@ -24,8 +24,8 @@ import {
 // this computer (`isLocalToolRequest`). From another device the local file is
 // not read: Help and the Block creator are refused and never switch to an API
 // service or to the Convex route, because that would bill a key the owner did
-// not choose for this run; page-editor tasks take the production route (seat
-// decision, review round 1, 2026-11-15).
+// not choose for this run; page-editor tasks take the production route
+// (decided 2026-11-15).
 
 export const LOCAL_TOOL_REFUSED_MESSAGE =
   "Local AI tools run only in a browser on the computer that runs formulacms. Open the admin on that computer, or choose an API connection in Settings › AI."

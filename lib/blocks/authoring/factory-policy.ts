@@ -167,7 +167,9 @@ export function assertEditorialContent(spec: BlockSpec, previous?: BlockSpec): v
       JSON.stringify(spec.emptyLookApproved) !== JSON.stringify(previous?.emptyLookApproved))
     fail("emptyLookApproved cannot authorize empty fields")
   function check(field: FieldSpec, path: string, old?: FieldSpec) {
-    if (field.optional && !(old?.optional && old.kind === field.kind))
+    // After the first version the owner decides: a field that is not marked as
+    // required never blocks Publish.
+    if (field.optional && !previous)
       fail(`${path} must be required`)
     if (field.kind === "group") {
       for (const [key, child] of Object.entries(field.fields))
@@ -210,7 +212,7 @@ export function withUnnamedLinks(spec: BlockSpec, paths: readonly string[]): Blo
 export function sampleFieldGaps(def: Parameters<typeof blockFieldGaps>[0] & {
   coverage?: readonly { path: string; status: string; unnamed?: readonly string[] }[]
 }, sample: BlockStructure) {
-  return blockFieldGaps(def, sample, { titles: true }).filter((gap) => {
+  return blockFieldGaps(def, sample, { titles: true, optional: true }).filter((gap) => {
     if (gap.code === "placeholder_image" || gap.code === "placeholder_icon") return false
     if (gap.kind !== "link" && gap.kind !== "relation") return true
     const unnamed = gap.emptyPaths?.length === 2 && readAt(sample, gap.emptyPaths[1]!) === "" &&

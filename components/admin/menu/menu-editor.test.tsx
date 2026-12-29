@@ -402,7 +402,7 @@ type SaveAcknowledgement = { id: string; updatedAt: number }
 // Model our token contract: a successful save advances storage, a refusal writes nothing.
 function storeMenuSave(payload: SavePayload): SaveAcknowledgement {
   if (payload.expectedUpdatedAt !== mocks.updatedAt)
-    throw new Error("Menu changed since editing started")
+    throw new ConvexError({ code: "MENU_CHANGED" })
   mocks.updatedAt = (mocks.updatedAt ?? 0) + 1
   mocks.nav = structuredClone(payload.nav)
   return { id: "menu-id", updatedAt: mocks.updatedAt }
@@ -513,7 +513,7 @@ for (const locale of ["en", "fr"] as const) {
     await act(async () => pending.acknowledge(acknowledged))
     clickSaveMenu()
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("Failed to save menu")
+      expect(toast.error).toHaveBeenCalledWith("This menu was changed elsewhere. Copy your changes, then reload.")
     )
     expect(mocks.save).toHaveBeenCalledTimes(2)
     expect(mocks.save.mock.calls[1]![0]).toMatchObject({
@@ -585,7 +585,7 @@ test("cancelled discard keeps values and token; confirmed discard clears them an
   expect(screen.getByDisplayValue("Retained draft")).toBeTruthy()
   clickSaveMenu()
   await waitFor(() =>
-    expect(toast.error).toHaveBeenCalledWith("Failed to save menu")
+    expect(toast.error).toHaveBeenCalledWith("This menu was changed elsewhere. Copy your changes, then reload.")
   )
   expect(mocks.save.mock.calls[0]![0]).toMatchObject({
     locale: "en",
@@ -834,7 +834,7 @@ test("leave and locale confirms cancel without changing the draft; confirmed lea
   )
 })
 
-test("B902: an edited menu lends its leave question to the admin links; a clean, saved or closed one does not", async () => {
+test("an edited menu lends its leave question to the admin links; a clean, saved or closed one does not", async () => {
   // Stands where a side-menu link stands: outside the editor.
   function AdminLink() {
     const guard = useLeaveGuard()
@@ -1237,13 +1237,13 @@ test("dirty draft pins its French locale and revision across reactive default an
   mocks.nav = [{ id: "item", label: { fr: "Autre FR", en: "Other EN" } }]
   rerenderEditor(view)
   expect(screen.getByDisplayValue("Brouillon FR")).toBeTruthy()
-  mocks.save.mockRejectedValueOnce(new Error("Menu changed since editing started"))
+  mocks.save.mockRejectedValueOnce(new ConvexError({ code: "MENU_CHANGED" }))
   fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
   await waitFor(() => expect(mocks.save).toHaveBeenCalledWith({
     slug: "primary", locale: "fr", expectedUpdatedAt: 1,
     nav: [{ id: "item", label: { fr: "Brouillon FR", en: "Other EN" } }],
   }))
-  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Failed to save menu"))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith("This menu was changed elsewhere. Copy your changes, then reload."))
   expect(screen.getByDisplayValue("Brouillon FR")).toBeTruthy()
   mocks.confirm.mockResolvedValueOnce(false)
   fireEvent.click(screen.getByRole("tab", { name: "EN — Edit English" }))
@@ -1296,7 +1296,7 @@ test.each(["https://store.example.com", "http://localhost:3300"])(
   }
 )
 
-test("B901: a typed address of a page of this site shows as that page right after Save", async () => {
+test("a typed address of a page of this site shows as that page right after Save", async () => {
   const siteUrl = "https://store.example.com"
   const pageId = "news-page" as import("@/convex/_generated/dataModel").Id<"pages">
   const link = en.menus.link
@@ -1562,7 +1562,7 @@ vi.mock("@/lib/toast", async () => ({
   toast: (await import("sonner")).toast,
 }))
 
-test("B401: menu expand and collapse buttons announce their state", () => {
+test("menu expand and collapse buttons announce their state", () => {
   mocks.nav = [{
     id: "products", label: { en: "Products", fr: "Produits" },
     panel: {

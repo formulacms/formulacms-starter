@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto"
 import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, join, relative, sep } from "node:path"
 import { afterEach, expect, test } from "vitest"
 import { blockProfile } from "@/test-utils/block-profile"
 import { libraryGeneratedFiles, writeFixturePlace } from "@/test-utils/fixture-place"
+import { readReleaseFacts } from "@/lib/site/release-facts"
 import { runDeletionGate } from "./gate"
 import { readManifest } from "./registration"
 import { deleteBlockModelForCurrentRequest } from "./service"
@@ -12,13 +13,17 @@ import { deleteBlockModelForCurrentRequest } from "./service"
 const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
+/** The files that the site owner added outside site/, such as functions that read a table in site/. */
+const facts = readReleaseFacts(process.cwd())
+const added = new Set(facts.sure ? facts.added : [])
+
 /** The code of formulacms as a site that has no files in site/ yet: its blocks belong to the site owner, who archived two of them. */
 async function site(): Promise<string> {
   const root = mkdtempSync(join(tmpdir(), "delete-any-block-"))
   roots.push(root)
   const left = new Set(["node_modules", ".git", ".next", ".handoffs", ".convex", "archive", "docs", "e2e", "parked", "public", "site"])
   for (const entry of readdirSync(process.cwd()).filter((name) => !left.has(name)))
-    cpSync(join(process.cwd(), entry), join(root, entry), { recursive: true, filter: (path) => !/\.(test|prototype)\.tsx?$|\.tsbuildinfo$|^\.env/.test(basename(path)) })
+    cpSync(join(process.cwd(), entry), join(root, entry), { recursive: true, filter: (path) => !added.has(relative(process.cwd(), path).split(sep).join("/")) && !/\.(test|prototype)\.tsx?$|\.tsbuildinfo$|^\.env/.test(basename(path)) })
   symlinkSync(join(process.cwd(), "node_modules"), join(root, "node_modules"))
   for (const [path, text] of Object.entries(await libraryGeneratedFiles())) writeFileSync(join(root, path), text)
   writeFixturePlace(root, "child")

@@ -282,7 +282,7 @@ const externalDestinations = [
 ]
 
 describe("redirect admission matches the language-specific page picker", () => {
-  test.each(externalDestinations)("B77 refuses %j without changing stored rows", async (toPath) => {
+  test.each(externalDestinations)("refuses %j without changing stored rows", async (toPath) => {
     const { t, owner } = await fixture()
     await t.run(async (ctx) => {
       const settings = (await ctx.db.query("siteSettings").first())!
@@ -294,7 +294,7 @@ describe("redirect admission matches the language-specific page picker", () => {
     expect(await t.run((ctx) => ctx.db.query("redirects").take(10))).toEqual(before)
   })
 
-  test.each(externalDestinations)("B77 withholds legacy stored destination %j", async (toPath) => {
+  test.each(externalDestinations)("withholds legacy stored destination %j", async (toPath) => {
     const { t } = await fixture()
     await t.run((ctx) => ctx.db.insert("redirects", {
       ...rule, toPath, locale: "en", createdAt: 1, updatedAt: 1,

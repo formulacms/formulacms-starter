@@ -44,6 +44,7 @@ import {
   spacingEdits,
   reducer,
   scopedEditCount,
+  type Action,
   type AxisEdit,
   type EditRow,
   type PendingEdits,
@@ -284,7 +285,7 @@ export interface VisualTweakContextValue {
   /** True while a spacing field holds a typed, valid value that would change
    *  something but has not been committed yet (it commits on blur or Enter).
    *  It only enables Save early, so the mouse-down that blurs the field lands
-   *  on an enabled button and the click is delivered (B580). It writes no edit
+   *  on an enabled button and the click is delivered. It writes no edit
    *  and no undo step. */
   typedPending: boolean
   /** A spacing field reports whether it holds such a typed value. `key` names
@@ -759,15 +760,19 @@ export function VisualTweakProvider({
 
   // Persist every batch change so the work survives a reload; clear the key when
   // the batch empties (Save / Discard) so a stale batch never resurrects.
+  // The picture of a saved block takes seconds. A reload in that time must not
+  // find the written changes in the tab, so the receipt already counts here.
+  const [writtenReceipt, setWrittenReceipt] = useState<Action | null>(null)
+  const unsavedEdits = writtenReceipt ? reducer(state, writtenReceipt).edits : state.edits
   useEffect(() => {
     if (typeof window === "undefined" || batchHydratedType !== type) return
     const key = batchStorageKey(type)
-    if (scopedEditCount(state.edits) === 0) {
+    if (scopedEditCount(unsavedEdits) === 0) {
       window.sessionStorage.removeItem(key)
     } else {
-      window.sessionStorage.setItem(key, JSON.stringify(state.edits))
+      window.sessionStorage.setItem(key, JSON.stringify(unsavedEdits))
     }
-  }, [state.edits, type, batchHydratedType])
+  }, [unsavedEdits, type, batchHydratedType])
 
   // When targeting comes (back) online in the iframe — first load, Fast Refresh,
   // or post-Save HMR reload — re-apply the whole batch so the render reflects the
@@ -1069,10 +1074,7 @@ export function VisualTweakProvider({
           window.dispatchEvent(new Event(SNAPSHOT_STALE_EVENT))
         }
         rememberCheckpoints([...savedCheckpoints, { id: res.checkpointId, diffs: res.diffs, ...(sampleEdits.length ? { sampleDefaults: sampleDefaultsBefore, sampleScope } : {}) }])
-        // Keep Undo and another Save disabled until the shipped capture settles.
-        // Source writes already succeeded, so capture failure must still reconcile them.
-        const captureOk = await refreshSavedPicture(res.checkpointId)
-        dispatch({
+        const reconcile: Action = {
           kind: "reconcileSave",
           sourceHash: res.sourceHash,
           diffs: res.diffs,
@@ -1093,7 +1095,13 @@ export function VisualTweakProvider({
                 ]
               : []
           }),
-        })
+        }
+        setWrittenReceipt(reconcile)
+        // Keep Undo and another Save disabled until the shipped capture settles.
+        // Source writes already succeeded, so capture failure must still reconcile them.
+        const captureOk = await refreshSavedPicture(res.checkpointId)
+        dispatch(reconcile)
+        setWrittenReceipt(null)
         if (sampleEdits.length) {
           dispatch({ kind: "samplesSaved", values: { default: sampleValues }, scope: sampleScope, preserveNewer: true, written: { default: sampleEdits.map((edit) => edit.path) } })
           savedSampleDefaults.current.set(sampleKey, { before: sampleDefaultsBefore.default ?? {}, values: Object.fromEntries(sampleEdits.map((edit) => [edit.path, edit.value])) })

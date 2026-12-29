@@ -47,8 +47,8 @@ Supported customer-application customization includes:
 - the tests, migrations, and supporting documentation for those changes.
 
 During ordinary site work, do not modify or bypass these protected surfaces.
-ADR-0053 defines fresh Community as one durable installation owner with one
-fixed code-defined `admin` role. Ownership and role identity are distinct.
+Fresh Community has one durable installation owner with one fixed
+code-defined `admin` role. Ownership and role identity are distinct.
 Fresh Community has no additional CMS members, invitations, Editor/Viewer
 roles, custom roles, configurable permission policies, or active Team
 entitlement path. Preserved legacy member, role, invite, seat, workflow, and

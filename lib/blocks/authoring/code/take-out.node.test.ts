@@ -109,7 +109,7 @@ describe("an opacity as Tailwind 3 wrote it", () => {
   })
 })
 
-describe("a part that a script opens and closes (B1126)", () => {
+describe("a part that a script opens and closes", () => {
   // The menu of a real hero of a free library, with a line break in its tag.
   const menu = "absolute inset-x-0 z-20 w-full px-6 bg-white lg:relative lg:opacity-100 lg:translate-x-0"
   const hero = (data: string, classes = menu, first = "translate-x-0 opacity-100 ", more = "") => `<section class="bg-white">

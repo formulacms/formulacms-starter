@@ -74,6 +74,8 @@ const style = `[data-block="trips"] {
   --tw-prose-invert-th-borders: color-mix(in oklab, currentColor 10%, transparent);
   --tw-prose-invert-td-borders: color-mix(in oklab, currentColor 10%, transparent);
   --tw-prose-invert-pre-bg: rgb(0 0 0 / 80%);
+}
+[data-block="trips"] .prose:not([class*="prose-sm"], [class*="prose-base"], [class*="prose-lg"], [class*="prose-xl"], [class*="prose-2xl"]) {
   font-size: inherit;
   line-height: inherit;
 }
@@ -150,7 +152,7 @@ describe("the final text of an AI block", () => {
     expect(compareBlock(listOf(paste), { fields, sample, body: two.replace("mt-4", "") }).faults).toMatchObject([{ check: "class-lost", expected: "mt-4" }])
   })
 
-  it("a link that was a button stands alone: the button of the converter beside it is refused, and stays in the code of the converter (B1031)", () => {
+  it("a link that was a button stands alone: the button of the converter beside it is refused, and stays in the code of the converter", () => {
     const attrs = "blockLinkAttrs(primary.link1, ctx)"
     const label = text("link1Label", "", "span")
     const only = (classes: string) => `<section className="p-4${classes}><a className="mt-auto rounded" href={${attrs}?.href ?? (ctx.previewLinklessButtons ? "#" : void 0)} ${["target", "rel", "download"].map(key => `${key}={${attrs}?.${key}}`).join(" ")}>${label}</a></section>`

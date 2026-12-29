@@ -8,7 +8,7 @@ import { contentTypeDefs, type ContentType } from "../contentTypes"
 import { isRoutableContentType } from "../contentTypes/routing"
 import { collectPublicationPageLinks } from "../documentReferences"
 import { pageNameKind, readPageHeading, storedPageHeading } from "../contentTypes/pageHeading"
-import { hasBlockBody } from "../pages/blockBodyContent"
+import { currentPage, hasBlockBody } from "../pages/blockBodyContent"
 import { type Block } from "../blocks"
 import { walkFieldMap, walkValue } from "../blocks/walk"
 import { visitPageLeaves } from "../mediaReferences"
@@ -34,7 +34,7 @@ import {
 } from "../contentTypes/perLanguageFields"
 
 /**
- * Publishing pipeline: pre-publish checklist (plan 028 C0).
+ * Publishing pipeline: pre-publish checklist.
  *
  * Enforces the "publish blocker" gate — required block fields, image alt text,
  * SEO metadata, and target-page validity — and produces the warning/blocker
@@ -50,7 +50,7 @@ export const prePublishChecklistCodeValidator = v.union(
   v.literal("missing_seo_description"),
   v.literal("missing_enabled_locale_translation"),
   v.literal("missing_required_block_field"),
-  // Plan 029 C9a — publish blocker/warning for a required descriptor
+  // Publish blocker/warning for a required descriptor
   // shared/localized field with a semantically empty value. Historical
   // block-side code stays for revision-archive back-compat (ADR-0029).
   v.literal("missing_required_field"),
@@ -188,8 +188,8 @@ export type ChecklistLocaleConfig = {
  * The descriptor walk skips them so an empty required title doesn't
  * emit two blockers for one field — and so non-default-locale title/meta
  * missing stays a `missing_enabled_locale_translation` warning instead
- * of a stricter `missing_required_field` blocker (plan 029 §Standing
- * invariants, N-locale policy).
+ * of a stricter `missing_required_field` blocker
+ * (the policy for sites with several languages).
  *
  * Kept as a checklist-local set rather than importing the client-side
  * `SYSTEM_OWNED_LOCALIZED_FIELDS` — the server can't import from
@@ -676,10 +676,11 @@ export async function languageChecklistShape(
 }
 
 export function buildPrePublishChecklist(
-  page: Doc<"pages">,
+  stored: Doc<"pages">,
   cfg: ChecklistLocaleConfig,
   availability?: Readonly<Record<string, boolean>>
 ): PrePublishChecklist {
+  const page = currentPage(stored)
   const blockers: PrePublishChecklistItem[] = []
   const warnings: PrePublishChecklistItem[] = []
   const defaultContent = page.content?.[cfg.defaultLocale]
@@ -773,7 +774,7 @@ export function buildPrePublishChecklist(
     const requiresBody = descriptor?.capabilities.requiresBodyContent === true
 
     if (enabledBlockCount === 0) {
-      // Plan 029 C10 task 11 — `requiresBodyContent: true` promotes the
+      // `requiresBodyContent: true` promotes the
       // empty-canvas signal from a warning to a blocker. Types like
       // `post` set this because a post whose body is empty is a broken
       // publish, not a "you probably want to add copy" nudge. Types like
@@ -825,7 +826,7 @@ export function buildPrePublishChecklist(
 }
 
 /**
- * Publish intent (plan 029 C9a) — the checklist runs in three moments:
+ * Publish intent — the checklist runs in three moments:
  *
  * - `"edit"` (default) — intrinsic content checks only. This supports a
  *   save-only surface without requiring referenced pages to be public.
@@ -858,12 +859,13 @@ async function readAvailabilityForHeadings(ctx: QueryCtx | MutationCtx) {
 
 export async function buildPrePublishChecklistWithReferences(
   ctx: QueryCtx | MutationCtx,
-  page: Doc<"pages">,
+  stored: Doc<"pages">,
   cfg: ChecklistLocaleConfig,
   intent: PrePublishIntent = "edit"
 ): Promise<PrePublishChecklist> {
+  const page = currentPage(stored)
   const checklist = buildPrePublishChecklist(
-    page,
+    stored,
     cfg,
     await readAvailabilityForHeadings(ctx)
   )

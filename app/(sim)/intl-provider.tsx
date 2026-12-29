@@ -63,7 +63,7 @@ export type SimMessages = Pick<
   typeof englishMessages,
   "accessibility" | "caughtErrors"
 > & {
-  blocks: Pick<(typeof englishMessages)["blocks"], "design" | "corners" | "colours" | "typography">
+  blocks: Pick<(typeof englishMessages)["blocks"], "design" | "corners" | "colours" | "typography" | "parts">
 }
 
 export function SimIntlProvider({

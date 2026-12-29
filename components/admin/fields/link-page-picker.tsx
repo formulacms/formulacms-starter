@@ -8,6 +8,7 @@ import { useQuery } from "convex/react"
 import { Check, ChevronsUpDown, Search } from "lucide-react"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
+import { BOUNDED_PILOT_MAX_PAGE_COUNT } from "@/convex/lib/pilotEnvelope"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -113,7 +114,7 @@ export function LinkPagePicker({
   const pages = useQuery(api.cms.pages.listLinkablePages, readOnly ? "skip" : {
     locale,
     includeDrafts: !publishedOnly,
-    limit: 100,
+    limit: BOUNDED_PILOT_MAX_PAGE_COUNT,
   })
   const selection = useQuery(
     api.cms.pages.getLinkablePageSelection,
@@ -139,7 +140,6 @@ export function LinkPagePicker({
       )
     })
     .sort((a, b) => titleFor(a, locale).localeCompare(titleFor(b, locale)))
-    .slice(0, 100)
 
   function select(pageId: Id<"pages">) {
     onChange(pageId)
@@ -165,6 +165,7 @@ export function LinkPagePicker({
           <Button
             id={fieldId}
             type="button"
+            data-field-focus=""
             variant="outline"
             aria-expanded={open}
             aria-invalid={invalid}

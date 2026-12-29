@@ -248,7 +248,7 @@ export function MainNav({
     <NavigationMenu
       viewport={false}
       aria-label={messages.mainNavigation}
-      // B921: a submenu does not open without JavaScript. The plain links of the
+      // A submenu does not open without JavaScript. The plain links of the
       // header are then the menu.
       className={cn(
         "max-w-none justify-start",

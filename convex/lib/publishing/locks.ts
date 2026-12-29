@@ -3,7 +3,7 @@ import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
 
 /**
- * Publishing pipeline: page-editor lock (plan 028 C0).
+ * Publishing pipeline: page-editor lock.
  *
  * A single-holder soft lock, refreshed by the same heartbeat that drives
  * presence. Expires after `PAGE_LOCK_ACTIVE_MS` with no touch; `force`

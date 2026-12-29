@@ -16,8 +16,8 @@
  * Typography joins preview history; exact token persistence belongs to the workspace.
  */
 
-import { BORDER_AXES, CORNER_AXES, SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
-import { borderProperties, cornerProperties, isBorder, isCorner, isLook, isText, findExpectedSpacingUtility, scopedSpacingSuffix, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { BORDER_AXES, CORNER_AXES, SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { borderProperties, cornerProperties, isBorder, isCorner, isLook, isText, plainText, findExpectedSpacingUtility, scopedSpacingSuffix, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import { currentSimBridge } from "./sim-frame-bridge"
 import { cornerBaselines, useVisualTweak } from "./visual-tweak-store"
 import {
@@ -61,6 +61,8 @@ export interface TweakTarget {
   role?: string | null
   gapAxes?: ("gap-x" | "gap-y")[]
   metrics?: ToolbarMetrics
+  /** A formatted text: its size and line height stand on its words, inside the tag. */
+  rich?: boolean
 }
 
 /** Parse a computed px length (`"72px"`, `"normal"`, `""`) to rem, 0 when not a
@@ -194,7 +196,7 @@ function autoMarginAxes(target: TweakTarget, scope: TweakScope) {
   })
 }
 
-type CellAxis = Exclude<ToolbarSpacingAxis, ColourAxis | LineAxis | typeof SITE_CORNER>
+type CellAxis = Exclude<ToolbarSpacingAxis, ColourAxis | LineAxis | RichTextAxis | typeof SITE_CORNER>
 
 export interface TextCell {
   shown: string
@@ -204,13 +206,13 @@ export interface TextCell {
 
 /** Without an own class the cell shows what the canvas measures: over a fixed
  *  line height a new font size gives a new ratio. */
-function textCell(axis: TextAxis, target: TweakTarget, scope: TweakScope, edit?: AxisEdit): TextCell {
+function textCell(axis: TextAxis | RichTextAxis, target: TweakTarget, scope: TweakScope, edit?: AxisEdit): TextCell {
   const token = findExpectedSpacingUtility(target.sourceClassTokens, axis, scope)
   const own = edit
     ? edit.remove ? null : edit.suffix
     : token && scopedSpacingSuffix(token, axis, scope)
   const size = Number.parseFloat(target.metrics?.fontSize ?? "")
-  const measured = axis === "text"
+  const measured = plainText(axis) === "text"
     ? Math.round(size * 10) / 10
     : Math.round((Number.parseFloat(target.metrics?.lineHeight ?? "") / size) * 1000) / 1000
   return { own, shown: own ?? (Number.isFinite(measured) ? String(measured) : "") }
@@ -382,21 +384,21 @@ export function useBlockTweak({
     })
   }
 
-  const text = target && {
-    text: textCell("text", target, store.scope, store.edits[target.loc]?.text),
-    leading: textCell("leading", target, store.scope, store.edits[target.loc]?.leading),
-  }
+  const textAxis = (axis: TextAxis) => target?.rich ? `rich:${axis}` as const : axis
+  const readText = (axis: TextAxis) => textCell(textAxis(axis), target!, store.scope, forPath[textAxis(axis)])
+  const text = target && { text: readText("text"), leading: readText("leading") }
 
-  function setText(axis: TextAxis, value: number | null) {
-    const suffix = value === null ? null : textSuffix(axis, value)
-    if (!target || !suffix || suffix === text?.[axis].own) return
+  function setText(cell: TextAxis, value: number | null) {
+    const suffix = value === null ? null : textSuffix(cell, value)
+    if (!target || !suffix || suffix === text?.[cell].own) return
+    const axis = textAxis(cell)
     const valueRem = Number(suffix)
     onPreview(axis, valueRem, target.loc, store.scope)
     store.setEdit(target.loc, axis, { suffix, valueRem, target: pendingTarget(target) })
   }
 
   function onSpacingStep(axis: CellAxis, direction: "up" | "down") {
-    if (isText(axis)) return setText(axis, nextTextStep(axis, Number(text?.[axis].shown), direction))
+    if (axis === "text" || axis === "leading") return setText(axis, nextTextStep(axis, Number(text?.[axis].shown), direction))
     if (!target?.metrics || (axis.startsWith("gap") && !target.gapAxes?.includes(axis as "gap-x" | "gap-y"))) return
     if (isCorner(axis)) {
       const current = shownCorner(axis, cornerValues(target, store.scope)) / 16
@@ -456,7 +458,7 @@ export function useBlockTweak({
   function onSpacingSet(axis: CellAxis, remValue: number) {
     if (!target?.metrics || (axis.startsWith("gap") && !target.gapAxes?.includes(axis as "gap-x" | "gap-y"))) return
     if (!Number.isFinite(remValue)) return
-    if (isText(axis)) return setText(axis, remValue)
+    if (axis === "text" || axis === "leading") return setText(axis, remValue)
     if (isCorner(axis)) return setCorner(axis, remValue)
     if (isBorder(axis)) return setBorder(axis, remValue * 16)
     // Negative typed values are accepted on margin axes only; padding clamps by

@@ -3,7 +3,7 @@ import path from "node:path"
 import ts from "typescript"
 import { expect, test } from "vitest"
 
-// B311: every write of a publication candidate or a Published Snapshot runs
+// Every write of a publication candidate or a Published Snapshot runs
 // the Publish gate first. A future writer that skips the gate fails here.
 const gatedTables = new Set([
   "pageLocalePublicationCandidates",

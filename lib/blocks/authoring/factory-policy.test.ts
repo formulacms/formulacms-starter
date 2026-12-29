@@ -275,13 +275,13 @@ test('shared rule helpers preserve parser diagnostics', () => {
   }
 })
 
-// B512 case 1: distinct causes remain machine-readable, including parser errors.
+// Distinct causes remain machine-readable, including parser errors.
 test.each([
   ["title-role", { title: { kind: "richText", config: { contract: "title" } } }, {}],
   ["parent-invalid", { title: titleUnder("primary.absent") }, {}],
   ["parent-invalid", { title: { ...blockTitle, config: { ...blockTitle.config, heading: { role: "blockTitle", parent: "page.heading" } } } }, {}],
   ["outline-cycle", { a: { ...blockTitle, config: { contract: "title", heading: { role: "blockTitle", parent: "primary.b" } } }, b: { ...blockTitle, config: { contract: "title", heading: { role: "blockTitle", parent: "primary.a" } } } }, {}],
-])("B512 cause %s", async (causeCode, fields, extra) => {
+])("cause %s", async (causeCode, fields, extra) => {
   const spec = parse(fields, extra)
   try {
     assertNewBlockPolicy(spec)
@@ -292,8 +292,8 @@ test.each([
   await assertNoAdmissionWrite(spec, causeCode)
 })
 
-// B512 case 1: remaining outline causes preserve the old string API and policy.
-test("B512 finite outline causes and both heading-tag placements", async () => {
+// Remaining outline causes preserve the old string API and policy.
+test("finite outline causes and both heading-tag placements", async () => {
   const { validateOutlineDescriptor, validateOutlineIssues } = await import("@/lib/blocks/outline-descriptor")
   const { assertFieldHasNoAs } = await import("./factory-policy")
   for (const field of [{ as: "h2" }, { config: { as: "h2" } }]) {

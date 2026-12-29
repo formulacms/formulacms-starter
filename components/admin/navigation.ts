@@ -30,8 +30,7 @@ export type AdminNavItem = {
 }
 
 /**
- * Validates the installed navigation at module load (M01 recovery design B4,
- * RG1). An entry owned by a module must name an optional catalog module that
+ * Validates the installed navigation at module load. An entry owned by a module must name an optional catalog module that
  * declares `admin.navigation`, and no two entries may share a route, so an
  * invalid registration throws before release instead of at runtime.
  *

@@ -30,6 +30,7 @@ import {
   publishLocaleInTransaction,
 } from "./publication"
 import { siteSettingsDocValidator } from "../schema"
+import { namedFields } from "../lib/namedFields"
 import {
   assertPublicLanguageVersion,
   readPublicSiteLanguageState,
@@ -193,7 +194,8 @@ export const getSettings = query({
     const actor = await getActor(ctx)
     if (!actor) return null
     await requireOperationAccess(ctx)
-    return getSingleSettings(ctx)
+    const settings = await getSingleSettings(ctx)
+    return settings && namedFields(siteSettingsDocValidator, settings)
   },
 })
 

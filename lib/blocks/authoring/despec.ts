@@ -88,6 +88,7 @@ export function blockDefinitionToSpec(
       item: policyPreservingSpec(item, forAdmission),
       ...(typeof min === "number" ? { min } : {}),
       ...(typeof max === "number" ? { max } : {}),
+      ...(def.items.validator.isOptional === "optional" && { optional: true }),
     }
     if (forAdmission) {
       const raw = def.items as unknown as Record<string, unknown>

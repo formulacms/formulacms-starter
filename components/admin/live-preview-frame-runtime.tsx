@@ -551,6 +551,7 @@ function LiveFrameContext({
     locale: input.locale,
     presentationLocale: input.locale,
     defaultLocale: input.defaultLocale,
+    timeZone: config?.timezone,
     languageVersion: input.languageVersion,
     pagePaths: ready
       ? mergeGroupAnswers(pathAnswers as BlockRenderContext["pagePaths"][])

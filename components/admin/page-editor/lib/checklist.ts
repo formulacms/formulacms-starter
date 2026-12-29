@@ -177,7 +177,7 @@ export function translateChecklistItem(
     // One scope rule: a resolved "Block › Field" label carries no locale scope.
     if (params?.variant === "link_pair")
       return t("missingBlockLinkPair", resolved ? { scope: "", blockType: resolved } : { scope, blockType })
-    // One image wording (#245): the resolved label, else the named field below.
+    // One wording for an image: the resolved label, else the named field below.
     if (resolved)
       return t(params?.variant === "image" ? "missingResolvedBlockImage" : "missingResolvedBlockField", { label: resolved })
   }
@@ -331,6 +331,26 @@ export function blockChecklistItems(
   )
 }
 
+/**
+ * Where these blocks have the gap of `item` now, else nothing: also for a
+ * block that is off, and for an id that two blocks share. The gap of a button
+ * or a link with a label is at its link; the path is that of the empty part.
+ */
+export function blockGapPath(
+  item: PrePublishChecklistItem,
+  blocks: readonly Block[],
+  locale: string
+): string | undefined {
+  const owners = blocks.map((block) => readBlock(block)).filter((block) => block.id === item.params?.blockId)
+  const owner = owners.length === 1 && owners[0].enabled ? owners[0] : undefined
+  const definition = owner && readBlockDefinition(owner.type)
+  if (!definition) return
+  const found = blockFieldGaps(definition, owner).find((gap) =>
+    checklistItemKey(blockGapChecklistItem(gap, owner, locale)) === checklistItemKey(item)
+  )
+  return found?.emptyPaths?.[0] ?? found?.path
+}
+
 /** The definition kind of the block field a checklist item points at. */
 function checklistBlockFieldKind(item: PrePublishChecklistItem, locale: string): string | undefined {
   const type = item.params?.blockType
@@ -357,7 +377,7 @@ function isBlockGapItem(item: PrePublishChecklistItem, locale: string): boolean 
 }
 
 /**
- * Readiness follows the unsaved blocks (B339): the server's block-gap items
+ * Readiness follows the unsaved blocks: the server's block-gap items
  * for `locale` are replaced by `blockFieldGaps` on the blocks being edited.
  * Like the server, disabled blocks are skipped and a broken link on the same
  * field replaces the required-field blocker. Publish still re-reads the

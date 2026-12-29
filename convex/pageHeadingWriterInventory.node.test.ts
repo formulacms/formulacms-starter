@@ -18,6 +18,7 @@ const barriers = new Set(["convex/lib/publishing/snapshots.ts:assertLegacyPublic
 const copyOnly = new Set([
   `${publication}:transitionLifecycle`, // verified frozen snapshot -> restored draft
   "convex/lib/publishing/perLanguageBackfill.ts:ensurePageBackfilled", // SEO/card fields only
+  "convex/cms/removedFields.ts:clean", // takes removed block fields out; the page title and every other value stay
 ])
 const guarded = new Set([
   "convex/cms/pages.ts:create",

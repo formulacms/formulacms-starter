@@ -83,7 +83,7 @@ export async function checkTokenBoundary(root = ROOT): Promise<number> {
   const publicHits = await scan(root, PUBLIC_GLOBS, ADMIN_ONLY_TOKEN_PATTERNS, "public");
   const adminHits = await scan(root, ADMIN_GLOBS, PUBLIC_ONLY_TOKEN_PATTERNS, "admin");
   if (publicHits + adminHits > 0) return publicHits + adminHits;
-  console.log("\n✓ Token boundary intact (ADR-0025 §3).");
+  console.log("\n✓ Token boundary intact.");
   return 0;
 }
 

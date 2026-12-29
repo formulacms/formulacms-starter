@@ -343,7 +343,7 @@ describe("static renderer adjacent-link grouping", () => {
         },
         "basic"
       )
-    ).toBe("<div><p>a<strong>b</strong></p><h4>heading level</h4></div>")
+    ).toBe('<div><p>a<strong>b</strong></p><h4 class="font-public-heading">heading level</h4></div>')
     expect(
       markup(
         {

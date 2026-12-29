@@ -1,8 +1,11 @@
 import { blockProfile } from "@/test-utils/block-profile"
 import { afterEach, expect, it, vi } from "vitest"
+import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { BlockSimDevPage } from "./dev-page"
 
+const site = vi.hoisted(() => ({ config: async (): Promise<{ timezone: string | null }> => ({ timezone: null }) }))
+vi.mock("convex/nextjs", () => ({ fetchQuery: () => site.config() }))
 const archived = vi.hoisted(() => ({ types: [] as string[] }))
 vi.mock("@/convex/lib/blocks", async (original) => ({
   ...(await original<typeof import("@/convex/lib/blocks")>()),
@@ -55,4 +58,16 @@ it("an archived block has no editor, but its bare previews stay", blockProfile([
   await expect(open({})).rejects.toThrow("NEXT_REDIRECT /admin/blocks?tab=archived")
   for (const bare of ["1", "thumb"])
     expect(renderToStaticMarkup(await open({ bare }))).toContain("Your morning starts here")
+})
+
+it("gives the block the time zone of the site, and opens without a backend", blockProfile(["hero"]), async () => {
+  const zone = async () => {
+    const page = await BlockSimDevPage({ params: Promise.resolve({ type: "hero" }), searchParams: Promise.resolve({ bare: "1" }) }) as ReactElement<{ children: ReactNode[] }>
+    const frame = page.props.children.find((child) => isValidElement<{ context?: object }>(child) && child.props.context) as ReactElement<{ context: { timeZone?: string | null } }>
+    return frame.props.context.timeZone
+  }
+  site.config = async () => ({ timezone: "America/Montreal" })
+  expect(await zone()).toBe("America/Montreal")
+  site.config = async () => { throw new Error("no backend") }
+  expect(await zone()).toBeNull()
 })

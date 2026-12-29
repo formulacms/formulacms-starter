@@ -17,6 +17,8 @@ export type Tag = {
   nameEnd: number
   /** Where the text of its className starts and ends. */
   classStart?: number; classEnd?: number
+  /** Where the code of its className starts and ends, when it is not a plain text. */
+  classCode?: [from: number, to: number]
 }
 
 export function readTags(body: string): Tag[] {
@@ -36,7 +38,8 @@ export function readTags(body: string): Tag[] {
       const [, plain, inList] = /\bfieldPath=(?:"([^"]*)"|\{`([^`]*)`\})/.exec(tag.getText(file)) ?? []
       around = { n: ++n, name: tag.tagName.getText(file), field: plain ?? inList, tokens: [], children: [], parent, nameEnd: tag.tagName.end }
       for (const { name, initializer } of tag.attributes.properties.filter(ts.isJsxAttribute)) {
-        if (name.getText(file) !== "className" || !initializer || !ts.isStringLiteral(initializer)) continue
+        if (name.getText(file) !== "className" || !initializer) continue
+        if (!ts.isStringLiteral(initializer)) { around.classCode = [initializer.getStart(file) + 1, initializer.end - 1]; continue }
         around.tokens = initializer.text.split(/\s+/).filter(Boolean)
         around.classStart = initializer.getStart(file) + 1
         around.classEnd = initializer.end - 1

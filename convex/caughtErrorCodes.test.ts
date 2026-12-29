@@ -145,7 +145,7 @@ describe("registered media errors preserve stable codes through translated consu
 })
 
 describe("registered redirect owner validation", () => {
-  // B77, owner-approved prototype v3 (2026-11-25): non-pages refuse before same-path/loop checks.
+  // Owner, 2026-11-25: non-pages refuse before same-path/loop checks.
   it("translates missing destination", async () => {
     const caller = app()
     await enableRedirectsForTest(caller)
@@ -293,7 +293,7 @@ describe("registered site description validation", () => {
     )
     expect(saved?.siteUrl).toBe("https://example.test")
   })
-  it("B905: translates an empty site name without saving it", async () => {
+  it("translates an empty site name without saving it", async () => {
     const caller = app()
     await caller.run((ctx) =>
       ctx.db.insert("siteSettings", {
@@ -317,7 +317,7 @@ describe("registered site description validation", () => {
 })
 
 describe("address admission errors reach translated toasts", () => {
-  it("translates B77 external redirect refusal", async () => {
+  it("translates the refusal of an external redirect", async () => {
     const caller = app()
     await enableRedirectsForTest(caller)
     await assertTranslated(caller.mutation(api.cms.redirects.create, {
@@ -394,5 +394,24 @@ describe("address admission errors reach translated toasts", () => {
     await assertTranslated(caller.mutation(api.cms.menus.saveCanonical, {
       slug: "primary", locale: "en", nav: [{ id: "about", label: { en: "About" }, target: { type: "internal", pageId } }],
     }), "MENU_TARGET_UNAVAILABLE", "menuTargetUnavailable")
+  })
+
+  it("tells tab A that tab B saved the menu, and keeps the menu of tab B", async () => {
+    const caller = app()
+    await caller.mutation(api.cms.settings.bootstrapInstallation, {
+      siteName: "Menus", timezone: "UTC", defaultLocale: "en",
+    })
+    const save = (label: string, expectedUpdatedAt: number) =>
+      caller.mutation(api.cms.menus.saveCanonical, {
+        slug: "primary", locale: "en", expectedUpdatedAt,
+        nav: [{ id: "item", label: { en: label }, target: { type: "external", url: "https://example.com" } }],
+      })
+    const { updatedAt } = await caller.mutation(api.cms.menus.saveCanonical, {
+      slug: "primary", locale: "en", nav: [],
+    })
+    await save("Tab B", updatedAt)
+    await assertTranslated(save("Tab A", updatedAt), "MENU_CHANGED", "menuChanged")
+    const menu = await caller.query(api.cms.menus.getCanonical, { slug: "primary" })
+    expect(menu?.nav.map((item) => item.label.en)).toEqual(["Tab B"])
   })
 })

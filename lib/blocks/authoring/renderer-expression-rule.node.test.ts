@@ -298,6 +298,8 @@ describe("AI renderer grammar", () => {
     ["md:[&_p]:mt-4", true], ["data-[state=open]:flex", true], ["min-[640px]:w-[18px]", true], ["[&~*]:hidden", false], ["[.dark_&]:flex", false],
     ["[clip-path:circle()]", false], ["bg-[url(/x.png)]", false], ["bg-(image:--x)", false], ["before:content-['']", false], ["w-[calc(1px)]", false],
     ["[&_p]:[&_a]:mt-4", false], ["flex;", false], ["a\\\\b", false],
+    // What the Block editor writes on a formatted text: a repair of the block keeps it.
+    ["lg:[&>.prose]:text-[14px]!", true], ["max-md:[&>.prose]:leading-[1.6]!", true], ["rich:text-on-surface-muted", true], ["dark:rich:text-[#6B6860]", true],
     // The forms with more than one value, and what stands close to them.
     ["bg-[url(x)_0_1px]", false], ["shadow-[0_1px_url(x)]", false], ["shadow-[0_1px_-2px_#000]", false], ["shadow-[#000_0_1px]", false], ["shadow-[0_1px_#000_#fff]", false],
     // A shadow of the root is not held by its paint containment: this one covers the screen.

@@ -14,7 +14,7 @@ import {
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 
-// Trash, Archive and Unpublish read the page's live menus first (B230/B225/B251).
+// Trash, Archive and Unpublish read the page's live menus first.
 async function noMenusQuery(reference?: unknown): Promise<unknown> {
   return getFunctionName(reference as never) === "cms/menuMembership:listPageLiveMenus"
     ? { slugs: [], truncated: false }
@@ -636,7 +636,7 @@ test.each(["force", "retained", "delete", "conflict"] as const)(
           name: site === "force" ? "Take over" : /Delete.*draft/i,
         })
       )
-    // Trash reads the page's live menus before it asks (B230).
+    // Trash reads the page's live menus before it asks.
     await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
     switchLocale("fr")
     switchLocale("en")
@@ -769,7 +769,7 @@ test("review snapshot delete uses the lifecycle this tab's own transition set du
   })
   const panel = settings()
   act(() => panel.onDelete?.())
-  // Trash reads the page's live menus before it asks (B230).
+  // Trash reads the page's live menus before it asks.
   await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
   await act(async () => {
     panel.onArchive?.()
@@ -819,7 +819,7 @@ test("review snapshot delete keeps the lifecycle this tab loaded when a refresh 
   })
   const panel = settings()
   act(() => panel.onDelete?.())
-  // Trash reads the page's live menus before it asks (B230).
+  // Trash reads the page's live menus before it asks.
   await waitFor(() => expect(mocks.confirm).toHaveBeenCalledOnce())
   view.rerender(
     <PageEditor

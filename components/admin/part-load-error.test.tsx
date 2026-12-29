@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import { api } from "@/convex/_generated/api"
 
-// B162 fix round 2 (F9, WCAG 2.2 SC 2.4.3): after "Try again", keyboard focus
+// WCAG 2.2 SC 2.4.3: after "Try again", keyboard focus
 // stays in the page. The part fails again: the new Try again has focus. It
 // recovers: the part's container has focus. Never <body>.
 const mocks = vi.hoisted(() => ({
@@ -114,7 +114,7 @@ describe.each(["query", "boundary"] as const)("F9 focus after Try again (%s)", (
   })
 })
 
-// B162 fix round 5: Try again never remounts. The Convex client answers a
+// Try again never remounts. The Convex client answers a
 // retry with one "skip" render, then pending, then the OLD error again (a new
 // Error object on every read), then the server's answer. The mock does the
 // same: `answer` decides what non-skip renders get; each error is new.
@@ -210,7 +210,7 @@ test("R5 the group retry with the old error back keeps its one button", async ()
   expect(document.activeElement).toBe(button)
 })
 
-// B162 fix round 5 (P5): after a recovery nothing holds focus, so a later
+// After a recovery nothing holds focus, so a later
 // failure leaves focus where the owner put it. jsdom has no default focus
 // move on a press (fireEvent dispatches events only), so each case applies
 // what Chromium 158 does: a press on non-focusable space blurs to <body>.
@@ -276,7 +276,7 @@ describe.each(Object.keys(afterRecovery) as Array<keyof typeof afterRecovery>)("
   })
 })
 
-// B162 fix round 5 (B2): a render error remounts the boundary's error element
+// A render error remounts the boundary's error element
 // (React re-renders a boundary that caught again from scratch), so only the
 // boundary's own pressed Try again hands focus to the new button, once.
 function BoundaryPage({ round }: { round: number }) {
@@ -297,7 +297,7 @@ function BoundaryPage({ round }: { round: number }) {
   )
 }
 
-describe("B2 the boundary's new Try again", () => {
+describe("the boundary's new Try again", () => {
   test("a boundary retry that fails again focuses the new button", async () => {
     render(<BoundaryPage round={0} />)
     const old = screen.getByRole("button", { name: copy.retry })
@@ -321,7 +321,7 @@ describe("B2 the boundary's new Try again", () => {
   })
 })
 
-// B162 fix round 6: the press counts only while its button still has focus.
+// The press counts only while its button still has focus.
 // The owner presses Try again, then moves focus before the retry commits (the
 // retry is a transition). The move runs in the same act as the click, so it
 // lands before the commit; the retry then fails again.
@@ -343,7 +343,7 @@ const movesBeforeCommit = {
   },
 }
 
-describe.each(Object.keys(movesBeforeCommit) as Array<keyof typeof movesBeforeCommit>)("B6 focus moved before the boundary retry fails again (%s)", (move) => {
+describe.each(Object.keys(movesBeforeCommit) as Array<keyof typeof movesBeforeCommit>)("focus moved before the boundary retry fails again (%s)", (move) => {
   test("the new Try again does not take focus back", async () => {
     render(<BoundaryPage round={0} />)
     const old = screen.getByRole("button", { name: copy.retry })

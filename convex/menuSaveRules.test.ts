@@ -44,7 +44,7 @@ const hostilePastedMenuAddresses = [
   ["//evil.example", "invalid_url"],
   [String.raw`/\evil.example`, "invalid_url"],
   ["https://user:pass@evil.example", "credentials"],
-  // B664: a scheme with no "//" reads as relative in a browser on an https page.
+  // A scheme with no "//" reads as relative in a browser on an https page.
   ["https:evil.com/x", "invalid_url"],
   ["HTTPS:evil.com/x", "invalid_url"],
   ["http:evil.com", "invalid_url"],
@@ -422,14 +422,14 @@ describe("D1 real menu saves", () => {
     const f = await fixture()
     for (const token of [0, null]) {
       const before = await f.effects()
-      await expect(f.save(rows(), "fr", token)).rejects.toThrow(/changed since/)
+      await expect(f.save(rows(), "fr", token)).rejects.toThrow(/MENU_CHANGED/)
       expect(await f.effects()).toEqual(before)
     }
     await f.save(rows(), "fr", 1)
     const latest = (await f.load())!
     expect(latest.updatedAt).toBeGreaterThan(1)
     const before = await f.effects()
-    await expect(f.save(rows(), "fr", 1)).rejects.toThrow(/changed since/)
+    await expect(f.save(rows(), "fr", 1)).rejects.toThrow(/MENU_CHANGED/)
     expect(await f.effects()).toEqual(before)
     await f.save(rows(), "fr", latest.updatedAt)
     expect((await f.load())!.updatedAt).toBeGreaterThan(latest.updatedAt)
@@ -441,7 +441,7 @@ describe("D1 real menu saves", () => {
         nav: [],
         expectedUpdatedAt: 1,
       })
-    ).rejects.toThrow(/changed since/)
+    ).rejects.toThrow(/MENU_CHANGED/)
   })
 
   test.each(["existing-default", "existing-secondary", "first-save"] as const)(
@@ -503,7 +503,7 @@ describe("D1 real menu saves", () => {
     const before = await f.effects()
     await expect(
       f.owner.mutation(api.cms.menus.saveCanonical, payload)
-    ).rejects.toThrow(/changed since/)
+    ).rejects.toThrow(/MENU_CHANGED/)
     expect(await f.effects()).toEqual(before)
   })
 })
@@ -2254,7 +2254,7 @@ test.each([
   }
 )
 
-// B24: validate the resource only when a node gains or changes its target.
+// Validate the resource only when a node gains or changes its target.
 describe("menu target admission", () => {
   async function targetFixture() {
     const t = snapshotTest({ schema, modules, ownerIdentity: OWNER })
@@ -2415,7 +2415,7 @@ describe("menu target admission", () => {
   })
 })
 
-// B30: shared targets, locale-owned outbound addresses.
+// Shared targets, locale-owned outbound addresses.
 describe("per-language external menu addresses", () => {
   const addressNav = (): NavItem[] => [{
     id: "partner", label: { en: "Partner", fr: "Partenaire" },
@@ -2740,7 +2740,7 @@ describe("D2 menu link icons", () => {
     expect(await f.effects()).toEqual(before)
     await expect(f.t.mutation(api.cms.menus.saveCanonical, { slug: "primary", locale: "fr", nav: good })).rejects.toThrow()
     expect(await f.effects()).toEqual(before)
-    await expect(f.save(good, "fr", 0)).rejects.toThrow(/changed since/)
+    await expect(f.save(good, "fr", 0)).rejects.toThrow(/MENU_CHANGED/)
     expect(await f.effects()).toEqual(before)
   })
 

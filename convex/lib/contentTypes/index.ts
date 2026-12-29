@@ -1,7 +1,7 @@
 /**
  * Content-type descriptor registry.
  *
- * Plan 028 chunk C1: the three page-type flavors that lived as `pageType`
+ * The three page-type flavors that lived as `pageType`
  * literals on the `pages` table are re-declared as descriptors. Every downstream
  * surface (schema union, permission generator, admin filters, sidebar, palette,
  * relation picker) reads from this registry — mirroring the block registry
@@ -62,7 +62,7 @@ export function isActiveContentType(value: string): boolean {
 // It runs once when this module loads, never per request, and reports every
 // problem in one error: key and type mismatches, reserved field names, a
 // missing required title, unknown relation targets, duplicate non-empty
-// pathPrefix values (plan 028 C3: the wildcard router dispatches by prefix;
+// pathPrefix values (the wildcard router dispatches by prefix;
 // several types may share the empty prefix) and bad starter selections.
 {
   const problems = contentTypeDefinitionProblems({

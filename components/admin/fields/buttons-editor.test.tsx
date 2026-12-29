@@ -9,6 +9,7 @@ import { render } from "@/test-utils/admin-i18n"
 import { blockProfile } from "@/test-utils/block-profile"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { blockDefs, readBlockDefinition, type Block, type ButtonField, type Primitive } from "@/convex/lib/blocks"
+import { BOUNDED_PILOT_MAX_PAGE_COUNT } from "@/convex/lib/pilotEnvelope"
 import { blockFieldGaps } from "@/convex/lib/blocks/requiredFields"
 import heroSpecimen from "@/convex/lib/blocks/__fixtures__/page-creator-hero.json"
 import { createSampleBlock } from "@/lib/blocks/sample"
@@ -55,6 +56,7 @@ test("internal page choices show the edited language's live URL", () => {
     render(<ButtonsEditor value={[{ ...button("one", "Link"), link: { type: "internal" } }]} onChange={vi.fn()} locale="fr" />)
     expect(screen.getByRole("option", { name: "À propos /fr/a-propos" })).toBeInTheDocument()
     expect(screen.getByRole("option", { name: "Brouillon (not published)" })).toBeInTheDocument()
+    expect(useQuery).toHaveBeenCalledWith(expect.anything(), { limit: BOUNDED_PILOT_MAX_PAGE_COUNT, locale: "fr" })
   } finally {
     vi.mocked(useQuery).mockReset().mockReturnValue([] as never)
   }
@@ -491,7 +493,7 @@ test("fix5 case 3: Sign up row mouse handlers move it above Demo", () => {
   expect(onChange).toHaveBeenLastCalledWith([initial[1], initial[0]])
 })
 
-describe("B710 B751 reorder with the up and down arrows", () => {
+describe("reorder with the up and down arrows", () => {
   // jsdom has no layout, so it has no scrollIntoView.
   beforeEach(() => {
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() })

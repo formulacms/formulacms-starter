@@ -127,7 +127,7 @@ describe("buildLocaleRelativePath", () => {
     ).toBe("/about")
   })
 
-  test("the Home page's address \"/\" is no prefix: one slash, never two (B610)", () => {
+  test("the Home page's address \"/\" is no prefix: one slash, never two", () => {
     expect(
       buildLocaleRelativePath(
         { pageType: "page", slug: "about", ancestry: "/" },
@@ -143,7 +143,7 @@ describe("buildLocaleRelativePath", () => {
   })
 
   test("non-empty prefix is flat: /<prefix>/<slug>, ignoring ancestry", () => {
-    // Plan 028 decision #6: non-empty prefix acts as a virtual root, so this
+    // Non-empty prefix acts as a virtual root, so this
     // type opts OUT of parentId hierarchy. Any ancestry passed in is dropped.
     expect(
       buildLocaleRelativePath(
@@ -182,7 +182,7 @@ describe("resolveContentTypeByPath", () => {
   })
 
   test("flat mount: extra segments after prefix return null (no /people/foo/bar bleed)", () => {
-    // Plan 028 decision #6 fixes flat mount `/<prefix>/<slug>` — deeper URLs
+    // The mount is flat: `/<prefix>/<slug>` — deeper URLs
     // must NOT resolve to the last segment as a slug (canonical guard would
     // otherwise 308-mask a malformed URL as a synonym for a real page).
     expect(resolveContentTypeByPath(["people", "foo", "bar"], defs)).toBeNull()

@@ -330,7 +330,7 @@ export const getRevalidationHealth = query({
       .take(REVALIDATION_HEALTH_LIMIT + 1)
     const recent = scanned.slice(0, REVALIDATION_HEALTH_LIMIT)
     // Only real delivery failures count. A success or an `unconfigured`
-    // record (nothing was attempted) ends the streak (B1, owner 2026-11-02).
+    // record (nothing was attempted) ends the streak (owner 2026-11-02).
     let scannedFailureCount = 0
     for (const attempt of scanned) {
       if (attempt.status === "ok" || attempt.status === "unconfigured") break

@@ -22,6 +22,8 @@ describe("ESLint for site/**", () => {
     expect(refused[0]).toContain("not on the list")
     expect(refused[0]).toContain("lib/site/import-allowlist.json")
     expect(await refusedImports(path, `import { cn } from "@/lib/utils"\nexport const a = cn\n`)).toEqual([])
+    expect(await refusedImports(path, `import { api } from "@/convex/_generated/api"\nimport { useLiveData } from "@/lib/site/live-data"\nexport const a = [api, useLiveData]\n`)).toEqual([])
+    expect(await refusedImports(path, `import { SampleDataProvider } from "@/lib/site/sample-data"\nexport const a = SampleDataProvider\n`)).toHaveLength(1)
     expect(await refusedImports(path, `import { y } from "@/site/blocks/promo/descriptor"\nexport const a = y\n`)).toEqual([])
     expect(await refusedImports(path, `import { useState } from "react"\nimport { z } from "./descriptor"\nexport const a = [useState, z]\n`)).toEqual([])
   })

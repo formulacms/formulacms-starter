@@ -366,7 +366,7 @@ export const translateRichText = action({
 })
 
 /**
- * Descriptor-field translatable leaf (plan 029 C9a). Kept intentionally
+ * Descriptor-field translatable leaf. Kept intentionally
  * descriptor-agnostic — the action doesn't know which content type it's
  * translating; it just translates each leaf by `kind` and returns them
  * indexed by `path` so the client reapplies them into its
@@ -397,7 +397,7 @@ export const localizePage = action({
     blocks: v.array(blockValidator),
     sourceLocale: v.string(),
     targetLocale: v.string(),
-    /** Plan 029 C9a — descriptor localized text/richText leaves the client
+    /** Descriptor localized text/richText leaves the client
      *  extracted from the source locale's `localizedFieldValues`. Optional
      *  for back-compat and for pages whose type has no translatable
      *  descriptor fields. */

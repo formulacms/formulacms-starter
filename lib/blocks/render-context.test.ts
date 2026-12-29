@@ -85,6 +85,12 @@ it.each(["en", "fr"])("reads Form visibility under the existing page cache tag (
   expect(reads.cacheEntries).toContainEqual({ key: ["cms-block-module-availability"], tags: ["pages"] })
 })
 
+it.each([false, true])("gives the blocks the time zone of the site (preview: %s)", async (isPreview) => {
+  const options = { blocks: [], renderLocale: "en", defaultLocale: "en", isPreview, languageVersion: 1, publicPath: "/en" }
+  expect((await buildBlockRenderContext({ ...options, timeZone: "America/Montreal" })).timeZone).toBe("America/Montreal")
+  expect((await buildBlockRenderContext({ ...options, timeZone: null })).timeZone).toBeNull()
+})
+
 it("private draft preview carries the non-submitting signal and fresh module visibility", async () => {
   reads.publicQuery.mockResolvedValue({ form: false })
   const result = await buildBlockRenderContext({ blocks: [formBlock], renderLocale: "en", defaultLocale: "en", isPreview: true, languageVersion: 1 })

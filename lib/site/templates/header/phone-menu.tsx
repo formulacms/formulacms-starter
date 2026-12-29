@@ -215,7 +215,7 @@ export function MobileNav({
         <VisuallyHidden>
           <SheetTitle>{messages.navigationMenu}</SheetTitle>
         </VisuallyHidden>
-        {/* B903: the right padding keeps the name clear of the Close button;
+        {/* The right padding keeps the name clear of the Close button;
             a text name takes its size from the width that is left, at every
             window width (`data-menu-button`). */}
         {logoSlot && (

@@ -10,7 +10,7 @@ const helper = "convex/lib/publishing/localeStateSummary.ts:refreshLocaleStateSu
 type Family = "create" | "draft save" | "AI draft write" | "publish" | "withdraw" |
   "discard" | "restore" | "lifecycle" | "language add/remove" | "transition" |
   "per-language backfill" | "bootstrap"
-type Entry = { families: Family[]; mode?: "delete-only" | "summary" }
+type Entry = { families: Family[]; mode?: "delete-only" | "summary" | "blocks-only" }
 const publication = "convex/cms/publication.ts"
 // Keep entries file-qualified. Later builds may extend this named inventory;
 // the detector/assertions must remain unchanged when production turns green.
@@ -36,6 +36,8 @@ const writerInventory: Record<string, Entry> = {
   "convex/lib/publishing/perLanguageBackfill.ts:ensurePageBackfilled": { families: ["per-language backfill"] },
   "convex/lib/publishing/pagePurge.ts:deleteSource": { families: ["lifecycle"], mode: "delete-only" },
   "convex/lib/publishing/pagePurge.ts:runPhase": { families: ["lifecycle"], mode: "delete-only" },
+  // Takes removed fields out of the blocks: title, address and time of the draft stay, and the summary holds nothing else.
+  "convex/cms/removedFields.ts:clean": { families: ["draft save"], mode: "blocks-only" },
 }
 // Only these named wrappers can satisfy a caller's refresh obligation. The
 // wrapper must itself resolve to the real helper, after its own last write.
@@ -217,6 +219,7 @@ function violations(all: Facts[], declared = writerInventory, wrappers = summary
     if (!facts.writes.length && entry.mode === "delete-only") continue
     if (entry.mode === "delete-only") { failures.push(`delete-only writer now writes ${facts.id}`); continue }
     if (facts.id === helper && entry.mode === "summary") continue
+    if (entry.mode === "blocks-only") continue
     const guards = facts.calls.filter((call) => refreshes(call.id))
     if (![...facts.writes, ...facts.deletes].every((write) => guards.some((call) => follows(write, call.node)))) {
       failures.push(`refreshLocaleStateSummary missing after last write ${facts.id} [${entry.families.join(", ")}]`)

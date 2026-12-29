@@ -26,7 +26,18 @@ The pages and media you made on your computer stay there. The hosted site starts
    pnpm exec convex login
    ```
 
+   When Convex asks "Would you like to link your existing deployment to your account?", answer no.
+
 3. Only if `CONVEX_DEPLOYMENT` in `.env.local` starts with `anonymous:`, create a Convex cloud project. Skip this step when it starts with `dev:`.
+
+   After this step, `pnpm dev` shows an empty site. First save a copy of your pages and media. Keep `pnpm dev` running in a second terminal. If Convex asks to link the deployment to your account, answer no. When the site is ready, run:
+
+   ```bash
+   cp .env.local .env.computer.local
+   pnpm exec convex export --include-file-storage --path ../my-site-copy.zip && chmod 600 ../my-site-copy.zip
+   ```
+
+   The copy also holds your owner account: keep it private and out of Git. `chmod 600` lets only you open it. Now stop `pnpm dev` with Ctrl+C and create the project:
 
    ```bash
    pnpm exec convex dev --configure new --project my-site --once
@@ -35,6 +46,16 @@ The pages and media you made on your computer stay there. The hosted site starts
    Convex may ask "Where should this dev deployment run?". Choose the region nearest to your visitors and press Enter.
 
    From now on, `pnpm dev` uses a new, empty development backend in the cloud. The next `pnpm dev` sets up this backend by itself and shows a new owner setup code for it. Then complete the setup screen again, as in README Quickstart step 3.
+
+   Your old pages stay on this computer. To go back to them, stop `pnpm dev` and run:
+
+   ```bash
+   cp .env.local .env.cloud.local
+   cp .env.computer.local .env.local
+   pnpm dev
+   ```
+
+   When Convex asks to link the deployment, answer no. Before you go on with step 4, stop `pnpm dev` and run `cp .env.cloud.local .env.local`.
 
 4. Send the backend code to production:
 
@@ -51,14 +72,14 @@ The pages and media you made on your computer stay there. The hosted site starts
    vercel project add my-site
    ```
 
+   If your Vercel account has more than one team, add `--scope <team>` to this command and to `vercel link` in step 6. Use the short name of the team in its Vercel address.
+
 6. Connect the folder to the project. First back up your local values, because `vercel link` can write to `.env.local`:
 
    ```bash
    cp .env.local .env.backup.local
    vercel link --yes --project my-site
    ```
-
-   If your Vercel account has more than one team, `vercel link` asks which team to use.
 
    If `pnpm dev` stops working afterwards, restore the backup with `cp .env.backup.local .env.local`.
 
@@ -153,10 +174,12 @@ The pages and media you made on your computer stay there. The hosted site starts
 2. Publish the home page as in README Quickstart step 4.
 3. Open your address in a private window. You see the page.
 4. Open `/no-such-page`. You see "Page not found".
+5. For a contact form, open Settings, Modules on the hosted site. Turn on Email first, then Inbox and Form, and apply the changes. Without these three modules, visitors do not see the form.
 
 ## Later
 
-- New code: commit it, then run `pnpm site:push`. Do not edit the live site while it runs. See [`docs/starter/push.md`](push.md). If the new code narrows the schema of a table that already holds data, read [`docs/starter/staged-schema-changes.md`](staged-schema-changes.md) first.
+- New code: commit it, then run `pnpm site:prod`. `git push` saves your code. It does not change your live site. `pnpm site:prod` deploys your code to your live site. Do not edit the live site while it runs. See [`docs/starter/put-online.md`](put-online.md). If the new code narrows the schema of a table that already holds data, read [`docs/starter/staged-schema-changes.md`](staged-schema-changes.md) first.
+- Go back when the new code is wrong: deploy the earlier code again. Run `git checkout <earlier commit>`, then `pnpm site:prod`, then `git switch -`. Today's pages and messages stay. In an emergency, `pnpm site:restore` also replaces the pages and messages with those of an earlier version.
 - Email and AI values on the hosted site: use the README commands with `--prod`, for example `pbpaste | pnpm exec convex env set EMAIL_SMTP_PASSWORD --prod` or `pbpaste | pnpm exec convex env set RESEND_API_KEY --prod`.
 - Your own domain: add it to the project in Vercel. Then repeat steps 8 to 10 with the new address, and run `vercel deploy --prod` again.
 - Locked out of the hosted site: run `pnpm owner:recover --prod`. It prints a one-time link to your site address that works once and expires after 15 minutes. See "Owner recovery" in [`docs/starter/operations.md`](operations.md#owner-recovery).

@@ -2,6 +2,8 @@ import { humanize } from "../../../lib/humanize"
 import { listEntries } from "../../../lib/site/list-source"
 import type { BackupRow, BackupTables } from "./zip"
 
+export const NOT_ONLINE = "Your site was not put online."
+
 /** Every word of the stop, in one place. */
 const PLACES = {
   erasing: "being erased",
@@ -11,11 +13,11 @@ const PLACES = {
 }
 const WORDS = {
   push: {
-    start: "Push stopped.",
+    start: NOT_ONLINE,
     uses: (count: number, block: string, pages: string) => count === 1
-      ? `1 page uses this block: ${block}. Remove it from this page on the live site, then push again: ${pages}.`
-      : `${count} pages use this block: ${block}. Remove it from these pages on the live site, then push again: ${pages}.`,
-    unreadable: "A published version on the live site cannot be read:",
+      ? `1 page uses this block: ${block}. Remove it from this page on the live site, then run pnpm site:prod again: ${pages}.`
+      : `${count} pages use this block: ${block}. Remove it from these pages on the live site, then run pnpm site:prod again: ${pages}.`,
+    unreadable: "A published page on the live site cannot be read:",
     unchanged: "The live site was not changed.",
     end: [],
   },
@@ -24,9 +26,9 @@ const WORDS = {
     uses: (count: number, block: string) => count === 1
       ? `1 page in this backup uses a block that its code does not have: ${block}.`
       : `${count} pages in this backup use a block that its code does not have: ${block}.`,
-    unreadable: "A published version in this backup cannot be read:",
+    unreadable: "A published page in this backup cannot be read:",
     unchanged: "The site was not changed.",
-    end: ["Choose another backup."],
+    end: ["Choose another version."],
   },
 }
 
@@ -35,7 +37,7 @@ export class SiteStoppedError extends Error {}
 /** The line that a command prints when it ends early. A stop has its own words. */
 export function failureLine(command: "Push" | "Restore", error: unknown): string {
   if (error instanceof SiteStoppedError) return error.message
-  return `${command} failed: ${error instanceof Error ? error.message : "The command did not finish."}`
+  return `${command === "Push" ? NOT_ONLINE : "Restore failed:"} ${error instanceof Error ? error.message : "The command did not finish."}`
 }
 
 /** `selected` is what the schema accepts for the output of an AI job; every other place accepts `installed`. */
@@ -78,8 +80,11 @@ function publishedBlocks(candidate: BackupRow | undefined): unknown[] | undefine
   } catch { return undefined }
 }
 
-/** Every use, in a backup, of a block type that the code does not have. Old versions in history do not count. */
-export function unknownBlockUses(tables: BackupTables, code: CodeBlocks): BlockUse[] {
+/** One stored block and its page. `block: null` is a published version that is missing or cannot be read. */
+export type BlockPlace = { block: Record<string, unknown> | null; from: "page" | "ai" | "unit"; pageId: unknown; page: string; language: string; place?: string }
+
+/** Every block in a backup, of drafts, live versions and open AI work. Old versions in history do not count. */
+export function* blockPlaces(tables: BackupTables): Generator<BlockPlace> {
   const rows = (table: string) => [...(tables.get(table)?.values() ?? [])]
   const row = (table: string, id: unknown) => tables.get(table)?.get(String(id))
   const states = rows("pageLocalePublicationStates")
@@ -107,51 +112,54 @@ export function unknownBlockUses(tables: BackupTables, code: CodeBlocks): BlockU
     if (trashed.has(pageId)) return PLACES.trash
     return Array.isArray(enabled) && !enabled.includes(locale) ? PLACES.off : undefined
   }
-
-  const found = new Map<string, BlockUse>()
-  const add = (type: string | null, pageId: unknown, locale: string, ai?: { title: unknown }) => {
-    const place = ai ? PLACES.ai : placeOf(pageId, locale)
-    const key = JSON.stringify([type, pageId, locale, place])
-    if (!found.has(key)) {
-      found.set(key, { type, page: pageName(pageId, locale, ai?.title), language: languageName(locale), ...(place ? { place } : {}) })
-    }
-  }
-  const scan = (blocks: unknown, pageId: unknown, locale: unknown, ai?: { title: unknown }, accepted = code.installed) => {
-    for (const block of Array.isArray(blocks) ? blocks : []) {
-      const { type } = fields(block)
-      if (typeof type === "string" && !accepted.has(type)) add(type, pageId, String(locale), ai)
-    }
+  function* scan(blocks: unknown, from: BlockPlace["from"], pageId: unknown, locale: string, title?: unknown): Generator<BlockPlace> {
+    if (!Array.isArray(blocks) || blocks.length === 0) return
+    const place = from === "page" ? placeOf(pageId, locale) : PLACES.ai
+    const at = { from, pageId, page: pageName(pageId, locale, title), language: languageName(locale), ...(place ? { place } : {}) }
+    for (const block of blocks) yield { block: block === null ? null : fields(block), ...at }
   }
 
   for (const [table, idField] of [["pages", "_id"], ["pageStaging", "pageId"]] as const) {
     for (const item of rows(table)) {
-      for (const [locale, content] of Object.entries(fields(item.content))) scan(fields(content).blocks, item[idField], locale)
+      for (const [locale, content] of Object.entries(fields(item.content))) yield* scan(fields(content).blocks, "page", item[idField], locale)
     }
   }
-  for (const draft of rows("pageLocaleDrafts")) scan(fields(draft.content).blocks, draft.pageId, draft.locale)
+  for (const draft of rows("pageLocaleDrafts")) yield* scan(fields(draft.content).blocks, "page", draft.pageId, String(draft.locale))
   for (const state of states) {
     // A withdrawn page keeps its last version as the base of its draft.
     const snapshotId = state.currentSnapshotId ?? state.draftBaseSnapshotId
     if (!snapshotId) continue
     const blocks = publishedBlocks(row("pageLocalePublicationCandidates", row("pagePublishedSnapshots", snapshotId)?.candidateId))
-    if (blocks) scan(blocks, state.pageId, state.locale)
     // The permanent delete of a page removes its versions before this row.
-    else if (!purges.has(state.pageId)) add(null, state.pageId, String(state.locale))
+    if (blocks || !purges.has(state.pageId)) yield* scan(blocks ?? [null], "page", state.pageId, String(state.locale))
   }
   // Accept, Dismiss and expiry clear these copies, so each one here is open.
   for (const job of rows("aiJobs")) {
     for (const copy of [fields(job.sourcePage), fields(job.suggestion)]) {
-      for (const blocks of [copy.blocks, fields(copy.draft).blocks]) scan(blocks, job.pageId, job.locale, { title: job.title })
+      for (const blocks of [copy.blocks, fields(copy.draft).blocks]) yield* scan(blocks, "ai", job.pageId, String(job.locale), job.title)
     }
   }
   for (const unit of rows("aiJobUnits")) {
     const job = row("aiJobs", unit.jobId)
-    scan([unit.output], job?.pageId, job?.locale ?? "", { title: job?.title }, code.selected)
+    yield* scan([unit.output], "unit", job?.pageId, String(job?.locale ?? ""), job?.title)
+  }
+}
+
+/** Every use, in a backup, of a block type that the code does not have. */
+export function unknownBlockUses(tables: BackupTables, code: CodeBlocks): BlockUse[] {
+  const found = new Map<string, BlockUse>()
+  for (const { block, from, pageId, page, language, place } of blockPlaces(tables)) {
+    const type = block ? block.type : null
+    if (type !== null && (typeof type !== "string" || (from === "unit" ? code.selected : code.installed).has(type))) continue
+    const key = JSON.stringify([type, pageId, language, place])
+    if (!found.has(key)) found.set(key, { type, page, language, ...(place ? { place } : {}) })
   }
   return [...found.values()]
 }
 
-const names = (uses: BlockUse[]) =>
+/** Titles are editor input: do not allow terminal control codes. */
+export const printable = (text: string) => text.replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+export const pageNames = (uses: Pick<BlockUse, "page" | "language" | "place">[]) =>
   uses.map(({ page, language, place }) => `${page} (${language}${place ? `, ${place}` : ""})`).join(", ")
 
 /** Stop before the first change when the data uses a block that the code does not have. */
@@ -166,11 +174,10 @@ export function assertBlocksInstalled(command: keyof typeof WORDS, tables: Backu
     // A page in two languages stands in the list twice, so it counts twice.
     ...types.map((type) => {
       const own = uses.filter((use) => use.type === type)
-      return words.uses(own.length, humanize(type), names(own))
+      return words.uses(own.length, humanize(type), pageNames(own))
     }),
-    ...(unreadable.length ? [`${words.unreadable} ${names(unreadable)}.`, words.unchanged] : []),
+    ...(unreadable.length ? [`${words.unreadable} ${pageNames(unreadable)}.`, words.unchanged] : []),
     ...words.end,
   ].join(" ")
-  // Titles are editor input: do not allow terminal control codes.
-  throw new SiteStoppedError(message.replace(/[\x00-\x1f\x7f-\x9f]/g, " "))
+  throw new SiteStoppedError(printable(message))
 }

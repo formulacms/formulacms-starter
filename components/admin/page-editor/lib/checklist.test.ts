@@ -7,6 +7,7 @@ import { blockProfile } from "@/test-utils/block-profile"
 import { ConvexError } from "convex/values"
 import { describe, it, expect } from "vitest"
 import {
+  blockGapPath,
   blockChecklistItems,
   blockGapChecklistItem,
   checklistItemKey,
@@ -248,7 +249,7 @@ describe.each([["en", en], ["fr", fr]] as const)("P5 shared variant wording %s",
     expect(messages.editor.prePublish.items.missingBlockImage).toBe(locale === "en" ? "{scope}{blockType} is missing a required image." : "{scope}{blockType} : une image obligatoire est manquante.")
     expect(messages.editor.prePublish.items.missingBlockRelation).toBe(locale === "en" ? "{scope}{blockType} is missing a required related page." : "{scope}{blockType} : une page liée obligatoire est manquante.")
     expect(messages.editor.prePublish.items.missingResolvedBlockField).toBe(locale === "en" ? "{label} is required." : "{label} : ce champ est obligatoire.")
-    // One image wording (#245, merge step M4): it names the field, and a resolved label asks to add an image.
+    // One wording for an image: it names the field, and a resolved label asks to add an image.
     expect(translateChecklistItem(missing("image"), t, { blockType: labels.blockType })).toBe(locale === "en" ? "EN Hero is missing a required image in Description." : "EN Bannière : une image obligatoire est manquante dans Description.")
     expect(translateChecklistItem(missing("image"), t, labels)).toBe(locale === "en" ? "Resolved field: add an image." : "Resolved field : ajoutez une image.")
     expect(translateChecklistItem(missing("relation"), t, { blockType: labels.blockType })).toBe(locale === "en" ? "EN Hero is missing a required related page." : "EN Bannière : une page liée obligatoire est manquante.")
@@ -273,7 +274,7 @@ describe.each([["en", en], ["fr", fr]] as const)("P5 shared variant wording %s",
 })
 
 // One gap-to-item mapping (review S1) and readiness that follows the unsaved
-// blocks (B339). Server parity of the emitted items: convex/publishGate.test.ts.
+// blocks. Server parity of the emitted items: convex/publishGate.test.ts.
 describe("block gaps as readiness items", () => {
   const filledImage = { url: "/media/photo.jpg", width: 1200, height: 800, alt: "A photo" }
   function hero(primary: Record<string, unknown> = {}) {
@@ -515,7 +516,7 @@ it("mirrors the unsaved H1 choices only for the current language", blockProfile(
   expect(withCurrentH1Warnings(result, { ...args, blocks: [{ ...block, enabled: false }] }).warnings).toEqual([other])
 })
 
-it("B1039 leaves out the heading of a contact form while its module is off", blockProfile(["rich-text", "contact-form"]), () => {
+it("leaves out the heading of a contact form while its module is off", blockProfile(["rich-text", "contact-form"]), () => {
   const heading = JSON.stringify({ type: "doc", content: [{ type: "heading", attrs: { level: 1 }, content: [{ type: "text", text: "Title" }] }] })
   const rich = createSampleBlock("rich-text")
   rich.primary.heading = heading
@@ -527,4 +528,15 @@ it("B1039 leaves out the heading of a contact form while its module is off", blo
     }).warnings
   expect(run({ form: false })).toEqual([])
   expect(run({ form: true })).toEqual([expect.objectContaining({ code: "h1_multiple", params: { count: 2 } })])
+})
+
+it("a gap has no place in a block that is off, or under an id that two blocks share", blockProfile(["hero"]), () => {
+  const sample = createSampleBlock("hero")
+  const block = { ...sample, primary: { ...sample.primary, eyebrow: "" } } as typeof sample
+  const [gap] = blockChecklistItems(block, "en")
+  expect(blockGapPath(gap, [block], "en")).toBe("primary.eyebrow")
+  expect(blockGapPath(gap, [block], "fr")).toBeUndefined()
+  expect(blockGapPath(gap, [sample], "en")).toBeUndefined()
+  expect(blockGapPath(gap, [{ ...block, enabled: false }], "en")).toBeUndefined()
+  expect(blockGapPath(gap, [block, block], "en")).toBeUndefined()
 })

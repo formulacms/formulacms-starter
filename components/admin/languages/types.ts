@@ -71,7 +71,7 @@ export type AddSiteLanguageArgs = TokenArgs & {
   locale: string
   preview?: PreviewCommitClaim
 }
-// B1: structured results (`ok: false` for a stale token or an address conflict).
+// Structured results (`ok: false` for a stale token or an address conflict).
 export type AddSiteLanguageResult = FunctionReturnType<
   Multilingual["addSiteLanguage"]
 >

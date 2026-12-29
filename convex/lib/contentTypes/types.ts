@@ -3,14 +3,14 @@ import type { Id } from "../../_generated/dataModel"
 import type { Primitive } from "../blocks/primitives"
 
 /**
- * Content-type descriptor registry — the C1 seam of plan 028.
+ * Content-type descriptor registry.
  *
  * A content type = **code-first typed field schema** + **universal
  * referencability** (via the C2 `relation()` primitive) + **capability flags**.
  * The old "collection vs page" split is retired: whether an instance has a URL
  * is per-type config (`routing.pathPrefix`), not a different storage system.
- * Every content type lives on the `pages` table (storage name retained by
- * decision #6 of plan 028) and is discriminated by the `pageType` column.
+ * Every content type lives on the `pages` table (the storage name is
+ * older than the registry) and is discriminated by the `pageType` column.
  *
  * The descriptor shape mirrors the block registry (`convex/lib/blocks/`) —
  * declarative primitives on one side (so the schema-driven editor, sample
@@ -34,7 +34,7 @@ import type { Primitive } from "../blocks/primitives"
  * `href` is populated only when the target is routable AND currently
  * published — draft/archived non-routable rows resolve to a card without a
  * URL, which is what powers the "available to be referenced" semantics of
- * `published` for non-routable types (plan 028 §C1/C2 decision #4).
+ * `published` for non-routable types.
  */
 export type ReferenceCard = {
   id: Id<"pages">
@@ -137,7 +137,7 @@ export type ContentTypeCapabilities = {
   presence: boolean
 
   /**
-   * Publish contract (plan 029 C10, ADR-0038 §7): when `true`, the C9a
+   * Publish contract (ADR-0038 §7): when `true`, the
    * publish-checklist walker requires at least one meaningful enabled block
    * on the arm and emits `missing_required_field: "body"` when empty. Off
    * ⇒ an empty block canvas is a legitimate publish state.
@@ -167,7 +167,7 @@ export type ContentTypeCapabilities = {
  * pages-list filters, the command palette, and the C2 relation picker all
  * derive their type surface from the registered set.
  *
- * Per plan 028 decision #7, `type` is **immutable post-creation** — the
+ * `type` is **immutable post-creation** — the
  * mutation layer enforces this; typed union arms can't survive a type flip
  * anyway. "Convert" is an explicit copy operation, not an in-place mutation.
  */
@@ -292,7 +292,7 @@ export type ContentTypeDescriptor<
    * descriptor and calls this.
    *
    * NOTE: `href` in the returned card must be omitted if the target isn't
-   * published or the type is non-routable — see plan 028 decision #4
+   * published or the type is non-routable
    * ("Never leak drafts through a published page's relations").
    */
   referenceCard: (

@@ -137,7 +137,7 @@ function summarizeField(field: FieldSpec): string {
 }
 
 function summarizeList(items: NonNullable<BlockSpec["items"]>): string {
-  return ["list", summarizeMinMax(items)].filter(Boolean).join(", ")
+  return ["list", summarizeMinMax(items), items.optional && "optional"].filter(Boolean).join(", ")
 }
 
 function summarizeConfig(field: FieldSpec): string | undefined {

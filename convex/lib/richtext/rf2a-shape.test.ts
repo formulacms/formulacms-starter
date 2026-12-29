@@ -258,7 +258,7 @@ describe("titles with line breaks", () => {
   const line = (value: string) =>
     JSON.parse(toFieldShape(title, value).value).content[0].content
 
-  test("B770: inner breaks stay; leading, trailing and repeated breaks vanish", () => {
+  test("inner breaks stay; leading, trailing and repeated breaks vanish", () => {
     expect(line(doc([t("a"), br, t("b")]))).toEqual([t("a"), br, t("b")])
     expect(line(doc([t("a"), br, br, br, t("b")]))).toEqual([t("a"), br, t("b")])
     expect(line(doc([br, t("a"), br]))).toEqual([t("a")])

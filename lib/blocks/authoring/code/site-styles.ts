@@ -74,9 +74,10 @@ function cornerOf(token: string, tokens: string[]) {
 
 /** The copy with the classes of `made`. Only the text of a className that changed is written again, from the end to the start. */
 function written(copy: string, pasted: Tag[], made: Tag[]) {
-  const places = pasted.flatMap(({ tokens, nameEnd, classStart, classEnd }, i) => {
+  const places = pasted.flatMap(({ tokens, nameEnd, classStart, classEnd, classCode }, i) => {
     const next = made[i]!.tokens
     const more = next.slice(tokens.length).join(" ")
+    if (classCode) return more ? classCode.map((at, end) => ({ from: at, to: at, text: end ? "}`" : `\`${more} \${` })) : []
     if (classStart === undefined) return more ? [{ from: nameEnd, to: nameEnd, text: ` className="${more}"` }] : []
     let at = 0
     const text = copy.slice(classStart, classEnd).replace(/(\s*)(\S+)/g, (_all, space: string) => next[at++] ? space + next[at - 1] : "")
@@ -84,6 +85,16 @@ function written(copy: string, pasted: Tag[], made: Tag[]) {
       : [{ from: classStart, to: classEnd!, text: (next[0] ? text : text.trimStart()) + (more && text.trim() ? " " : "") + more }]
   })
   return places.sort((a, b) => b.from - a.from).reduce((body, { from, to, text }) => body.slice(0, from) + text + body.slice(to), copy)
+}
+
+/** What AI drew without a paste (Prompt and Snapshot), with the title font of the site on each title that does not have it. */
+export function withTitleFont(body: string, fields: FromCodeFields) {
+  const [drawn, made] = [readTags(body), readTags(body)]
+  drawn.forEach(({ tokens, field, classCode }, i) => {
+    if (!isTitle(field, fields) || tokens.includes("font-public-heading") || classCode && body.slice(...classCode).includes("font-public-heading")) return
+    made[i]!.tokens = [...tokens.map(token => fontFamily.test(classParts(token).name) ? "" : token), "font-public-heading"]
+  })
+  return written(body, drawn, made)
 }
 
 /** How far two colours are from each other for the eye: OKLab, times 100. A difference of 2 can just be seen. */

@@ -451,12 +451,12 @@ function buildRenderer(spec: ContentTypeSpec, site: boolean): string {
     ` * Public renderer for \`${spec.type}\`.`,
     ` *`,
     ` * TODO — say in one sentence what this type is for editorially, and record`,
-    ` * the ADR-0039 justification it was created under: its own URL, propagating`,
+    ` * the reason why it is a content type: its own URL, propagating`,
     ` * reuse, set semantics, or an independent lifecycle.`,
     ...(shared.length > 0 || localized.length > 0
       ? [
           ` *`,
-          ` * ADR-0038: every descriptor field is read through \`publicFieldsOf\`, so`,
+          ` * Every descriptor field is read through \`publicFieldsOf\`, so`,
           ` * removing \`.public()\` from a field drops it from the page instead of`,
           ` * continuing to render it. Keep new fields on that path.`,
         ]

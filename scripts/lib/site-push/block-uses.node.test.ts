@@ -70,40 +70,40 @@ describe("the words of the stop", () => {
 
   test("push and restore say how many pages use the block, which block, and what to do", () => {
     const live = backupOf(settings, livePage("home", "fr", "Home", ["team"]), livePage("about", "en", "About", ["team"]), livePage("contact", "en", "Contact", ["team"]))
-    expect(stop("push", live)).toBe("Push stopped. 3 pages use this block: Team. Remove it from these pages on the live site, then push again: Home (French), About (English), Contact (English).")
-    expect(stop("restore", live)).toBe("Restore stopped. 3 pages in this backup use a block that its code does not have: Team. Choose another backup.")
+    expect(stop("push", live)).toBe("Your site was not put online. 3 pages use this block: Team. Remove it from these pages on the live site, then run pnpm site:prod again: Home (French), About (English), Contact (English).")
+    expect(stop("restore", live)).toBe("Restore stopped. 3 pages in this backup use a block that its code does not have: Team. Choose another version.")
     expect(stop("push", backupOf(settings, home))).toBeUndefined()
   })
 
   test("one page", () => {
     const live = backupOf(settings, livePage("home", "fr", "Home", ["team"]))
-    expect(stop("push", live)).toBe("Push stopped. 1 page uses this block: Team. Remove it from this page on the live site, then push again: Home (French).")
-    expect(stop("restore", live)).toBe("Restore stopped. 1 page in this backup uses a block that its code does not have: Team. Choose another backup.")
+    expect(stop("push", live)).toBe("Your site was not put online. 1 page uses this block: Team. Remove it from this page on the live site, then run pnpm site:prod again: Home (French).")
+    expect(stop("restore", live)).toBe("Restore stopped. 1 page in this backup uses a block that its code does not have: Team. Choose another version.")
   })
 
   test("a page in two languages stands in the list twice and counts twice", () => {
     const live = backupOf(settings, livePage("home", "en", "Home", ["team"]), livePage("home", "fr", "Accueil", ["team"]))
-    expect(stop("push", live)).toBe("Push stopped. 2 pages use this block: Team. Remove it from these pages on the live site, then push again: Home (English), Accueil (French).")
-    expect(stop("restore", live)).toBe("Restore stopped. 2 pages in this backup use a block that its code does not have: Team. Choose another backup.")
+    expect(stop("push", live)).toBe("Your site was not put online. 2 pages use this block: Team. Remove it from these pages on the live site, then run pnpm site:prod again: Home (English), Accueil (French).")
+    expect(stop("restore", live)).toBe("Restore stopped. 2 pages in this backup use a block that its code does not have: Team. Choose another version.")
   })
 
   test("two blocks each have their own sentences, before a version that cannot be read", () => {
     const live = [settings, livePage("home", "en", "Home", ["team", "big-banner"]), livePage("contact", "en", "Contact", ["team"])]
-    expect(stop("push", backupOf(...live))).toBe("Push stopped. 2 pages use this block: Team. Remove it from these pages on the live site, then push again: Home (English), Contact (English). 1 page uses this block: Big Banner. Remove it from this page on the live site, then push again: Home (English).")
-    expect(stop("restore", backupOf(...live))).toBe("Restore stopped. 2 pages in this backup use a block that its code does not have: Team. 1 page in this backup uses a block that its code does not have: Big Banner. Choose another backup.")
-    expect(stop("push", backupOf(...live, about, damaged))).toBe("Push stopped. 2 pages use this block: Team. Remove it from these pages on the live site, then push again: Home (English), Contact (English). 1 page uses this block: Big Banner. Remove it from this page on the live site, then push again: Home (English). A published version on the live site cannot be read: About (French). The live site was not changed.")
+    expect(stop("push", backupOf(...live))).toBe("Your site was not put online. 2 pages use this block: Team. Remove it from these pages on the live site, then run pnpm site:prod again: Home (English), Contact (English). 1 page uses this block: Big Banner. Remove it from this page on the live site, then run pnpm site:prod again: Home (English).")
+    expect(stop("restore", backupOf(...live))).toBe("Restore stopped. 2 pages in this backup use a block that its code does not have: Team. 1 page in this backup uses a block that its code does not have: Big Banner. Choose another version.")
+    expect(stop("push", backupOf(...live, about, damaged))).toBe("Your site was not put online. 2 pages use this block: Team. Remove it from these pages on the live site, then run pnpm site:prod again: Home (English), Contact (English). 1 page uses this block: Big Banner. Remove it from this page on the live site, then run pnpm site:prod again: Home (English). A published page on the live site cannot be read: About (French). The live site was not changed.")
   })
 
   test("only a version that cannot be read", () => {
     const live = backupOf(settings, about, damaged)
-    expect(stop("push", live)).toBe("Push stopped. A published version on the live site cannot be read: About (French). The live site was not changed.")
-    expect(stop("restore", live)).toBe("Restore stopped. A published version in this backup cannot be read: About (French). The site was not changed. Choose another backup.")
+    expect(stop("push", live)).toBe("Your site was not put online. A published page on the live site cannot be read: About (French). The live site was not changed.")
+    expect(stop("restore", live)).toBe("Restore stopped. A published page in this backup cannot be read: About (French). The site was not changed. Choose another version.")
   })
 
   test("many pages are all named", () => {
     const pages = Array.from({ length: 12 }, (_, i) => livePage(`p${i}`, "en", `Service ${i}`, ["team"]))
     const all = Array.from({ length: 12 }, (_, i) => `Service ${i} (English)`).join(", ")
-    expect(stop("push", backupOf(settings, ...pages))).toBe(`Push stopped. 12 pages use this block: Team. Remove it from these pages on the live site, then push again: ${all}.`)
+    expect(stop("push", backupOf(settings, ...pages))).toBe(`Your site was not put online. 12 pages use this block: Team. Remove it from these pages on the live site, then run pnpm site:prod again: ${all}.`)
   })
 })
 

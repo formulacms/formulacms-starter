@@ -120,6 +120,13 @@ test.each([
   }
 )
 
+test("list Publish during a restore of the site says that the page was not published", async () => {
+  mocks.publish.mockRejectedValue(new ConvexError({ code: "SITE_PAUSED" }))
+  const { result } = renderHook(() => usePageRowActions(), { wrapper })
+  await act(() => result.current.publish(target))
+  expect(mocks.error).toHaveBeenCalledWith(en.caughtErrors.sitePausedPublish)
+})
+
 test("Duplicate locks the whole page synchronously across languages and unlocks after refusal", async () => {
   const page = {
     _id: "source" as Id<"pages">,

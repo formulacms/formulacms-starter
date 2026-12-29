@@ -133,7 +133,7 @@ describe("durable Community owner access", () => {
       t.query(api.cms.owner.getOwnerEstablished, {})
     ).resolves.toEqual({ established: true })
     const session = await owner.query(api.cms.owner.getOwnerSession, {})
-    // Convex Auth tokens carry no email (ADR-0056); B1b adds the stored
+    // Convex Auth tokens carry no email (ADR-0056); the setup adds the stored
     // notification email. The fixture user has no name or username yet.
     expect(session).toEqual({
       ownerId,

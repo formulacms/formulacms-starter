@@ -58,7 +58,7 @@ export class SubscriptionCliProcessError extends Error {
 
 // The environment of a local tool run (Claude Code, Codex) and of its status
 // command: the environment of the terminal that started formulacms, without
-// the values formulacms loaded from the project's .env files (seat decision,
+// the values formulacms loaded from the project's .env files (decided
 // 2026-11-15). A key in .env.local is formulacms's, not the tool's: Claude Code
 // in `-p` mode always uses ANTHROPIC_API_KEY when present
 // (https://code.claude.com/docs/en/authentication), so passing it would bill it.

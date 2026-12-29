@@ -17,7 +17,7 @@ import { beforeAll, beforeEach, expect, it, vi } from "vitest"
 import type { ReactNode } from "react"
 import type { Editor } from "@tiptap/core"
 import { getFunctionName } from "convex/server"
-import type { Doc } from "@/convex/_generated/dataModel"
+import type { CurrentPage } from "@/convex/lib/pages/blockBodyContent"
 import type { Block } from "@/convex/lib/blocks"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import { render } from "@/test-utils/admin-i18n"
@@ -145,7 +145,7 @@ async function setup() {
   const props = {
     identity: parent,
     page: { pageType: "page" } as Extract<
-      Doc<"pages">,
+      CurrentPage,
       { pageType: "page" }
     >,
     config,

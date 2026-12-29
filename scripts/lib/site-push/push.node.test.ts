@@ -6,6 +6,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { buildPushPages } from "../../site-push-build"
+import { failureLine } from "./block-uses"
 import { backupOf, livePage } from "./block-uses.fixture"
 import { pushSite, pushBuildEnvironment, hasEarlierPush } from "./push"
 import { PushStore, RESTORE_PENDING, type PushRecord } from "./store"
@@ -77,7 +78,7 @@ beforeEach(async () => {
 })
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(fixture, { recursive: true, force: true }) })
 
-describe("site:push", () => {
+describe("site:prod", () => {
   test("runs checks, backs up, builds/pushes the backend, deploys prebuilt pages and records the result", async () => {
     await seed()
     const result = await push()
@@ -140,7 +141,7 @@ describe("site:push", () => {
 
   test("refuses a dirty tree before checks, backup or deployment", async () => {
     dirty = true
-    await expect(push()).rejects.toThrow("uncommitted changes")
+    await expect(push()).rejects.toThrow("not saved in Git yet")
     expect(calls.every((c) => c.command === "git")).toBe(true)
   })
 
@@ -149,7 +150,7 @@ describe("site:push", () => {
     await expect(push()).rejects.toThrow("Vercel project is missing")
     await writeFile(join(root, ".vercel/project.json"), '{"projectId":"prj_fixture"}')
     await rm(join(root, "convex/_generated"), { recursive: true })
-    await expect(push()).rejects.toThrow("bindings")
+    await expect(push()).rejects.toThrow("convex/_generated is not complete")
     expect(calls.every((c) => c.command === "git")).toBe(true)
   })
 
@@ -169,7 +170,7 @@ describe("site:push", () => {
     const store = await storeFor()
     const existing = await seed()
     await writeFile(store.recordsPath, JSON.stringify({ ...existing, vercelProjectId: "prj_other" }) + "\n")
-    await expect(push()).rejects.toThrow("does not match the push record")
+    await expect(push()).rejects.toThrow("does not match your saved versions")
     await writeFile(store.markerPath, "{}", { mode: 0o600 })
     await expect(push()).rejects.toThrow(RESTORE_PENDING)
     expect(calls.some((c) => c.args.includes("export"))).toBe(false)
@@ -177,7 +178,7 @@ describe("site:push", () => {
 
   test("the source repository cannot run the command", async () => {
     await writeFile(join(root, ".formulacms/place.json"), '{"format":1,"place":"mother"}')
-    await expect(push()).rejects.toThrow("never the source repository")
+    await expect(push()).rejects.toThrow("never in the source repository")
     expect(calls).toEqual([])
   })
 
@@ -187,7 +188,7 @@ describe("site:push", () => {
       await expect(push()).rejects.toThrow("failed")
       expect(calls.some((c) => c.command === "vercel" && c.args[0] !== "pull")).toBe(false)
       expect(lines.join("\n")).not.toContain("fixture secret")
-      expect(lines.join("\n")).not.toContain("re-push the previous")
+      expect(lines.join("\n")).not.toContain("Your site is online")
       const records = await (await storeFor()).readRecords()
       expect(records).toHaveLength(step === "deploy:backend" ? 1 : 0)
       if (step === "deploy:backend") expect(records[0].steps.backend).toBe("failed")
@@ -195,20 +196,47 @@ describe("site:push", () => {
     }
   )
 
+  test("a block that is not shown on the new pages stops before the backend and the pages change", async () => {
+    const fault = 'The block "price-list" on the page /en/prices is not shown, because it has an error.'
+    // Without the block the page build itself passes.
+    const build = buildPushPages(root, { NODE_ENV: "test", NEXT_PUBLIC_CONVEX_URL: backend.url, FORMULACMS_PUSH_BACKEND_URL: backend.url },
+      async (command) => ({ code: 0, stdout: "", ...(command === "vercel" ? { faults: [fault] } : {}) }))
+    await expect(build).rejects.toThrow(fault)
+  })
+
+  test.each([
+    { from: "the settings of the site", settings: "https://bakery.example", vercel: "https://old.example", shown: "https://bakery.example" },
+    { from: "the Vercel settings", settings: "", vercel: "https://my-site.vercel.app", shown: "https://my-site.vercel.app" },
+    { from: "the deployment, when no other is known", settings: "", vercel: "", shown: "https://fixture.vercel.app" },
+  ])("the last line gives the address for visitors: $from", async ({ settings, vercel, shown }) => {
+    tables = backupOf({ siteSettings: [{ siteUrl: settings }] })
+    if (vercel) await writeFile(join(root, ".vercel/.env.production.local"), `NEXT_PUBLIC_SITE_URL="${vercel}"\n`)
+    const { deploymentUrl } = await push()
+    expect(deploymentUrl).toBe("https://fixture.vercel.app")
+    expect(lines.at(-1)).toContain(`Your site is online: ${shown}. `)
+  })
+
   test("a page deployment failure records the backup and tells the owner to fix forward", async () => {
     await seed()
     fail = "deploy --prebuilt"
-    await expect(push()).rejects.toThrow("Page deployment failed")
+    const failure = await push().then(() => "", (error: unknown) => failureLine("Push", error))
+    expect(failure).toMatch(new RegExp(`^The backend of your site is updated, but the step that puts its pages online failed\\. Page deployment failed \\(exit 1\\)\\. Correct the problem, then run pnpm site:prod again\\. Or go back to the code of the version of .+ \\(number 1\\): run git checkout ${previousSha}, then pnpm site:prod\\.$`))
     const latest = (await (await storeFor()).readRecords()).at(-1)
     expect(latest?.steps).toMatchObject({ backend: "passed", pages: "failed" })
-    expect(lines.join("\n")).toContain(`Fix and push again, or re-push the previous commit ${previousSha}`)
-    expect(lines.join("\n")).not.toMatch(/restore/i)
+    expect(`${lines.join("\n")} ${failure}`).not.toMatch(/restore/i)
     expect(await readFile(latest!.backupPath, "utf8")).toBe("fixture backup")
+  })
+
+  test("pages that fail twice: the message names the version whose pages were online, not the failed one", async () => {
+    await seed()
+    await seed("push", { backend: "passed", pages: "failed" })
+    fail = "deploy --prebuilt"
+    await expect(push()).rejects.toThrow(/go back to the code of the version of .+ \(number 1\)/)
   })
 
   test("stops before the deploy while live pages use a block that the code no longer has, then goes on", async () => {
     tables = backupOf(livePage("home", "en", "Home", ["hero"]), livePage("about", "fr", "About", ["hero", "rich-text"]))
-    await expect(push()).rejects.toThrow(/^Push stopped\. 2 pages use this block: Hero\. Remove it from these pages on the live site, then push again: Home \(English\), About \(French\)\.$/)
+    await expect(push()).rejects.toThrow(/^Your site was not put online\. 2 pages use this block: Hero\. Remove it from these pages on the live site, then run pnpm site:prod again: Home \(English\), About \(French\)\.$/)
     expect(calls.some((c) => c.args[0] === "deploy:backend" || c.args[0] === "deploy")).toBe(false)
     expect((await (await storeFor()).readRecords()).at(-1)?.steps).toEqual({ checks: "passed", backup: "passed", backend: "not_run", pages: "not_run" })
     // The owner removed the block and published; the old versions stay in history.
@@ -223,18 +251,16 @@ describe("site:push", () => {
   })
 
   test("a refused push keeps the older backup, also when only one is kept", async () => {
-    await writeFile(join(root, "formulacms.push.json"), '{"keepBackups":1}')
+    await writeFile(join(root, "formulacms.versions.json"), '{"keepBackups":1}')
     const earlier = await push()
     tables = backupOf(livePage("home", "en", "Home", ["hero"]))
-    await expect(push()).rejects.toThrow("Push stopped.")
+    await expect(push()).rejects.toThrow("Your site was not put online.")
     expect(await readFile(earlier.backupPath, "utf8")).toBe("fixture backup")
   })
 
   test("a first-push page failure never invents an earlier commit", async () => {
     fail = "deploy --prebuilt"
-    await expect(push()).rejects.toThrow("Page deployment failed")
-    expect(lines.join("\n")).toContain("Fix and push again. There is no earlier recorded push.")
-    expect(lines.join("\n")).not.toContain("previous commit")
+    await expect(push()).rejects.toThrow("Page deployment failed (exit 1). Correct the problem, then run pnpm site:prod again. There is no earlier version to go back to.")
   })
 })
 
@@ -286,7 +312,7 @@ describe("the build wrapper", () => {
       ["vercel", "build", "--prod", "--yes"], ["git", "status", "--porcelain", "--untracked-files=all"],
     ])
     buildRunner.mockClear()
-    await expect(buildPushPages(root, { ...env, NEXT_PUBLIC_CONVEX_URL: "https://other.convex.cloud" }, buildRunner)).rejects.toThrow("not pushed")
+    await expect(buildPushPages(root, { ...env, NEXT_PUBLIC_CONVEX_URL: "https://other.convex.cloud" }, buildRunner)).rejects.toThrow("Nothing was put online.")
     expect(buildRunner).not.toHaveBeenCalled()
   })
 

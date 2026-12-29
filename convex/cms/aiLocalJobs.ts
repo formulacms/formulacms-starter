@@ -17,6 +17,7 @@
  * The runner must call in at least every `LEASE_MS`; a scheduled check turns a
  * silent runner into a stopped job, so a claimed unit always has a deadline.
  */
+import type { Block } from "../lib/blocks"
 import { ConvexError, v, type Infer } from "convex/values"
 import { internalMutation, mutation, query } from "../_generated/server"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
@@ -436,7 +437,7 @@ export const localSaveUnit = mutation({
     const unit = await claimedUnit(ctx, job, args.unitId, args.claimToken)
     if (!unit) return { kind: "refused" as const }
     let parseGaps: PageCreatorParseResult["parseGaps"] = []
-    let output: Unit["output"]
+    let output: Block | string
     try {
       // Page creator empty text becomes a named repair; every other job refuses it.
       if (args.text.length > MAX_UNIT_TEXT || (!(job.kind === "write" && job.outputContract === "page-creator") && !args.text.trim()))

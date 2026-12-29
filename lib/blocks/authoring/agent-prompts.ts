@@ -18,7 +18,7 @@ import { getBlockCatalog } from "@/lib/blocks/catalog"
 import { fixedSiteMode } from "@/lib/site-mode"
 import {
   DEFAULT_ACTION_LIST_PATH,
-  PRIMARY_LIST_AUTHORING_POLICY,
+  PRIMARY_LIST_RULE,
   primaryListTagExample,
   primaryScalarTagExample,
 } from "@/convex/lib/blocks/repeating"
@@ -43,11 +43,9 @@ Rules:
 - The generated type slug must not collide with any existing catalog type; if it would collide, add a snapshot-specific qualifier.
 - Classify every visible design property as content, structural intent, reference, or CSS.
 - Content, structural intent, and references can become fields. Pure styling stays in renderer/CSS.
-- ${PRIMARY_LIST_AUTHORING_POLICY} Keep block-owned content in the block by default; use relation() only when the referenced entity earns its own URL, propagating reuse, set semantics, or independent lifecycle.
-- Use only formulacms Field Primitives: text, rich-text, image, icon, link, relation, date, datetime, geopoint, embed, table, boolean, select, number, group, list, or the shared button ref.
+- ${PRIMARY_LIST_RULE} Keep the content in the block.
+- Use only formulacms Field Primitives: text, rich-text, image, icon, link, group, list, or the shared button ref.
 - A \`link\` field carries ONLY destination metadata — it has no visible text, and the renderer has NO way to display it on its own. So NEVER emit a bare \`link\` field for a piece of visible UI. A clickable thing in the design is either (a) a button, modeled with the shared button ref, or (b) linked copy, modeled as a \`text\` field for the words PLUS a sibling \`link\` field for the destination. A \`link\` with no companion text field is a modeling error: it hands the renderer an object it cannot render, and the block fails to compile. When in doubt for a small linked label (an announcement badge, an "inline" CTA), model it as plain \`text\`.
-- Relation fields must name existing page types only ("page"). Their aiHint must tell content agents to search and link existing pages, never fabricate targets.
-- Table decision rule: known/card-like columns belong in list(group); tables embedded in flowing prose belong in full rich text; editor-controlled rows and columns belong in table.
 - For text fields, set config.placeholder to readable sample copy from the snapshot so the first sample render is close to the design without high-fidelity custom CSS.
 - In BlockSpec JSON use exact primitive ids: "richText", never "rich-text". Rich text config uses a contract or profile and may include "placeholder"; never use { "inline": true } or an "as" attribute.
 - Model every field intended as a heading with contract "title" and an explicit heading role: "blockTitle" or "itemTitle". The value of heading.parent is the full path of a title field in this BlockSpec, starting with "primary." (for example "primary.title"; never the bare field name). Never infer the role from a field name.
@@ -57,7 +55,7 @@ Rules:
 - The BlockSpec block is consumed by deterministic local scaffolding code; do not put comments, trailing commas, or TypeScript syntax in it.
 - Do not claim files were written. The human/local agent applies code changes after review.
 
-When source markup (an HTML or JSX/TSX block) is provided, treat it as the structural source of truth above the screenshot: derive the field set from its repeating structures. A \`<dl>\`/\`<ul>\`/\`<ol>\` (or any repeated sibling block) of rows is a named \`primary\` list of a \`group\` — model one field per distinct child element per row (e.g. an icon + a term + a description become three fields on the item group). A single labelled region is a primary field. Do not flatten a repeated structure into numbered primary fields, and do not invent fields the markup does not show. Icons that vary per row are editorial: model each one as an \`icon\` field on the list item (one name from the system icon list), not as a \`select\` of icon names, copied SVG or an image.`
+When source markup (an HTML or JSX/TSX block) is provided, treat it as the structural source of truth above the screenshot: derive the field set from its repeating structures. A \`<dl>\`/\`<ul>\`/\`<ol>\` (or any repeated sibling block) of rows is a named \`primary\` list of a \`group\` — model one field per distinct child element per row (e.g. an icon + a term + a description become three fields on the item group). A single labelled region is a primary field. Except for items that differ as the output contract says, do not flatten a repeated structure into numbered primary fields, and do not invent fields the markup does not show. Icons that vary per row are editorial: model each one as an \`icon\` field on the list item (one name from the system icon list), not as a \`select\` of icon names, copied SVG or an image.`
 
 // Phase 2 of block authoring (ADR-0016). Given a snapshot + the just-generated
 // BlockSpec, this agent writes the JSX *body* of the renderer so the persisted
@@ -140,7 +138,7 @@ const DEFAULT_RENDERER_PARTS: RendererParts = {
   style: `- Use Tailwind v4 utility classes only. No inline \`style\` props except as a last resort for things Tailwind cannot express. Never add \`"use client"\`; split true interactions into child islands after human review.`,
   bind: `- Bind COLOR and TYPE to the SITE DESIGN SYSTEM tokens — never free-hand raw colors or pixel type sizes. Layout geometry is the deliberate exception (see the Layout-geometry rule below). Reproduce values you can confidently read from the design; when you cannot identify a color/font/size, fall back to the nearest design-system token. Prefer the design-system utilities over generic Tailwind ones:
   - Color: \`bg-brand\`, \`text-brand\`, \`bg-brand-foreground\`, \`bg-accent-brand\`, \`bg-surface\`, \`bg-surface-2\`, \`bg-surface-3\`, \`text-on-surface\`, \`text-on-surface-muted\`. The base shadcn roles (\`bg-background\`, \`text-foreground\`, \`text-muted-foreground\`, \`border\`, \`bg-card\`, \`bg-primary\`, \`text-primary\`) remain valid as fallbacks.
-  - Type: \`text-display\`, \`text-title\`, \`text-heading\`, \`text-lead\`, \`text-body\`, \`text-caption\` (each carries a fluid, mobile-first size + line-height). Use a role, not a pixel size like \`text-5xl\`.`,
+  - Type: \`text-display\`, \`text-title\`, \`text-heading\`, \`text-lead\`, \`text-body\`, \`text-caption\` (each carries a fluid, mobile-first size + line-height). Use a role, not a pixel size like \`text-5xl\`. A title field also gets \`font-public-heading\`, the heading font of the site.`,
   bodyCopy: `  - Body/intro copy: constrain the measure with \`max-w-prose-content\` (or the source's \`max-w-*\`) and use \`text-pretty\` for even wrapping. Carry the intent of source line-heights (\`text-base/7\`, \`text-lg/8\`) and \`tracking-tight\` into the matching token role + a \`tracking-*\` utility — do not drop them.`,
   dark: `- ${siteMode ? `The public site shows ${siteMode} only. ` : ""}Every block MUST read correctly in BOTH the site's light and dark themes. This is the WHY behind the color rules: design-system tokens (\`bg-surface\`, \`text-on-surface\`, \`text-brand\`, \`border\`) flip automatically with the theme, while raw palette utilities (\`bg-white\`, \`bg-gray-50\`, \`text-gray-900\`, \`text-slate-600\`) are frozen to one theme and go unreadable in the other. Bind color to tokens and both themes come for free; free-hand a palette color and you have shipped a block that is broken half the time.
 - Dark sections: scope the \`<section>\` with the \`dark\` class plus \`bg-surface\`/\`text-on-surface\`/\`text-on-surface-muted\` so the token layer flips to its dark values. NEVER hardcode \`bg-[#…]\`, \`text-white\`, or \`text-black\` for a dark section — let the tokens do it.`,
@@ -154,7 +152,7 @@ const DEFAULT_RENDERER_PARTS: RendererParts = {
       {primary.eyebrow && (
         <Text fields={fields} fieldPath="primary.eyebrow" ctx={ctx} as="p" className="text-caption font-medium uppercase tracking-widest text-on-surface-muted" />
       )}
-      <RichText fields={fields} fieldPath="primary.title" ctx={ctx} className="text-display font-black text-on-surface" />
+      <RichText fields={fields} fieldPath="primary.title" ctx={ctx} className="font-public-heading text-display font-black text-on-surface" />
       {!fields.isEmpty("primary.description") && (
         <RichText fields={fields} fieldPath="primary.description" ctx={ctx} className="max-w-prose-content text-lead text-on-surface-muted" />
       )}

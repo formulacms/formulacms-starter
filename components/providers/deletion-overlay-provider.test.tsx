@@ -117,7 +117,7 @@ describe("DeletionOverlayProvider", () => {
     expect(screen.queryByText("About us")).toBeNull()
   })
 
-  // Walk of pull request 396 (B1107, B1101, B1121): English titles, buttons and reasons in the French admin.
+  // Walk of pull request 396: English titles, buttons and reasons in the French admin.
   const pages = ["About us", "Offers", "Team", "Prices", "Contact", "Jobs"].map((title, index) => ({
     ...usage.pages[0],
     pageId: `p${index}` as Id<"pages">,

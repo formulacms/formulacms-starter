@@ -634,7 +634,7 @@ describe("Settings › AI local tools on localhost", () => {
     await waitFor(() => expect(screen.getByTestId("ai-saved")).toHaveTextContent("Saved"))
   })
 
-  // B309: fails only on GitHub CI since b8f9669a (the switch never applies under CI=true); skipped there by owner order 2026-11-28; un-skip when fixed.
+  // Fails only on GitHub CI since b8f9669a (the switch never applies under CI=true); skipped there by owner order 2026-11-28; un-skip when fixed.
   test.skipIf(process.env.CI === "true")("Help saved on Claude Code: model list, and back to its API service", async () => {
     await local(localTools("plan", "plan", { help: { engine: "claude", model: "claude-sonnet-5-5", effort: "high" } }))
     expect(screen.getByTestId("assistant-status-help")).toHaveTextContent("Active")
@@ -766,7 +766,7 @@ describe("Settings › AI local tools on localhost", () => {
     expect(model("help")).toBeEnabled()
     fireEvent.click(model("help"))
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /^Opus 5\.5/ }))
-    // Until Save the card says Unsaved (coordinator, 2026-11-26).
+    // Until Save the card says Unsaved.
     expect(screen.getByTestId("assistant-status-help")).toHaveTextContent("Unsaved")
     expect(screen.getByTestId("ai-unsaved")).toHaveTextContent("Unsaved changes")
     expect(mocks.saveLocal).not.toHaveBeenCalled()

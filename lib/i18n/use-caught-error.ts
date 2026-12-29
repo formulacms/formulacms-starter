@@ -17,7 +17,7 @@ export function useCaughtError() {
   const blockMessages = useTranslations()
   const locale = useLocale()
   const settings = useTranslations("settings.aiScreen")
-  return (error: unknown, fallback: string, includeUnknownCode = false) => {
+  return (error: unknown, fallback: string, includeUnknownCode = false, publishing = false) => {
     const blockProblem = blockWriteProblem(error)
     if (blockProblem)
       return blockWriteMessage(
@@ -34,6 +34,6 @@ export function useCaughtError() {
           ? settings(assistantTitleKey(recovery.assistant))
           : "",
       })
-    return caughtErrorMessage(error, t, fallback, includeUnknownCode)
+    return caughtErrorMessage(error, t, fallback, includeUnknownCode, publishing)
   }
 }

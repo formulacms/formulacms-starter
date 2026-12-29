@@ -401,7 +401,7 @@ describe("published descendant admission", () => {
     }
   })
 
-  test("realistic B281 taken destination rolls back all parent publication data, then repaired Publish succeeds", async () => {
+  test("a realistic taken destination rolls back all parent publication data, then repaired Publish succeeds", async () => {
     const f = await fixture(),
       root = await f.create("a")
     await f.publish(root)

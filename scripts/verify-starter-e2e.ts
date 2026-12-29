@@ -164,11 +164,11 @@ async function runOnboarding(page: Page) {
     .getByLabel(setup.fields.siteDescription)
     .fill("Automated starter verification site.")
   // Setup is one atomic bootstrap: it saves the one site language, creates a
-  // published empty home (B52) and marks setup complete. Email and AI live in Settings.
+  // published empty home and marks setup complete. Email and AI live in Settings.
   await page.getByRole("button", { name: setup.actions.finishSetup }).click()
   await page.waitForURL(/\/admin(?:\/)?$/, { timeout: 20_000 })
 
-  // Setup publishes the empty home (B52), which invites the owner to add blocks.
+  // Setup publishes the empty home, which invites the owner to add blocks.
   await page.goto(url("/"))
   await waitForSettled(page)
   const publicMessages = getPublicMessages(await pageLocale(page))

@@ -29,7 +29,7 @@ import { BlockTweakInspector, VisualTweakSaveBar } from "./block-tweak-inspector
 import { VisualTweakProvider, useVisualTweak } from "./visual-tweak-store"
 import { BLOCK_REAPPLY_EVENT, type TargetInfo } from "./block-preview"
 
-/** B580 is a browser fault, so the press helper acts like one. A press
+/** The lost first click is a browser fault, so the press helper acts like one. A press
  *  that starts on a disabled button sends no click, even when the mouse-down
  *  itself enables the button (the blur commits the typed value). */
 function press(button: HTMLElement) {
@@ -68,7 +68,7 @@ function Count() {
 
 function simulatorMessages(locale: string): SimMessages {
   const { accessibility, blocks, caughtErrors } = locale === "fr" ? frenchMessages : englishMessages
-  return { accessibility, blocks: { design: blocks.design, corners: blocks.corners, colours: blocks.colours, typography: blocks.typography }, caughtErrors }
+  return { accessibility, blocks: { design: blocks.design, corners: blocks.corners, colours: blocks.colours, typography: blocks.typography, parts: blocks.parts }, caughtErrors }
 }
 
 function tree(current: TargetInfo, view: "desktop" | "tablet" | "mobile" = "desktop", locale = "en") {
@@ -115,7 +115,7 @@ beforeEach(() => {
   })
 })
 
-describe("B580: the first click on Save saves a typed value", () => {
+describe("the first click on Save saves a typed value", () => {
   test.each([
     { label: "padding top", utility: "pt-5" },
     { label: "margin top", utility: "mt-5" },
@@ -149,7 +149,7 @@ describe("B580: the first click on Save saves a typed value", () => {
     { label: "padding top", px: 0 },
     { label: "margin top", px: 24 },
     { label: "margin top", px: 0 },
-  ])("B880: $label showing $px: a typed 'abc' puts $px back and saves nothing", ({ label, px }) => {
+  ])("$label showing $px: a typed 'abc' puts $px back and saves nothing", ({ label, px }) => {
     render(tree({
       ...target,
       metrics: {

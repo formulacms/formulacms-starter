@@ -92,7 +92,7 @@ describe("chosen heading level survives storage", () => {
     expect(published.snapshotId).toBeTruthy()
   })
 
-  test("B1039 a contact form counts in the H1 warning only while its module is on", blockProfile(["rich-text", "contact-form"]), async () => {
+  test("a contact form counts in the H1 warning only while its module is on", blockProfile(["rich-text", "contact-form"]), async () => {
     const { t, owner, pageId } = await fixture()
     const rich = createSampleBlock("rich-text"), form = createSampleBlock("contact-form")
     await owner.mutation(api.cms.publication.saveLocaleDraft, {

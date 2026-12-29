@@ -1,5 +1,5 @@
 /**
- * Span-preserving CSS structural scanner (Plan 033 Phase 0, ADR-0046).
+ * Span-preserving CSS structural scanner (ADR-0046).
  *
  * The design-system workspace must be able to say "this exact declaration, in
  * this cascade layer, under this selector, in this register and mode, at these
@@ -12,8 +12,7 @@
  * cannot classify becomes an opaque `raw` node rather than disappearing. The
  * invariant the tests enforce is total coverage — every non-whitespace byte of
  * the source belongs to exactly one node — which is what makes byte-for-byte
- * preservation of unknown owner syntax provable rather than assumed
- * (Plan 033 stop condition #2).
+ * preservation of unknown owner syntax provable rather than assumed.
  *
  * It is deliberately NOT a CSS engine: no specificity, no cascade resolution,
  * no value parsing beyond `var()` references. It also carries no dependency —

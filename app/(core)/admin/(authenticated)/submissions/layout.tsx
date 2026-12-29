@@ -6,6 +6,6 @@ export default async function InboxLayout({ children }: { children: ReactNode })
   const t = await getTranslations("submissionsRoute")
   const common = await getTranslations("inventory.redirects")
   return <OptionalModuleRoute moduleId="inbox" title={t("title")} offNotice={t("offNotice")}
-    errorText={common("loadFailed")} errorDescription={common("loadFailedDescription")}
+    errorText={t("loadFailed")} errorDescription={t("loadFailedDescription")}
     retryLabel={common("retry")} needsSetup="render">{children}</OptionalModuleRoute>
 }

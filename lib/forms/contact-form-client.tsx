@@ -5,10 +5,18 @@ import { buttonVariants, Card, CardContent, CardHeader } from "@/lib/site/parts.
 import { cn } from "@/lib/utils"
 import { submitContactAction, type ContactFormState } from "@/app/(public)/[locale]/_actions/contact"
 import { CONTACT_FIELDS, CONTACT_LIMITS, contactPayloadSchema, contactRefusalText, contactFieldErrorText, contactErrorCountText,
-  type ContactFieldKey, type ContactFormCopy } from "./contact"
+  type ContactFieldKey, type ContactFormCopy, type ContactValues } from "./contact"
 
 const INITIAL_STATE: ContactFormState = { status: "idle" }
 export type { ContactFormCopy } from "./contact"
+
+/**
+ * When the call itself fails (no connection, or a deployment after this page was opened), React would take the form away
+ * with the text in it. The server gets the action as it is: its address makes the form work without JavaScript.
+ */
+const sendContact: typeof submitContactAction = typeof window === "undefined" ? submitContactAction : (state, formData) =>
+  submitContactAction(state, formData).catch(() =>
+    ({ status: "error", kind: "network", message: "", values: Object.fromEntries(formData) as ContactValues }))
 
 // The server's refused fields (no-JavaScript POST, or input the browser
 // accepts but Zod refuses); shown only when the client found none.
@@ -43,7 +51,7 @@ export function ContactFormClient({ locale, copy, slots, thankYouMessage, headin
   // keys the returned state "p" + permalink. The page that answers the POST
   // must ask for the same key, so the served copy and every later render use
   // this one server-computed address (react/react#27372).
-  const [state, formAction, pending] = useActionState(submitContactAction, INITIAL_STATE, `${publicPath}#${blockKey}`)
+  const [state, formAction, pending] = useActionState(sendContact, INITIAL_STATE, `${publicPath}#${blockKey}`)
   const [invalidFields, setInvalidFields] = useState<ContactFieldKey[]>([])
   const [corrections, setCorrections] = useState<{ state: ContactFormState; send: ContactFieldKey[]; fields: Partial<Record<ContactFieldKey, boolean>> } | null>(null)
   const watchedFields = useRef(new Set<ContactFieldKey>())

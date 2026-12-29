@@ -11,7 +11,7 @@ import { group, image, link, list, text } from "./lib/blocks/primitives"
 const modules = import.meta.glob("./**/*.ts")
 
 /**
- * Plan 029 C10 — descriptor-image walker in `collectMediaReferences`.
+ * Descriptor-image walker in `collectMediaReferences`.
  *
  * A descriptor-level `image()` field is a non-card, non-block image source.
  * The walker must emit a `descriptor-image` reference row for it, or the media

@@ -5,7 +5,7 @@ import { catchError, type ErrorInfo } from "next/error"
 import { useTranslations } from "next-intl"
 import { useRouter } from "next/navigation"
 
-// Keyboard focus after "Try again" (WCAG 2.2 SC 2.4.3, B162 fix round 5).
+// Keyboard focus after "Try again" (WCAG 2.2 SC 2.4.3).
 // While a read runs again, useResilientQuery keeps its error, so this element
 // and its button stay and keep focus; a failure moves nothing. Only content
 // removes it: when its button had focus, the nearest parent left in the

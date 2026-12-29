@@ -31,7 +31,7 @@ export function summarizeLocaleContent(
     blocks?: Block[]
     /**
      * Descriptor localized field values (author roleTitle/bio, future
-     * faq/testimonial content). Plan 029 C9a: without this the transfer
+     * faq/testimonial content). Without this the transfer
      * popover reported "empty" for a locale whose only content was in
      * descriptor-generic fields, so the picker's `hasAny/hasTranslatable`
      * indicator misled the copy/translate UX. Optional so existing
@@ -41,7 +41,7 @@ export function summarizeLocaleContent(
   },
   localizedFieldDefs?: Record<string, Primitive>
 ): LocaleContentSummary {
-  // Plan 029 C9a — collapse hasAny + hasTranslatable into one walk so the
+  // Collapse hasAny + hasTranslatable into one walk so the
   // two filters stay in lockstep. Advisor-flagged bug on the v1 shape:
   // `hasTranslatable` inspected only top-level text/richText leaves while
   // `collectTranslatableLeaves` walks recursively via `walkFieldMap` — a

@@ -1,6 +1,6 @@
 /**
- * The opt-in `dom` block a reference contract may declare (block-fidelity plan
- * §5 D2). Where the pixel comparison answers "does this look like the design",
+ * The opt-in `dom` block a reference contract may declare.
+ * Where the pixel comparison answers "does this look like the design",
  * these answer "does this still have the shape the design was accepted for" —
  * a two-line headline is still two lines, a staggered column still starts where
  * it was meant to, a 3/7 split is still 3/7.
@@ -13,8 +13,7 @@
  *    confidence is worse than no contract, so it is a defect instead.
  * 2. **Declared, not global.** Tolerances live on the declaration that needs
  *    them. A composition with a deliberate stagger states its expected offset;
- *    it never gets accommodated by loosening a shared threshold (plan §5 D2
- *    rule 7).
+ *    it never gets accommodated by loosening a shared threshold.
  *
  * Authored shapes leave the defaults out; the validated shapes returned to
  * callers have every default resolved, so the evaluator only ever sees numbers.
@@ -30,7 +29,7 @@ export type DomAnchorEdge = (typeof DOM_ANCHOR_EDGES)[number]
  * default separates lines without splitting one.
  */
 export const DEFAULT_LINE_GROUP_TOLERANCE = 4
-/** Plan §5 D2 rule 6: an anchor relation means equality unless it says otherwise. */
+/** An anchor relation means equality unless it says otherwise. */
 export const DEFAULT_ANCHOR_EXPECTED_DELTA = 0
 export const DEFAULT_ANCHOR_TOLERANCE = 1
 

@@ -22,7 +22,7 @@ export default function NotFound() {
         404
       </span>
 
-      <h1 id="not-found-heading" className="text-title text-on-surface">
+      <h1 id="not-found-heading" className="font-public-heading text-title text-on-surface">
         {messages.notFound.title}
       </h1>
 

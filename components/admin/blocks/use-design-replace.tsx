@@ -28,8 +28,7 @@ import {
 import type { BlockReferenceVariant } from "@/lib/blocks/authoring/reference"
 
 /**
- * The shared "replace a block's design" interaction (block-fidelity plan §5 B2,
- * "Interactive semantics"). Both replace surfaces use it so the width question
+ * The shared "replace a block's design" interaction. Both replace surfaces use it so the width question
  * is asked identically and neither can save a design without one.
  *
  * Nothing is uploaded until the width is answered: the file is held in the

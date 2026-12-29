@@ -4801,7 +4801,7 @@ describe("F09c F1 readiness and bounded activation", () => {
     ).toMatchObject({ target: "settings", pathCount: 3, tagCount: 3 })
   })
 
-  test("B52 a fresh site's published Home follows correction preparation and stays public", async () => {
+  test("a fresh site's published Home follows correction preparation and stays public", async () => {
     const t = app()
     const owner = t.withIdentity(OWNER)
     const homeId = await bootstrap(t, owner)

@@ -8,6 +8,7 @@ import { caughtErrorMessage } from "./caught-error"
 
 const codeKeys = {
   SITE_TIMEZONE_REQUIRED: "siteTimezoneRequired",
+  SITE_PAUSED: "sitePaused",
   PAGE_LOCALE_DRAFT_REQUIRED: "pageLocaleDraftRequired",
   PAGE_NOT_FOUND: "pageCopySourceMissing",
   PAGE_PUBLICATION_LIFECYCLE_STALE: "pageCopyLifecycleStale",
@@ -63,6 +64,7 @@ const codeKeys = {
   REDIRECT_SOURCE_RESERVED: "redirectSourceReserved",
   REDIRECT_SOURCE_INVALID: "redirectSourceInvalid",
   MENU_TARGET_UNAVAILABLE: "menuTargetUnavailable",
+  MENU_CHANGED: "menuChanged",
   REDIRECT_CHAIN_TOO_LONG: "redirectChainTooLong",
   PILOT_PAGE_LIMIT: "pilotPageLimit",
   SITE_DESCRIPTION_LOCALE_NOT_ENABLED: "siteDescriptionLocaleNotEnabled",
@@ -218,4 +220,18 @@ it.each([["en", en], ["fr", fr]] as const)("removed model copy is localized in %
 it.each([["en", en], ["fr", fr]] as const)("local removed-model refusal stays localized after serialization in %s", (locale, messages) => {
   const t = createTranslator({ locale, messages, namespace: "caughtErrors" })
   expect(caughtErrorMessage(new ConvexError("AI_MODEL_NO_LONGER_AVAILABLE"), t, "fallback")).toBe(messages.caughtErrors.aiModelUnavailable)
+})
+
+it.each([["en", en, "This page is out of date. Reload it to continue."],
+  ["fr", fr, "Cette page n’est plus à jour. Rechargez-la pour continuer."]] as const)(
+  "a refused Save from a page that is out of date says what to do in %s", (locale, messages, expected) => {
+  const t = createTranslator({ locale, messages, namespace: "caughtErrors" })
+  expect(caughtErrorMessage(new ConvexError({ code: "BLOCK_FIELDS_CHANGED", blockType: "event", field: "days.subTitle" }), t, "fallback")).toBe(expected)
+})
+
+it.each([["en", en, "This version was not restored. The field \"Day\" of the block \"Event\" has no choice \"Tuesday\" now. Put the choice back in the code of the block, then restore the version again."],
+  ["fr", fr, "Cette version n’a pas été restaurée. Le champ « Day » du bloc « Event » n’a plus le choix « Tuesday ». Remettez ce choix dans le code du bloc, puis restaurez de nouveau la version."]] as const)(
+  "a refused Restore names the block, the field and the choice in %s", (locale, messages, expected) => {
+  const t = createTranslator({ locale, messages, namespace: "caughtErrors" })
+  expect(caughtErrorMessage(new ConvexError({ code: "RESTORE_CHOICE_GONE", blockType: "event", field: "shifts.day", choice: "Tuesday" }), t, "fallback")).toBe(expected)
 })

@@ -14,7 +14,7 @@ export function runtimeProviderKey(provider: ApiProvider): string | undefined {
   return env[AI_PROVIDER_ENV[provider]]?.trim() || undefined
 }
 
-/** The coordinator declares this optional field in convex.config.ts. Keeping
+/** convex.config.ts declares this optional field. Keeping
  * the explicit value here also supports generated types from the base commit. */
 export function providerUrlOverride(): string | undefined {
   return (env as typeof env & { AI_PROVIDER_BASE_URL_OVERRIDE?: string }).AI_PROVIDER_BASE_URL_OVERRIDE

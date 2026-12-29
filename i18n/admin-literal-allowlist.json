@@ -250,11 +250,15 @@
     "components/admin/trash-list.tsx",
     "components/admin/use-phone-viewport.ts",
     "components/admin/use-resilient-query.ts",
+    "components/admin/version-notice.tsx",
     "components/admin/visual-editing-types.ts",
     "components/auth/password-field.tsx",
     "components/blocks/_shared/default-block-body.tsx",
     "components/blocks/_shared/page-heading-host.tsx",
+    "components/blocks/block-boundary.tsx",
+    "components/blocks/block-failed.tsx",
     "components/blocks/block-list.tsx",
+    "components/blocks/block-place.server.tsx",
     "components/blocks/block-registry.tsx",
     "components/blocks/block-sim-registry.tsx",
     "components/blocks/brand-icons.tsx",
@@ -302,7 +306,7 @@
   "entries": [
     {
       "literal": "publish-blockers",
-      "reason": "Stable Sonner identity prefix required by B262; used only as toast options.id, never visible interface copy.",
+      "reason": "Stable Sonner identity prefix, so that a second click replaces the message; used only as toast options.id, never visible interface copy.",
       "categories": ["helper-return-label"],
       "paths": ["components/admin/pages-list-row-actions.ts"]
     },

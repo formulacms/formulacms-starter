@@ -1,13 +1,17 @@
-import { createElement } from "react"
+import { createElement, Fragment } from "react"
+import { useQuery } from "convex/react"
+import { makeFunctionReference } from "convex/server"
 import { describe, expect, test } from "vitest"
 import { group, list, REGISTERED_BLOCK_TYPES, text, richText, type Block } from "@/convex/lib/blocks"
 import { bindBlockFields, RichText, Text } from "@/components/block-kit"
 import type { BlockRenderContext } from "@/lib/blocks/links"
+import { useLiveData } from "@/lib/site/live-data"
 import { COVERAGE_EXCLUSIONS } from "./field-coverage"
 import { coverageReport } from "./coverage-report"
 import {
   checkBlockFieldCoverage,
   checkPresentationCoverage,
+  verifyPreviewHosts,
 } from "./verify-coverage"
 
 // Synthetic owner block: the build step must hold for blocks an owner writes,
@@ -24,6 +28,7 @@ const entry = {
   presentation: "default",
   rendererSource: "components/blocks/owner-steps.tsx",
 }
+const seatsOf = makeFunctionReference<"query", Record<string, never>, number>("bookings:seatsOf")
 const renderer = (
   options: {
     skipEyebrow?: boolean
@@ -181,4 +186,17 @@ describe("block field coverage in pnpm build", () => {
     for (const outcome of outcomes)
       expect([outcome.type, outcome.outcome]).toEqual([outcome.type, "passed"])
   })
+})
+
+// `pnpm build` draws every block without a backend: a part that reads the
+// table of the owner must not stop it.
+test.each([
+  ["useLiveData", (query: typeof seatsOf) => useLiveData(query, {}, 12)],
+  ["a direct useQuery", (query: typeof seatsOf) => useQuery(query, {})],
+] as const)("the build check passes a block with a part that reads live data (%s)", (_name, read) => {
+  const Seats = () => createElement("p", null, `Seats: ${read(seatsOf) ?? "…"}`)
+  const draw = (block: Block, ctx: BlockRenderContext) =>
+    createElement(Fragment, null, renderer()(block, ctx), createElement(Seats))
+  expect(checkPresentationCoverage(entry, def, draw)).toMatchObject({ outcome: "passed" })
+  expect(verifyPreviewHosts("owner-steps", { id: "a", type: "owner-steps", enabled: true, primary: {}, items: [] } as never, { hosts: [] }, draw)).toEqual([])
 })

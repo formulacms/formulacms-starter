@@ -371,7 +371,7 @@ async function handleProxy(
         locale: currentLocale,
         languageVersion: config.languageVersion,
       })
-      // B77: even a stale backend response cannot send a manual Location
+      // Even a stale backend response cannot send a manual Location
       // outside this origin. Absolute destinations are never manual rules.
       if (hit && hit.destination.startsWith("/") && safeHref(hit.destination)) {
         const target = new URL(hit.destination, request.url)
@@ -392,7 +392,7 @@ async function handleProxy(
         }
         return setupStatusUnavailableResponse(pathname)
       }
-      // Contained Redirects participation (recovery design B3, RG8): serve this
+      // Contained Redirects participation: serve this
       // request through normal routing rather than a 5xx, and signal the
       // failure so an error is never indistinguishable from "no matching rule".
       // A disabled module is not a failure: `resolve` returns null instead.

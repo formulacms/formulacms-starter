@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
+import { storedBlockValidator } from "./lib/blocks"
 import schema from "./schema"
+import { siteTables } from "./lib/siteTables.generated"
 import {
   PAGE_KEYED_TABLES,
   PAGE_STRING_KEYED,
@@ -268,9 +270,12 @@ afterEach(() => {
 describe("schema closure", () => {
   test("every table with a Page id is classified in the purge module", () => {
     const found = new Map<string, string[]>()
+    const openBlock = JSON.stringify((storedBlockValidator as unknown as { json: unknown }).json)
     const walk = (node: unknown, path: string, table: string) => {
       if (!node || typeof node !== "object") return
       const json = node as Record<string, unknown>
+      // The fields of a stored block are open: they can hold an id of any table.
+      if (JSON.stringify(json) === openBlock) { found.set(table, [...(found.get(table) ?? []), path]); return }
       if (json.type === "id" && json.tableName === "pages") {
         found.set(table, [...(found.get(table) ?? []), path])
         return
@@ -279,6 +284,8 @@ describe("schema closure", () => {
         walk(child, `${path}.${key}`, table)
     }
     for (const [name, table] of Object.entries(schema.tables)) {
+      // A table of the site owner: formulacms does not purge it.
+      if (name in siteTables) continue
       walk(
         (table as unknown as { validator: { json: unknown } }).validator.json,
         name,
@@ -1097,7 +1104,7 @@ describe("stale closure and failures", () => {
     await expect(
       f.owner.mutation(api.cms.menus.restore, { id: menuId })
     ).rejects.toThrow("PAGE_PURGE_IN_PROGRESS")
-    // B24 must not strip the purging target and accidentally restore the menu.
+    // The clean-up of menus must not strip the purging target and accidentally restore the menu.
     expect(await f.t.run((ctx) => ctx.db.get("menus", menuId))).toEqual(before)
   })
 

@@ -1,7 +1,7 @@
 import type { InstalledBlock } from "@/convex/lib/blocks"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 // The query-scoped renderer imports and registry below are GENERATED from
-// lib/blocks/blocks.manifest.json by `pnpm blocks:sync` (Plan 032 Phase 1).
+// lib/blocks/blocks.manifest.json by `pnpm blocks:sync`.
 // @block-codegen:block-sim-renderer-imports:start
 import { ContactForm as ContactFormRenderer } from "@/components/blocks/contact-form?tweak-loc"
 import { Hero as HeroRenderer } from "@/components/blocks/hero?tweak-loc"

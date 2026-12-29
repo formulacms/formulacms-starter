@@ -50,7 +50,9 @@ const eslintConfig = defineConfig([
     languageOptions: {
       parser: tseslint.parser,
       parserOptions: {
-        projectService: true,
+        // One set of types for all of convex/. With projectService, a site loads its
+        // types a second time for the test files, and 2 GB of memory is not enough.
+        project: "./tsconfig.lint.json",
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -139,7 +141,7 @@ const eslintConfig = defineConfig([
     },
   },
   {
-    // migrate after its unit merges (B150)
+    // To migrate later.
     files: [
       "components/admin/ai-settings-screen.tsx",
       "components/admin/block-builder.tsx",
@@ -167,6 +169,8 @@ const eslintConfig = defineConfig([
   globalIgnores([
     "app/(sim)/block-sim/from-code/preview.jsx",
     ".formulacms/local/**",
+    // The build that `pnpm site:prod` leaves on this computer.
+    ".vercel/**",
     // Default ignores of eslint-config-next:
     ".next/**",
     "out/**",
@@ -179,7 +183,7 @@ const eslintConfig = defineConfig([
     ".handoffs/**",
     // Parked example blocks (A2): kept for restore, never linted.
     "parked/**",
-    // Plan 033 Phase 0 fixture checkouts are inert *source under test*, not
+    // The fixture checkouts are inert *source under test*, not
     // repository source: the legacy and mixed ones deliberately contain the
     // styling systems this repository forbids.
     "lib/design-system/__fixtures__/**",

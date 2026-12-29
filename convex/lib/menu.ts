@@ -57,7 +57,7 @@ export const MENU_ICON_NAMES = [
 
 export type MenuIconName = (typeof MENU_ICON_NAMES)[number]
 
-// ---- canonical static panel model (Plan 035 C3) ---------------------------
+// ---- canonical static panel model ---------------------------
 
 export const l10nValidator = v.record(v.string(), v.string())
 export type L10n = Infer<typeof l10nValidator>

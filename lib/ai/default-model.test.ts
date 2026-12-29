@@ -20,13 +20,13 @@ test("Claude and Anthropic: Sonnet for the middle tier, Haiku for the cheapest, 
 test("Codex and OpenAI: Sol for the middle tier, Luna for the cheapest; the lowest effort at or above Low", () => {
   const rows = [row("sol61", "GPT-6.1 Sol"), row("sol62", "GPT-6.2 Sol", { efforts: ["minimal", "low", "high"] }), row("luna", "GPT-6 Luna"), row("terra", "GPT-6.1 Terra")]
   for (const provider of ["codex", "openai"]) {
-    // Review 10 (seat): the lowest declared effort at or above Low.
+    // The lowest declared effort at or above Low.
     expect(defaultModelFor(provider, "middle", rows)).toMatchObject({ choice: { model: "sol62" }, effort: "low" })
     expect(defaultModelFor(provider, "cheapest", rows)).toMatchObject({ choice: { model: "luna" }, effort: "low" })
   }
 })
 
-// Seat decision (2026-11-26): "lowest" is the lowest DECLARED effort. A Claude
+// "Lowest" is the lowest DECLARED effort. A Claude
 // model without declared efforts (Effort hidden) keeps the fallback it gets
 // when the owner picks it: the provider default, else Medium, else the first.
 test("a model without declared efforts keeps the fallback effort, not the lowest", () => {
@@ -36,7 +36,7 @@ test("a model without declared efforts keeps the fallback effort, not the lowest
   expect(defaultModelFor("claude", "middle", [row("s55", "Sonnet 5.5", { effortsDeclared: false, efforts: ["low", "high"] })])).toMatchObject({ effort: "low" })
 })
 
-// Review 10 (seat): "mid tier low", "cheapest low". Below Low only when the
+// Owner: "mid tier low", "cheapest low". Below Low only when the
 // model declares nothing at or above it; None only when it is the only one.
 test("the effort is the lowest at or above Low, else the lowest other than None, else None", () => {
   const effortOf = (efforts: string[]) => defaultModelFor("anthropic", "middle", [row("s", "Sonnet 6", { efforts })])?.effort
@@ -71,7 +71,7 @@ test("OpenRouter: equal prices pick the newest, then the model id", () => {
   expect(defaultModelFor("openrouter", "cheapest", rows)?.choice.model).toBe("new")
 })
 
-// Seat guards (2026-11-26): OpenRouter candidates come from the card's own menu
+// Guards: OpenRouter candidates come from the card's own menu
 // (the assistant's capability rule, then the picker's text and image filter),
 // and never a ":free" variant, a zero price or a missing price.
 const NOW = Date.UTC(2026, 10, 26)

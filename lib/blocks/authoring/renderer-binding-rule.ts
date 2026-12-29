@@ -752,6 +752,9 @@ function analyzeRendererBindings(
     return !!form && (!form.index || (!!row && lookup(form.index.text, form.index)?.index?.callback === row)) &&
       (!form.block || origin(form.block) === "")
   }
+  /** The id of a chosen page is no text: a part of the site owner reads its own data with it. */
+  const notPageId = (path: string) =>
+    !inventory.some((field) => field.kind === "relation" && path === `${field.path}.pageId`)
   const holdsLinks = (tag: string) => containers.has(tag) || tag === "details"
   const stringProp = (host: ts.JsxOpeningLikeElement, name: string) => {
     const value = attribute(host, name)?.initializer
@@ -1179,9 +1182,9 @@ function analyzeRendererBindings(
     ContactFormClient: ["locale", "copy", "slots", "thankYouMessage", "heading", "preview", "labelledBy", "publicPath", "blockKey", "statusOnly"],
   }
   // The icon's place is the block's own design, written in its code as one of
-  // these string literals (owner D12/D13, seat S5). Left and right also fix
-  // the order inside the line: the icon sits before (left) or after (right)
-  // the text of the same parent element. `pasted` keeps the pasted place.
+  // these string literals. Left and right also fix the order inside the line:
+  // the icon sits before (left) or after (right) the text of the same parent
+  // element. `pasted` keeps the pasted place.
   const ICON_PLACES = ["left", "right", "tile", "pasted"]
   const textHostIn = (node: ts.Node): boolean => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -1432,7 +1435,7 @@ function analyzeRendererBindings(
           native
             ? expression && !literal(expression) && !structural.test(name) && !partProp(attr)
             : siteComponent
-              ? expression && !structural.test(name) && outputProvenance(expression).length
+              ? expression && !structural.test(name) && outputProvenance(expression).some(notPageId)
               : component &&
                 !structural.test(name) &&
                 (!props[component]?.includes(name) || invalidFrame)
@@ -1539,7 +1542,7 @@ function analyzeRendererBindings(
           const navigation = node.tagName.getText(file) === "a" && navProps.includes(name)
           if (
             expr &&
-            (navigation ? !link && !literal(expr) : provenance(expr).length) &&
+            (navigation ? !link && !literal(expr) : provenance(expr).some(notPageId)) &&
             !/^(key|aria-|className)/.test(name) && !partProp(attr)
           )
             fail(

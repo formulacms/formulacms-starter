@@ -1,8 +1,10 @@
 import { ConvexError } from "convex/values"
+import { humanize } from "@/lib/humanize"
 
 // Only stable, explicitly allowed codes can select owner-visible copy.
 const ERROR_KEYS = {
   SITE_TIMEZONE_REQUIRED: "siteTimezoneRequired",
+  SITE_PAUSED: "sitePaused",
   AI_JOB_REQUIRED_FIELDS_MISSING: "aiJobRequiredFieldsMissing",
   MODEL_UNAVAILABLE: "aiModelUnavailable",
   BLOCK_TYPE_ARCHIVED: "aiBlockArchived",
@@ -39,6 +41,7 @@ const ERROR_KEYS = {
   TITLE_HTML_REQUIRES_EDITOR_ADOPTION: "copyTitleAdoptionRequired",
   PUBLISHED_SNAPSHOT_PAYLOAD_TOO_LARGE: "copySnapshotTooLarge",
 
+  BLOCK_FIELDS_CHANGED: "blockFieldsChanged",
   SLUG_TAKEN: "slugTaken",
   PAGE_ADDRESS_LOOKUP_LIMIT: "pageAddressLookupLimit",
   PAGE_COPY_LIMIT: "pageCopyLimit",
@@ -63,6 +66,7 @@ const ERROR_KEYS = {
   REDIRECT_SOURCE_RESERVED: "redirectSourceReserved",
   REDIRECT_SOURCE_INVALID: "redirectSourceInvalid",
   MENU_TARGET_UNAVAILABLE: "menuTargetUnavailable",
+  MENU_CHANGED: "menuChanged",
   REDIRECT_CHAIN_TOO_LONG: "redirectChainTooLong",
   PILOT_PAGE_LIMIT: "pilotPageLimit",
   REVALIDATION_UNCONFIGURED: "revalidationUnconfigured",
@@ -100,7 +104,7 @@ export type CaughtErrorKey =
   | (typeof ERROR_KEYS)[keyof typeof ERROR_KEYS]
   | (typeof IMAGE_REASON_KEYS)[keyof typeof IMAGE_REASON_KEYS]
   | "copyContentTypeArchived" | "copyContentTypeInactive" | "copyBlockArchived"
-  | "copyBlockUnavailable" | "copyContentInvalid"
+  | "copyBlockUnavailable" | "copyContentInvalid" | "restoreChoiceGone" | "sitePausedPublish"
 
 function field(value: unknown, name: string): unknown {
   return typeof value === "object" && value !== null
@@ -111,13 +115,18 @@ function field(value: unknown, name: string): unknown {
 /** Never display server/provider messages; unknown failures use the caller's translated fallback. */
 export function caughtErrorMessage(
   error: unknown,
-  translate: (key: CaughtErrorKey, values?: { code: string }) => string,
+  translate: (key: CaughtErrorKey, values?: { code: string; block?: string; field?: string; choice?: string }) => string,
   fallback: string,
-  includeUnknownCode = false
+  includeUnknownCode = false,
+  publishing = false
 ): string {
   const data: unknown = error instanceof ConvexError ? error.data : error
   if (field(data, "category") === "MODEL_UNAVAILABLE") return translate("aiModelUnavailable")
   const code = typeof data === "string" ? data : field(data, "code")
+  if (code === "RESTORE_CHOICE_GONE") {
+    const [block, name] = ["blockType", "field"].map((key) => humanize(String(field(data, key)).split(".").at(-1)!))
+    return translate("restoreChoiceGone", { code, block, field: name, choice: String(field(data, "choice")) })
+  }
   // A Duplicate fallback may expose a stable code, never arbitrary diagnostic prose.
   const unknownFallback = includeUnknownCode && typeof code === "string" && /^[A-Z][A-Z0-9_]{1,100}$/.test(code)
     ? `${fallback} (${code})` : fallback
@@ -147,6 +156,7 @@ export function caughtErrorMessage(
     }
     return unknownFallback
   }
+  if (publishing && code === "SITE_PAUSED") return translate("sitePausedPublish")
   if (typeof code === "string" && Object.hasOwn(ERROR_KEYS, code)) {
     return translate(ERROR_KEYS[code as keyof typeof ERROR_KEYS], { code })
   }

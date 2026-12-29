@@ -1,3 +1,4 @@
+import { currentContent } from "./lib/blocks/current"
 import { archiveBlockTypes } from "@/test-utils/archived-blocks"
 import { ALL_FIXTURE_BLOCK_DEFS, asFixtureCards, asFixtureHero, asFixtureOffer, fixtureAsBlock, fixtureCardsType, fixtureCardsDef, fixtureFormType, fixtureHeroType, fixtureOfferType, fixtureProseType } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
@@ -1138,7 +1139,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
       })
     })
     await finish(t, id)
-    const expected = await translatePageContent(pinned, {
+    const expected = await translatePageContent(currentContent(pinned), {
       translateText: async () => "Traduit",
     })
     const { draft, ...suggestion } = (await job(t, id))!.suggestion!
@@ -3147,7 +3148,7 @@ describe("Translate page with AI: Start", () => {
   })
 })
 
-describe("B350 Translate page with AI: the picture's alt text", () => {
+describe("Translate page with AI: the picture's alt text", () => {
   const ALT_ADDRESS = "blocks[0].primary.image.alt"
   const SOURCE_ALT = "Person standing in a creative studio"
   type HeroImage = Record<string, unknown> & { alt?: string }
@@ -3187,7 +3188,7 @@ describe("B350 Translate page with AI: the picture's alt text", () => {
     ((await draftBlocks(t, pageId, locale)) as unknown as HeroRow[])[0]!.primary
       .image
 
-  test("B350 Start: a filled alt is one unit with that alt as input and raises the estimate and reservation", async () => {
+  test("Start: a filled alt is one unit with that alt as input and raises the estimate and reservation", async () => {
     const startWith = async (alt: string) => {
       const { t, owner, pageId } = await englishHero(alt)
       const id = await startTranslation(owner, pageId)
@@ -3213,7 +3214,7 @@ describe("B350 Translate page with AI: the picture's alt text", () => {
     expect(empty.reserved).toBe(empty.j.estimateMicros)
   })
 
-  test("B350 Start: an alt of 5,000 UTF-16 code units starts; 5,001 is refused with no job and no reservation", async () => {
+  test("Start: an alt of 5,000 UTF-16 code units starts; 5,001 is refused with no job and no reservation", async () => {
     const atLimit = "😀".repeat(2_500)
     expect(atLimit.length).toBe(5_000)
     const ok = await englishHero(atLimit)
@@ -3229,7 +3230,7 @@ describe("B350 Translate page with AI: the picture's alt text", () => {
     expect((await status(over.t)).reservedMicros).toBe(0)
   })
 
-  test("B350 Start: a filled alt counts toward the 60-segment limit; 60 starts and 61 is refused with no job and no reservation", async () => {
+  test("Start: a filled alt counts toward the 60-segment limit; 60 starts and 61 is refused with no job and no reservation", async () => {
     // Count the page's segments without the alt text at one paragraph.
     const probe = await englishHero("", 1)
     const probeId = await startTranslation(probe.owner, probe.pageId)
@@ -3246,7 +3247,7 @@ describe("B350 Translate page with AI: the picture's alt text", () => {
     expect((await status(sixtyOne.t)).reservedMicros).toBe(0)
   })
 
-  test("B350 Finish, Accept and publish French: the public French page shows the translated alt with the same picture; English is unchanged", async () => {
+  test("Finish, Accept and publish French: the public French page shows the translated alt with the same picture; English is unchanged", async () => {
     const { t, owner, pageId } = await englishHero(SOURCE_ALT)
     const englishBefore = await pageRows(t, pageId, "en")
     const sourceImage = await heroImage(t, pageId, "en")
@@ -3295,7 +3296,7 @@ describe("B350 Translate page with AI: the picture's alt text", () => {
     expect(await publicImage("en")).toEqual(sourceImage)
   })
 
-  test("B350 a job whose units have no alt unit (started before this change) finishes, and Accept keeps the source alt", async () => {
+  test("a job whose units have no alt unit (started before this change) finishes, and Accept keeps the source alt", async () => {
     const { t, owner, pageId } = await englishHero("")
     const id = await startTranslation(owner, pageId)
     const unitsAtStart = await units(t, id)
@@ -4182,7 +4183,7 @@ describe("Translate page with AI: a content type switched to one language after 
   })
 })
 
-// B17: transaction-time guards, through the registered worker and accounting.
+// Transaction-time guards, through the registered worker and accounting.
 async function adoptJobLanguages(t: App, owner: Owner, locales = ["en", "fr"]) {
   await t.run(async (ctx) => {
     const settings = (await ctx.db.query("siteSettings").first())!
@@ -4232,7 +4233,7 @@ const spendingAttempts = (t: App) => t.run((ctx) => ctx.db.query("aiSpendingAtte
 const jobReservation = (t: App, key: string) => t.run((ctx) => ctx.db.query("aiSpendingJobReservations")
   .withIndex("by_reservationKey", (q) => q.eq("reservationKey", key)).unique())
 
-describe("B17 AI page-job target eligibility", () => {
+describe("AI page-job target eligibility", () => {
   const boundaries = ["queued", "between units", "claimed before admission", "stopped Resume"] as const
   for (const trigger of ["archive", "purge complete", "removed target language"] as const) {
     test.each(boundaries)(`${trigger} after Start buys no next attempt: %s`, async (boundary) => {
@@ -4861,7 +4862,7 @@ describe("Page creator P2 API job contract", () => {
     const j = (await job(t, id))!
     const before = await owner.query(api.cms.pages.getForEdit, { id: j.pageId })
     const all = await units(t, id)
-    const empty = (await import("./lib/blocks")).createDefaultBlock(fixtureFormType)
+    const empty = (await import("./lib/blocks")).createDefaultBlock(fixtureHeroType)
     await t.run(async (ctx) => {
       await ctx.db.patch("aiJobUnits", all[0]!._id, { output: empty, repair: undefined })
       await ctx.db.patch("aiJobUnits", all[1]!._id, { repair: undefined })
@@ -4875,7 +4876,7 @@ describe("Page creator P2 API job contract", () => {
     const checklist = await owner.query(api.cms.pages.getPrePublishChecklist, { pageId: j.pageId })
     const missing = checklist.blockers.filter(item => item.params?.blockId === empty.id)
     expect(missing.map(item => item.field).sort()).toEqual(index === 0
-      ? ["actionLabel", "note"].map(field => `content.en.blocks.${empty.type}.primary.${field}`)
+      ? ["items", "primary.description"].map(field => `content.en.blocks.${empty.type}.${field}`)
       : [])
     for (const item of missing) expect(item).toMatchObject({ code: "missing_required_block_field", locales: ["en"] })
   })
@@ -5666,4 +5667,12 @@ test.each(["acceptPageJob", "locale copy"])("%s retains legacy button icons in a
   const saved = asFixtureHero((await draftBlocks(t, pageId, "fr"))[0])
   expect(saved.id).not.toBe(original[0]!.id)
   expect(saved.items.map(row => JSON.stringify(row.icon))).toEqual(icons.map(icon => JSON.stringify(icon)))
+})
+
+test("the shapes of the functions are not too deep for Convex: site:prod reads them with function-spec", async () => {
+  const depth = (value: unknown): number => value && typeof value === "object" ? 1 + Math.max(0, ...Object.values(value).map(depth)) : 0
+  const [pages, jobs] = await Promise.all([import("./cms/pages"), import("./cms/aiJobs")])
+  for (const read of [pages.getForEdit, pages.getPublicPageById, jobs.claimUnit])
+    // Convex allows 64, and its own answer around a shape needs a few.
+    expect(depth(JSON.parse((read as unknown as { exportReturns: () => string }).exportReturns()))).toBeLessThan(60)
 })

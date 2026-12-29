@@ -7,10 +7,10 @@ import { type Primitive, type Block } from "./blocks"
 import { walkDef, walkFieldMap, walkValue } from "./blocks/walk"
 import { contentTypeDefs } from "./contentTypes"
 import { type DescriptorFieldMaps, visitPageLeaves } from "./mediaReferences"
-import { hasBlockBody } from "./pages/blockBodyContent"
+import { currentPage, hasBlockBody } from "./pages/blockBodyContent"
 
 /**
- * Document-reference scanner (plan 028 C2, ADR-0037 §4).
+ * Document-reference scanner (ADR-0037 §4).
  *
  * Every `relation()` primitive value stored on a `pages` document produces one
  * row in `documentReferences`. The scanner walks three surfaces per save:
@@ -168,9 +168,10 @@ export function collectDocumentReferences(
   // 3. Block content — mirrors mediaReferences.ts. Walks both `primary` and
   //    `items` primitive trees for `relation` leaves. Pure-form arms
   //    (`blockBody: false`) have no block canvas — skip the walk.
-  if (!hasBlockBody(page)) return refs
+  const current = currentPage(page)
+  if (!hasBlockBody(current)) return refs
 
-  for (const [locale, localeContent] of Object.entries(page.content ?? {})) {
+  for (const [locale, localeContent] of Object.entries(current.content ?? {})) {
     const blocks = localeContent.blocks ?? []
     blocks.forEach((block: Block, blockIndex: number) => {
       const def = readBlockDefinition(readBlock(block).type)

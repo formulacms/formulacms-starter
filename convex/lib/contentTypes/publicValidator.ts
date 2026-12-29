@@ -6,7 +6,7 @@ import {
   type Validator,
 } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
-import { blockValidator, type Block } from "../blocks"
+import { storedBlockValidator, type Block } from "../blocks"
 import type { DescriptorFieldMap, ContentTypeDescriptor } from "./types"
 import { contentTypeDefs, type ContentType } from "."
 import { publicFieldsOf } from "./exposure"
@@ -109,7 +109,9 @@ function publicValidatorsOf(
 /**
  * One strict arm per content type: the system allowlist, `pageType`, the
  * descriptor's `.public()` shared fields and, per locale, its `.public()`
- * localized fields plus `blocks` when the type has a block body.
+ * localized fields plus `blocks` when the type has a block body. The blocks have
+ * the stored shape: a strict one refuses the page for a field that is gone, and
+ * the pages of before still draw that field (`publicBlocks`).
  */
 export function buildPublicPageArm(
   type: string,
@@ -127,7 +129,7 @@ export function buildPublicPageArm(
       v.object({
         ...publicValidatorsOf(descriptor.localizedFields),
         ...(descriptor.capabilities.blockBody
-          ? { blocks: v.array(blockValidator) }
+          ? { blocks: v.array(storedBlockValidator) }
           : {}),
       })
     ),

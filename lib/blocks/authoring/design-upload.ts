@@ -7,8 +7,8 @@ export { parseDesignWidth } from "./design-width"
  * the "How wide was this design made for?" prompt.
  *
  * Deliberately no downscaling: the bytes read here become both the preserved
- * original and the source of the normalized comparison baseline
- * (block-fidelity plan §5 B2). The AI-analysis path still compacts its own
+ * original and the source of the normalized comparison baseline.
+ * The AI-analysis path still compacts its own
  * copy; the two must not be confused.
  */
 export type DesignUpload = {

@@ -4,7 +4,7 @@ import { withShellProvenance } from "./lib/site-push/process"
 import { pushSite } from "./lib/site-push/push"
 
 export async function main(args = process.argv.slice(2)): Promise<void> {
-  if (args.length) throw new Error("Usage: pnpm site:push")
+  if (args.length) throw new Error("Usage: pnpm site:prod")
   nextEnv.loadEnvConfig(process.cwd(), false)
   await pushSite({ root: process.cwd(), env: await withShellProvenance(process.cwd(), process.env, nextEnv.initialEnv!) })
 }

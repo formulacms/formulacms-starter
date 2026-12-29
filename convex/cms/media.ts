@@ -18,6 +18,7 @@ import { rateLimiter } from "../lib/rateLimits"
 import { ensureTagsForLabels } from "./tags"
 import { assertIdBatchSize } from "../lib/pages/types"
 import { iconColourValidator, mediaDocValidator, mediaKindValidator } from "../schema"
+import { namedFields } from "../lib/namedFields"
 import { classifyIconColour, ICON_COLOUR_MAX_BYTES, type IconColour } from "../lib/iconColour"
 import {
   assertMediaSoftDeleteAllowed,
@@ -184,7 +185,7 @@ export const getById = query({
     await requireOperationAccess(ctx)
     const media = await ctx.db.get("media", id)
     if (!media) return null
-    return media
+    return namedFields(mediaDocValidator, media)
   },
 })
 
@@ -213,7 +214,7 @@ export const getByName = query({
       .withIndex("by_filename", (q) => q.eq("filename", name))
       .first()
     if (!row || row.deletedAt !== undefined) return null
-    return row
+    return namedFields(mediaDocValidator, row)
   },
 })
 
@@ -257,7 +258,9 @@ export const list = query({
       }
     }
 
-    return media.slice(0, boundedLimit)
+    return media
+      .slice(0, boundedLimit)
+      .map((m) => namedFields(mediaDocValidator, m))
   },
 })
 
@@ -272,7 +275,7 @@ const paginatedMediaValidator = v.object({
 })
 
 /**
- * Cursor-paginated media list (plan 023 Phase 4 #2) for `usePaginatedQuery`,
+ * Cursor-paginated media list for `usePaginatedQuery`,
  * newest first. Soft-deleted assets and nonmatching Kinds are filtered out of
  * each native page, which can be short or empty. Keep the native cursor so the
  * caller can continue loading. Missing Kind is Image. MIME filtering stays
@@ -298,11 +301,13 @@ export const listPaginated = query({
     const result = await dbQuery.order("desc").paginate(args.paginationOpts)
     return {
       ...result,
-      page: result.page.filter(
-        (m) =>
-          m.deletedAt === undefined &&
-          (args.kind === undefined || (m.kind ?? "image") === args.kind)
-      ),
+      page: result.page
+        .filter(
+          (m) =>
+            m.deletedAt === undefined &&
+            (args.kind === undefined || (m.kind ?? "image") === args.kind)
+        )
+        .map((m) => namedFields(mediaDocValidator, m)),
     }
   },
 })

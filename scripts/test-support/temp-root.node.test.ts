@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { afterEach, beforeEach, expect, test } from "vitest"
@@ -52,4 +53,32 @@ test("rejects cache lookalikes", () => {
   expect(teardown).toThrow(/tsx-fixture/)
   expect(existsSync(root)).toBe(false)
   expect(process.exitCode).toBe(1)
+})
+
+// Real case: a closed terminal or a stopped job ends the run without teardown.
+test.each([
+  ["a closed terminal", 'process.kill(process.pid, "SIGHUP"); setInterval(() => {}, 1000)', 129],
+  ["process.exit()", "process.exit(143)", 143],
+])("removes its root after %s", (_label, end, status) => {
+  const base = mkdtempSync(join(tmpdir(), "temp-root-end-"))
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        `const m = await import("./scripts/test-support/temp-root.global-setup.ts"); (m.default.default ?? m.default)(); ${end}`,
+      ],
+      { encoding: "utf8", env: { ...process.env, TMPDIR: base }, timeout: 20_000 }
+    )
+    expect(result.stdout).toContain("[temp-root] created")
+    expect(result.status, result.stderr).toBe(status)
+    expect(
+      readdirSync(base).filter((name) => name.startsWith("formulacms-vitest-"))
+    ).toEqual([])
+  } finally {
+    rmSync(base, { recursive: true, force: true })
+  }
 })

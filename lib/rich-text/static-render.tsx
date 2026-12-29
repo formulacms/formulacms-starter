@@ -239,7 +239,7 @@ function renderMappings(
       if (!level || !spec.headingLevels.has(level)) return null
       // An empty heading prints nothing.
       if (!node.textContent.trim()) return null
-      return createElement(`h${level}`, null, children)
+      return createElement(`h${level}`, { className: "font-public-heading" }, children)
     }
   }
   if (spec.nodes.has("image")) {

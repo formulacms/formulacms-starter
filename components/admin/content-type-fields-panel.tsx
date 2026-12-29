@@ -26,9 +26,9 @@ import {
 const LOCALIZED_FIELDS_HEADING_ID = "content-type-localized-heading"
 
 /**
- * Descriptor-generic Content panel (plan 029 C8).
+ * Descriptor-generic Content panel.
  *
- * Renders the two sections the plan §Recommended editor seam describes:
+ * Renders two sections:
  *
  *   1. **All locales** — descriptor `sharedFields`, minus keys already
  *      surfaced by a system panel (e.g. `post.tags` via Internal Labels).

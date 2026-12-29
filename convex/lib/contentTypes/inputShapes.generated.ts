@@ -2,7 +2,7 @@
 
 import { v } from "convex/values"
 
-import { blockValidator } from "../blocks"
+import { storedBlockValidator } from "../blocks"
 
 import type { ContentType } from "./index"
 
@@ -13,7 +13,7 @@ import { pageContentType } from "./page"
 const pageDraftInput = v.object({
   pageType: v.literal("page"),
   localized: pageContentType.localizedValidator,
-  blocks: v.array(blockValidator),
+  blocks: v.array(storedBlockValidator),
   ...perLanguageInput,
 })
 

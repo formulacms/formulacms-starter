@@ -1,7 +1,7 @@
 import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
 import type { Buffered } from "./publication-base"
 import { api } from "@/convex/_generated/api"
-import type { Doc } from "@/convex/_generated/dataModel"
+import type { CurrentPage } from "@/convex/lib/pages/blockBodyContent"
 import type { FunctionReturnType } from "convex/server"
 import type { PrePublishChecklistParams } from "@/convex/lib/publishing/checklist"
 import { type Block } from "@/convex/lib/blocks"
@@ -12,12 +12,12 @@ import { type Locale } from "@/lib/i18n/config"
 export type { Block }
 
 /**
- * The page shape the editor consumes. Wraps `Doc<"pages">` with the
+ * The page shape the editor consumes. Wraps `CurrentPage` with the
  * staged-overlay `scheduledAt` that `pages.getForEdit` folds in via
  * `overlayStagingOnPage` (ADR-0041 Deploy 2 PR B). The editor no longer
  * reads or writes it (FR2c row C); it stays as a compatibility field.
  */
-export type Page = Doc<"pages"> & { scheduledAt?: number }
+export type Page = CurrentPage & { scheduledAt?: number }
 /**
  * Lightweight page row for the parent picker. `listSummaries` returns titles
  * already resolved per locale, so consumers read `localizedTitles` rather than
@@ -113,7 +113,7 @@ export type PageEditorRecoveryDraft = PageHeadingContent & {
   seoOgTitle: string
   seoOgDescription: string
   seoOgImage: string
-  /** Descriptor-generic field bags — plan 029 C8. Populated for every
+  /** Descriptor-generic field bags. Populated for every
    *  descriptor field the generic Content panel renders (author roleTitle
    *  / bio today, more as descriptors grow). `sharedFieldValues` covers
    *  non-system-owned shared fields; `localizedFieldValues` covers

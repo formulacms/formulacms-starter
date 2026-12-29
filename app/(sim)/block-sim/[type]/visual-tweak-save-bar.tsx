@@ -24,7 +24,7 @@ export function VisualTweakSaveBar({ duplicate }: { duplicate?: DuplicateCapabil
   const discardButton = useRef<HTMLButtonElement>(null)
   const dirty = editCount > 0
   // A typed, valid value in a spacing field commits when the mouse goes down on
-  // Save. Enabled now, Save still gets its click (B580).
+  // Save. Enabled now, Save still gets its click.
   const canSave = dirty || Boolean(typedPending)
   const hasDraft = dirty || Object.values(typography ?? {}).some((edits) => Object.keys(edits ?? {}).length > 0)
   if (mode === "preview") return null

@@ -15,7 +15,7 @@ export function PageHeadingText({ ctx, pageHeading }: PageHeadingProps) {
     <PageHeading
       ctx={ctx}
       outline={{ base: 1, pageHeading }}
-      className="text-3xl font-semibold"
+      className="font-public-heading text-3xl font-semibold"
     />
   )
 }

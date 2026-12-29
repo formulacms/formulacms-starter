@@ -87,6 +87,7 @@ const GENERATED_FLOOR = [
   "lib/site/chrome.generated.tsx",
   "lib/site/fonts.generated.ts",
   "lib/site/text.generated.ts",
+  "convex/lib/siteTables.generated.ts",
   "tweak-loc-modules.d.ts",
   "convex/lib/contentTypes/registry.generated.ts",
   "convex/lib/pages/pageTypes.generated.ts",

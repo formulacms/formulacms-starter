@@ -140,7 +140,7 @@ placement. They do not constrain what formulacms can model.
 
 ## Author a Block
 
-Run ADR-0044 reuse triage before creating a Block Type: reuse a registered type
+Check for reuse before creating a Block Type: reuse a registered type
 unchanged when its editorial job and structural contract match exactly; never
 mutate an existing schema to absorb a different design; only a structural
 sibling or genuinely new reusable contract earns a new type. Keep pure styling
@@ -164,6 +164,8 @@ not at the paths below. Content types go in `site/content-types/<type>/` and
    defaults, and `aiHint`.
 3. Add the local React renderer under `components/blocks/`.
 4. Add the manifest entry in `lib/blocks/blocks.manifest.json`.
+   Every entry needs the keys `type`, `label`, `description`, `icon`, `group`,
+   `origin` (`"user"`) and `admission` (`{ "exempt": [] }`).
 5. Run `corepack pnpm blocks:sync` to regenerate registration.
 6. Restart `corepack pnpm dev` (stop it with Ctrl+C, then start it again).
    Until it restarts, the block simulator can answer 404 for the new block and

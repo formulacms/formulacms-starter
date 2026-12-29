@@ -14,7 +14,7 @@ import type { Page } from "./page-editor/lib/types"
 const NO_MOVES = { pages: [], total: 0 }
 const READY_CHECKLIST = { canPublish: true, blockers: [], warnings: [] }
 
-// B162: a failed query in the page editor shows a local error where its
+// A failed query in the page editor shows a local error where its
 // output appears; the editor and the owner's typed text stay on screen.
 const mocks = vi.hoisted(() => ({
   convex: {
@@ -242,7 +242,7 @@ beforeEach(() => {
   window.sessionStorage.clear()
 })
 
-describe("B162 the page editor survives a query error", () => {
+describe("the page editor survives a query error", () => {
   test("FCR-1 an existing draft saves while a new block is absent from the served catalog", async () => {
     mocks.catalog = { revision: "before-create", installedTypes: [articleType] }
     const body = { id: "existing", type: articleType, enabled: true, primary: { body: "Old body" } } as Block
@@ -445,7 +445,7 @@ describe("B162 the page editor survives a query error", () => {
     expect(screen.queryByTestId("child-move-failure")).not.toBeInTheDocument()
   })
 
-  // B162 fix round 5: the header group's one Try again re-runs each failed
+  // The header group's one Try again re-runs each failed
   // read. The mock answers like the client: "skip" is pending, then each
   // render returns the error as a new object. The button never remounts.
   test("R5 the header group retry that fails again keeps its one button and its focus", async () => {

@@ -1,8 +1,8 @@
 import { createRequire } from "node:module"
 import { createElement } from "react"
-import { renderToStaticMarkup } from "react-dom/server"
 import axe from "axe-core"
 import { HtmlValidate } from "html-validate"
+import { renderSample } from "@/lib/blocks/authoring/render-sample"
 import { DefaultBlockBodyContent } from "@/components/blocks/_shared/default-block-body"
 import {
   createSampleRelationCards,
@@ -48,7 +48,7 @@ export function renderBlockAccessibilityDocument(type: Block["type"], locale: st
   const blocks = [sample]
   const title =
     locale === "fr" ? "Page de vérification" : "Verification page"
-  return renderToStaticMarkup(
+  return renderSample(
     createElement(
       "html",
       { lang: locale },

@@ -60,7 +60,7 @@ async function outcome(run: () => Promise<unknown>): Promise<Outcome> {
   }
 }
 const refused = (code: string) => ({ error: code })
-// B1 (owner 2026-11-02, Convex application results): a stale token detected
+// Owner 2026-11-02, Convex application results: a stale token detected
 // before the first write is a structured result, not a thrown error.
 const STALE_RESULT = {
   ok: { ok: false, code: "SITE_LANGUAGE_VERSION_CHANGED" },

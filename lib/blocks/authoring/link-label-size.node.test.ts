@@ -71,7 +71,6 @@ it.each([
   expect(await updateBlockModel(
     { specJson: JSON.stringify(changed), expectedType: "price-cards", expectedSourceRevision: (await readBlockModelSourceRevision("price-cards", root))! },
     {
-      readUsage: async () => ({ usageCount: 1, hasHistory: false }) as never,
       runModelGate: async type => { const failures = await check(type); if (failures.length) throw new Error(failures.join("\n")) },
     },
     root,

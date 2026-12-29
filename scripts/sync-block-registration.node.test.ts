@@ -55,13 +55,14 @@ test.each(["mother", "child"])(
       "lib/site/chrome.generated.tsx",
       "lib/site/fonts.generated.ts",
       "lib/site/text.generated.ts",
+      "convex/lib/siteTables.generated.ts",
     ]
     await copyLibraryPaths(root, files)
     const shipped = new Map(await Promise.all(files.map(async (file) => [file, await readFile(join(root, file))] as const)))
     await syncBlockRegistration(root, false)
     await syncBlockRegistration(root, true)
     // A lost file: the site would build without its own parts or styles, and the check would say "up to date".
-    for (const file of files.slice(-5)) {
+    for (const file of files.slice(-6)) {
       await rm(join(root, file))
       for (const check of [true, false])
         await expect(syncBlockRegistration(root, check)).rejects.toThrow(`The generated file ${file} is missing.`)

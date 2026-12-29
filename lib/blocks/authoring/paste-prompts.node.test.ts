@@ -47,11 +47,13 @@ test("a description is refused for six reasons only, and never for a map, a vide
 })
 
 // Guard for the rule at the top of paste-prompts.ts: with a new proof of the text, write its new digest here.
-test("the proven text for a paste is the same, byte for byte", () => {
+test("the proven text for a paste and for a description is the same, byte for byte", () => {
   const digest = (text: string) => createHash("sha256").update(text).digest("hex")
-  expect(digest(pastePrompt("<p>Open daily</p>"))).toBe("283674be4af80035319ad5387be696e111316b8739eedde59f9b17070f18bf4e")
+  expect(digest(pastePrompt("<p>Open daily</p>"))).toBe("45e5ab5d17feb4008e6ebd35f5a615b7ab9d9cdad96d062e0964b38f8c2c8b7a")
   expect(digest(pastePrompt("<p>Open daily</p>", { answer: "An answer", faults: ["One fault", "Another"] })))
-    .toBe("32ffe3d7a7ab0432abb3d4b37dbeb045cab1212632634796bef3d4887a020105")
+    .toBe("46044a778cc7ef80aadb7b31981c5e88fc3ffe3de6ffebf874c86d3fbcfa98e3")
+  // The text for a description shares sentences with Snapshot (scope-rules.ts).
+  expect(digest(describedPrompt("A team."))).toBe("9fa4c2d998cf3a4eaf64eb52e914a971e2c3c566c3f6378c3a5b386fb31ef554")
 })
 
 test("a description stands in its own part, whatever it holds, and no link may stay without a name", () => {
@@ -90,6 +92,6 @@ test("the facts of the site stand in their own part after the description, whate
 // Guard: without facts of the site the text is the one that was tested with real answers.
 test("the text for a description without facts of the site is the same, byte for byte", () => {
   const digest = (text: string) => createHash("sha256").update(text).digest("hex")
-  expect(digest(describedPrompt("A price list."))).toBe("7ebf6b170f224c544e7ab429c1bf13974a156c0b88b45fd35f3a2ff6830cb235")
-  expect(digest(describedPrompt("A price list.", { answer: "An answer", faults: ["One fault", "Another"] }))).toBe("06e04885d8ed67f16d434081212f8db22ec99fd6a7a3bf095f4c83b3826f147c")
+  expect(digest(describedPrompt("A price list."))).toBe("d84821aee89955b7a348085c9f66362757078399dbe9ceecbb3db993edeb67cc")
+  expect(digest(describedPrompt("A price list.", { answer: "An answer", faults: ["One fault", "Another"] }))).toBe("b8a4733bcaabf8c053590bfe232d13dbd188663de378e1260a11a91eba4ecde0")
 })

@@ -1,5 +1,6 @@
 import { blockPaths, assertSiteBlockWritable, isSiteBlockSource } from "../../site/paths"
 import { readListSource } from "../../site/list-source"
+import { FieldChangeRefusedError } from "../../site/removed-fields"
 import { BlockArchiveNotTakenError, withBlockWrite, withConfirmedBlockWrite } from "./write-lock"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -16,11 +17,12 @@ import {
   type UpdatedBlock,
 } from "./persist"
 import { blockTypeToCurrentSpecs } from "./despec"
+import { changedFields, namesField } from "./gate-errors"
 import { readBlockModelSourceRevision } from "./model-source-revision"
 import { readManifest } from "./registration"
 import { assertSeedFreeRetirement } from "./retirement-source"
 
-export { BlockArchiveNotTakenError }
+export { BlockArchiveNotTakenError, FieldChangeRefusedError }
 
 type FileSnapshot = { path: string; content: Buffer | null }
 type BlockDependencyDetail = BlockUsageDetail & {
@@ -81,10 +83,6 @@ export class BlockSourceConflictError extends Error {
  * Callers enforce local/owner/installation authority before entering this
  * source-only service; these callbacks are not an authorization bypass. */
 export type BlockModelAdapters = {
-  /** `usageCount` is the live uses; `hasHistory` includes first use and retained publication history. */
-  readUsage: (
-    type: string
-  ) => Promise<{ usageCount: number; hasHistory: boolean }>
   runModelGate: (type: string, root: string) => Promise<void>
 }
 
@@ -167,7 +165,7 @@ export async function updateBlockModel(
   request: { specJson: string } & ReviewedBlockSource,
   adapters: BlockModelAdapters,
   root = process.cwd()
-): Promise<UpdatedBlock | { status: "refused"; reason: "stale_source" }> {
+): Promise<(UpdatedBlock & { drawing?: string[] }) | { status: "refused"; reason: "stale_source" }> {
   assertSiteBlockWritable(request.expectedType, root)
   return withBlockWrite(
     root,
@@ -181,28 +179,27 @@ export async function updateBlockModel(
       const paths = [modules.descriptor, modules.renderer, "lib/blocks/builder.ts", readListSource(root).blocks].map((path) => join(/* turbopackIgnore: true */ root, path))
       assertAuthoringPaths(root, paths)
       const refusal = { status: "refused", reason: "stale_source" } as const
-      if (!(await reviewedSourceIsCurrent(request, spec.type, root)))
-        return refusal
-      // Structural edits need both zero live uses and no recorded first use or history.
-      const { usageCount: liveCount, hasHistory } = await adapters.readUsage(
-        spec.type
-      )
-      const usageCount = liveCount + (hasHistory ? 1 : 0)
       // A stale review ends here, before the first write.
-      // No backend call intervenes between this final reread and the writer.
       if (!(await reviewedSourceIsCurrent(request, spec.type, root)))
         return refusal
       assertAuthoringPaths(root, paths)
       // From here an error makes withBlockWrite put back what this update wrote.
       // A file that somebody saved after that keeps its newer content.
-      const result = await updateBlockType(spec, { usageCount }, root)
-      await adapters.runModelGate(spec.type, root)
-      // The source lock cannot serialize a Convex draft. Roll back a first
-      // use observed during the write or gate, including retained history.
-      if (usageCount === 0) {
-        const latest = await adapters.readUsage(spec.type)
-        if (latest.usageCount !== 0 || latest.hasHistory)
-          throw new Error("Block use changed during the update. Review the fields again.")
+      const result = await updateBlockType(spec, root)
+      try {
+        await adapters.runModelGate(spec.type, root)
+      } catch (error) {
+        // The drawing can only follow after its fields. When nothing else is
+        // wrong the update stays, and the answer says where to correct it.
+        const { drawing, undrawn } = error as { drawing?: string[]; undrawn?: string[] }
+        if (!drawing?.length && !undrawn?.length) throw error
+        const changed = changedFields(stored!, spec)
+        const lines = (await readFile(join(/* turbopackIgnore: true */ root, modules.renderer), "utf8")).split(/\r?\n/)
+        if (drawing?.length && drawing.every((at) => namesField(lines[Number(at.split(":").at(-1)) - 1], changed)))
+          return { ...result, drawing }
+        if (undrawn?.length && undrawn.every((path) => changed.has(path)))
+          return { ...result, unrenderedFields: undrawn }
+        throw error
       }
       return result
     }

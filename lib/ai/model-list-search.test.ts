@@ -60,7 +60,7 @@ test("New uses provider creation time and expires at fourteen days, regardless o
   expect(isNewModel(now - fortnight, now)).toBe(false)
 })
 
-// Coordinator, 2026-11-26: tool lists carry no date, and the tool's order read
+// Tool lists carry no date, and the tool's order read
 // as random ("Haiku 4.5" between "Fable 5.1" and "Sonnet 5"). Newest version
 // first; one version keeps the tool's order; no version follows, in order.
 test("a list with no dates orders by the version in the name, newest first", () => {

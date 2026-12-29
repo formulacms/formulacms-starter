@@ -56,6 +56,7 @@ export const COVERAGE_EXCLUSIONS: readonly CoverageExclusion[] = Object.values(
   blockDefs as Readonly<Record<string, BlockDescriptorStructure>>
 ).flatMap((def) => (def.coverage ?? []).map((row) => ({ type: def.type, ...row })))
 
+/** Refused as a field of a new block; the instruction to AI names them (contracts.ts). */
 export const UNSUPPORTED_KIT_KINDS = [
   "date",
   "datetime",
@@ -63,6 +64,9 @@ export const UNSUPPORTED_KIT_KINDS = [
   "embed",
   "table",
   "relation",
+  "boolean",
+  "select",
+  "number",
 ] as const
 
 export function coveragePattern(path: string): string {

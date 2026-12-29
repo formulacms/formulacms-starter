@@ -70,7 +70,7 @@ type EditorScope = { key: string; generation: number }
  * editor's own wrappers around the publishing commands; each type says only
  * what the hook passes and reads.
  *
- * FR2c row C (audit B9) removed Scheduling from the editor: this hook
+ * The editor has no Scheduling: this hook
  * never writes `scheduledAt` or `expiresAt`.
  */
 /** Publishes the current language. */
@@ -215,7 +215,7 @@ export type PageSaveDraft = PageHeadingContent & {
   seoOgTitle: string
   seoOgDescription: string
   seoOgImage: string
-  /** Descriptor-generic field bags — plan 029 C8. Values keyed by the
+  /** Descriptor-generic field bags. Values keyed by the
    *  descriptor field name, filled from primitive defaults when unset. */
   sharedFieldValues: Record<string, unknown>
   localizedFieldValues: Record<string, unknown>
@@ -1072,7 +1072,7 @@ export function usePageSave({
         // `extractLocalizedFieldValues` didn't run through its ownership filter.
         // Pure-form arms (`blockBody: false`) have no block canvas, so the
         // discriminated `contentDraftInputValidator` arm for those types has
-        // no `blocks` field at all (e.g. testimonial — plan 029 C10 task 13).
+        // no `blocks` field at all (e.g. testimonial).
         // Their localized bag is descriptor-shaped only — no `metaTitle` /
         // `metaDescription` since pure-form types don't participate in SEO
         // meta (non-routable), and sending those keys would fail the arm's
@@ -1131,7 +1131,7 @@ export function usePageSave({
         const typeChanged = draft.pageType !== persistedDraft.pageType
         const currentParent = persistedDraft.parentId
         const parentChanged = draft.parentId !== currentParent
-        // Plan 029 C8/C9a — descriptor shared-field values (every
+        // Descriptor shared-field values (every
         // non-system-owned shared field) flow through `updateDraft`.
         //
         // C9a fixes two C8 traps at once:
@@ -1656,7 +1656,7 @@ export function usePageSave({
           err,
           addressMessages.publish(
             err,
-            displayError(err, t("publishFailed")),
+            displayError(err, t("publishFailed"), false, true),
             page.pageType,
             true
           ),

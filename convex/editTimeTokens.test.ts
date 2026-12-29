@@ -69,7 +69,7 @@ describe("edit-time tokens move forward in the same millisecond", () => {
         locale: "en",
         expectedUpdatedAt: CLOCK,
       })
-    ).rejects.toThrow(/changed since/)
+    ).rejects.toThrow(/MENU_CHANGED/)
     await expect(
       owner.mutation(api.cms.menus.saveCanonical, {
         slug: "primary",

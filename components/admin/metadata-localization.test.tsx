@@ -201,8 +201,8 @@ function buttonWithLink(target: { type: "external" | "internal"; url?: string })
     },
   ]
 }
-// B430 case 2: the site owner types a path that starts with "/" under External.
-test("B430 buttons editor warns under an External address that starts with a slash and links it to the input", () => {
+// The site owner types a path that starts with "/" under External.
+test("buttons editor warns under an External address that starts with a slash and links it to the input", () => {
   const { unmount } = render(
     <NextIntlClientProvider locale="en" messages={en}>
       <ButtonsEditor value={buttonWithLink({ type: "external", url: "/contact" })} onChange={() => {}} />
@@ -224,11 +224,11 @@ test("B430 buttons editor warns under an External address that starts with a sla
     view.unmount()
   }
 })
-test("B430 buttons editor shows the French warning text", () => {
+test("buttons editor shows the French warning text", () => {
   french(<ButtonsEditor value={buttonWithLink({ type: "external", url: "/contact" })} onChange={() => {}} />)
   expect(screen.getByText(siteAddressHintFr)).toBeInTheDocument()
 })
-test("B430 link field warns under an External address that starts with a slash and links it to the input", () => {
+test("link field warns under an External address that starts with a slash and links it to the input", () => {
   const renderLink = (value: unknown, messages = en, locale = "en") =>
     render(
       <NextIntlClientProvider locale={locale} messages={messages}>

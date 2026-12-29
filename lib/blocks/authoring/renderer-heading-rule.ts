@@ -369,13 +369,17 @@ function isScaffoldDateFormat(
   resolveContract: ResolveRendererFieldContract
 ): boolean {
   const call = unwrapExpression(expression)
-  if (
-    !call ||
-    !ts.isCallExpression(call) ||
-    !ts.isPropertyAccessExpression(call.expression)
-  ) {
-    return false
+  if (!call || !ts.isCallExpression(call)) return false
+  const isBodyDate = (value: ts.Expression) => {
+    const access = accessFromExpression(value, aliases)
+    if (!access || access.path.length === 0) return false
+    const resolution = resolveContract(access)
+    return resolution.state === "resolved" && resolution.contract !== "title"
   }
+  if (call.expression.getText() === "formatSiteDate")
+    return call.arguments.length === 2 && call.arguments[1].getText() === "ctx" && isBodyDate(call.arguments[0])
+  // Blocks from before formatSiteDate.
+  if (!ts.isPropertyAccessExpression(call.expression)) return false
   const formatter = unwrapExpression(call.expression.expression)
   if (!formatter || !ts.isNewExpression(formatter)) return false
   if (
@@ -406,10 +410,7 @@ function isScaffoldDateFormat(
   ) {
     return false
   }
-  const access = accessFromExpression(date.arguments[0], aliases)
-  if (!access || access.path.length === 0) return false
-  const resolution = resolveContract(access)
-  return resolution.state === "resolved" && resolution.contract !== "title"
+  return isBodyDate(date.arguments[0])
 }
 
 function isScaffoldContentEnvelope(

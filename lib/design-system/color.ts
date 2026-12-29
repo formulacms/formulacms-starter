@@ -1,6 +1,6 @@
 /**
  * Just enough colour maths to judge whether text stays readable
- * (Plan 033 Phase 2, ADR-0046).
+ * (ADR-0046).
  *
  * `scripts/check-public-token-contrast.ts` does this for the two selectors it
  * knows by name (`:root` and `.dark`) with an inline `oklch()` regex. The

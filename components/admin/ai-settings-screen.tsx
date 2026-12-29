@@ -310,7 +310,7 @@ function AssistantCard(props: CardProps) {
   const offeredEfforts = selected?.efforts ?? []
   const efforts = offeredEfforts
   const fableNeedsPlan = provider === "claude" && listed?.unavailable !== undefined
-  // One state and one action (coordinator, 2026-11-26). While the fields
+  // One state and one action. While the fields
   // differ from the saved route the badge says Unsaved and Save is the action;
   // the line stays only while the Model field is disabled, because a disabled
   // field always shows why (review 9). Otherwise the badge is the saved state
@@ -721,7 +721,7 @@ export function SettingsAiScreen({ isLocal, localKeys, localTools: offeredTools,
   const anthropicModels = anthropicQuery.data
   const openaiModels = openaiQuery.data
   const openrouterModels = openrouterQuery.data
-  // B162: a failed read keeps the screen and its drafts; a failed list shows
+  // A failed read keeps the screen and its drafts; a failed list shows
   // the saved choices, as while loading. One local error offers Try again.
   const failedQueries = [statusQuery, creatorQuery, anthropicQuery, openaiQuery, openrouterQuery].filter((query) => query.error !== undefined)
   const providerModels = { anthropic: anthropicModels, openai: openaiModels, openrouter: openrouterModels }

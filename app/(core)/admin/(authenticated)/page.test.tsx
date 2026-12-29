@@ -1,3 +1,4 @@
+import { use } from "react"
 import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
 import { NextIntlClientProvider, createFormatter, createTranslator } from "next-intl"
@@ -5,12 +6,13 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import AdminDashboardPage from "./page"
 
-// B402: a slow or failed read is unknown, never "0" or "No pages yet".
+// A slow or failed read is unknown, never "0" or "No pages yet".
 
 type Read = "slow" | "failed" | unknown[]
 const mocks = vi.hoisted(() => ({
   reads: {} as Record<string, "slow" | "failed" | unknown[]>,
   refresh: vi.fn(),
+  notice: null as Promise<null> | null,
 }))
 
 vi.mock("next/server", () => ({ connection: async () => {} }))
@@ -24,6 +26,9 @@ vi.mock("@/lib/auth/server", () => ({
     if (read === "failed") return Promise.reject(new Error("UNAUTHENTICATED"))
     return Promise.resolve(read)
   },
+}))
+vi.mock("@/components/admin/version-notice", () => ({
+  VersionNotice: () => (mocks.notice ? use(mocks.notice) : null),
 }))
 vi.mock("next-intl/server", () => ({
   getTranslations: async (namespace: never) =>
@@ -56,6 +61,7 @@ async function renderDashboard() {
 beforeEach(() => {
   vi.useFakeTimers()
   mocks.refresh.mockReset()
+  mocks.notice = null
 })
 afterEach(() => {
   cleanup()
@@ -97,4 +103,13 @@ test("loaded data shows the counts and recent pages; one failed read stays local
   expect(screen.getByRole("link", { name: "About us" })).toBeInTheDocument()
   expect(screen.getAllByRole("alert")).toHaveLength(1)
   expect(screen.getByText(en.dashboard.stats.mediaFiles).closest("a")).toBeNull()
+})
+
+test("GitHub has not answered yet: the Dashboard is there without the notice", async () => {
+  mocks.notice = new Promise(() => {})
+  setReads([page], [])
+  await renderDashboard()
+
+  expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(en.dashboard.title)
+  expect(screen.getByRole("link", { name: "About us" })).toBeInTheDocument()
 })

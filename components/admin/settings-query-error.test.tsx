@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 
-// B162: a failed Settings query shows a local error with Try again, in place
+// A failed Settings query shows a local error with Try again, in place
 // of the form when nothing was read, beside the kept form after a success.
 const mocks = vi.hoisted(() => ({
   failing: new Set<string>(),
@@ -95,7 +95,7 @@ beforeEach(() => {
   mocks.stable.clear()
 })
 
-describe("B162 Settings survives a query error", () => {
+describe("Settings survives a query error", () => {
   test.each(["en", "fr"] as const)(
     "T2 %s: a failed settings read shows only the local error, and nothing throws",
     (locale) => {

@@ -16,6 +16,7 @@ import type { TypographyPreviewEdits } from "@/lib/blocks/visual-tweak/typograph
 import { BlockList } from "@/components/blocks/block-list"
 import { BLOCK_SIM_COMPONENTS } from "@/components/blocks/block-sim-registry"
 import { PublicSurface } from "@/lib/site/parts.generated"
+import { guardParts } from "../guard-parts"
 import { SiteFonts } from "../site-fonts"
 import {
   PreviewInlineEditor,
@@ -354,7 +355,8 @@ export function SimSampleFrame({
         field.contract !== "title"
       return cloneElement(
         rendered,
-        { "data-sim-field": field.path },
+        // A click in the editor never opens or closes the part around the text.
+        { "data-sim-field": field.path, onClick: (event: React.MouseEvent) => event.stopPropagation() },
         <PreviewInlineEditor
           key={active.id}
           value={active.value}
@@ -461,9 +463,9 @@ export function SimSampleFrame({
     // Edit: every part stands open. The key of its own draws the parts anew
     // when the mode changes, so what a visitor action opened is forgotten.
     previewKitBlock: (rendered) =>
-      mode === "edit"
+      guardParts(mode === "edit"
         ? drawParts(rendered, (key) => ({ key: `${key}:edit`, open: true, name: undefined }))
-        : rendered,
+        : rendered),
   }
   return (
     <>

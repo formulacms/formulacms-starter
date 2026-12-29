@@ -120,7 +120,7 @@ describe("extractLocalizedFieldValues", () => {
     expect(fr.roleTitle).toBe("FR role")
   })
 
-  it("uses ≥3 locales without pairwise assumptions (plan 029 standing invariant)", () => {
+  it("uses ≥3 locales without pairwise assumptions", () => {
     const page = pageStub({
       content: {
         en: { roleTitle: "EN role" },
@@ -139,7 +139,7 @@ describe("extractLocalizedFieldValues", () => {
   })
 })
 
-describe("collectTranslatableLeaves → reapply round-trip (plan 029 C9a)", () => {
+describe("collectTranslatableLeaves → reapply round-trip", () => {
   const translatableFields = {
     title: text({ placeholder: "Title" }), // system-owned — skipped
     metaTitle: text().optional(), // system-owned — skipped

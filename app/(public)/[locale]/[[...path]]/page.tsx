@@ -11,6 +11,7 @@ import { refreshBlockImageUrls } from "@/lib/blocks/media-urls"
 import { loadPublicBranding as loadBrandingUrls } from "@/lib/blocks/public-site-shell.server"
 import { readInIdGroups } from "@/lib/cms/batched-read"
 import { buildBlockRenderContext } from "@/lib/blocks/render-context"
+import { holdBlocks } from "@/components/blocks/block-place.server"
 import { toPublicPath } from "@/lib/pages/url"
 import {
   isRoutableContentType,
@@ -262,7 +263,7 @@ async function generateMetadataForConfig(
     config.languageVersion
   )
   if (!page) return {}
-  // Plan 028 C3: non-routable content types have no public web presence —
+  // Non-routable content types have no public web presence —
   // don't leak metadata for them even if a caller somehow lands on the URL.
   if (!isRoutableContentType(page.pageType)) return {}
   // Every routable content type is block-bodied today (only testimonial is
@@ -420,7 +421,7 @@ async function renderCmsPage(
   ) {
     notFound()
   }
-  // Plan 028 C3: non-routable content types (no `descriptor.routing`) have no
+  // Non-routable content types (no `descriptor.routing`) have no
   // public renderer entry. Belt-and-braces — `resolveLocalizedPathQuery`
   // already filters them at lookup — but a Draft Mode direct-navigation flow
   // could reach this line with one, and its slug is still globally unique.
@@ -488,6 +489,7 @@ async function renderCmsPage(
     renderLocale,
     presentationLocale: locale,
     defaultLocale: config.defaultLocale,
+    timeZone: config.timezone,
     isPreview,
     languageVersion: config.languageVersion,
     publicPath: formPath,
@@ -534,7 +536,7 @@ async function renderCmsPage(
         alt: metadataTitle,
       }).url
     : undefined
-  // Plan 029 C10 task 12: descriptor-driven renderer registry. The catch-all
+  // Descriptor-driven renderer registry. The catch-all
   // route only reaches this line for `hasBlockBody` types, so the entry is
   // always `kind: "blockBody"` — asserted below for TS narrowing.
   const renderer = getContentTypeRenderer(page.pageType as ContentType)
@@ -574,7 +576,7 @@ async function renderCmsPage(
         isHomePage={!isPreview && page._id === config.homePageId}
         content={content}
         blocks={blocks}
-        ctx={ctx}
+        ctx={holdBlocks(ctx, RenderContentType, formPath)}
         locale={locale}
         renderLocale={renderLocale}
         defaultLocale={config.defaultLocale}

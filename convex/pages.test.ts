@@ -1,3 +1,4 @@
+import { currentBlocks } from "./lib/blocks/current"
 import { expectLegacyPanel as legacyPanel } from "@/test-utils/menu-panel"
 import { mergeLocale, projectLocale, withAuthoredAlt } from "@/lib/admin/menu/locale-projection"
 import type { NavItem } from "./lib/menu"
@@ -11,7 +12,8 @@ import { convexTest } from "../convexTestWithExplicitAdmin"
 import { expect, test, describe, vi } from "vitest"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
-import type { Block } from "./lib/blocks"
+import { type Block } from "./lib/blocks"
+import type { StoredBlock } from "./lib/blocks/keptFields"
 import { CONTENT_TYPES } from "./lib/contentTypes"
 import schema from "./schema"
 
@@ -600,22 +602,20 @@ describe("pages — pre-publish checklist", () => {
   }
   const codes = (items: { code: string }[]) => items.map((item) => item.code)
 
-  test.each(["", undefined])("2026-12-06: every content field is required at Publish, including stored-optional eyebrow %s", async (eyebrow) => {
+  test.each(["", undefined])("2026-12-06: a field marked as required stops Publish, an empty optional eyebrow %s does not", async (eyebrow) => {
     const block = asFixtureHero(createSampleBlock(fixtureHeroType))
     block.primary.eyebrow = eyebrow
     block.primary.description = canonicalBody("")
     block.primary.image = { url: "/block-placeholders/placeholder.png" }
     const checklist = await checklistFor("page", "Incomplete", [fixtureAsBlock(block)])
-    // 2026-12-06: storage optionality does not waive required editorial content.
+    // Owner 2026-12-28: an empty field stops Publish only when it is marked as required.
     const blockers = checklist.blockers.filter((item) => item.code === "missing_required_block_field")
     expect(blockers.map((item) => item.params)).toEqual([
-      { blockType: FIXTURE_HERO_TYPE, blockId: block.id, fieldName: "eyebrow" },
       { blockType: FIXTURE_HERO_TYPE, blockId: block.id, fieldName: "description" },
     ])
     expect(checklist.warnings.filter((item) => item.code === "placeholder_image").map((item) => item.params)).toEqual([
       { blockType: FIXTURE_HERO_TYPE, blockId: block.id, fieldName: "image", variant: "image" },
     ])
-    expect(blockers.some((item) => item.params?.fieldName === "eyebrow")).toBe(true)
   })
 
   // Each case: the blocks a page carries and the
@@ -1168,7 +1168,7 @@ describe("pages — descriptor-shaped save (C8)", () => {
 })
 
 /**
- * Plan 029 C9b — descriptor row-level shared-field archival on
+ * Descriptor row-level shared-field archival on
  * `pageRevisions.sharedFieldsJson`, drift-tolerant reader, null-as-clear
  * restore. ADR-0029 heterogeneous-by-design: legacy revisions with the
  * field absent restore safely.
@@ -2264,7 +2264,7 @@ test("summaries use the published locale address", async () => {
 })
 
 
-// B108 data-counterexample checklist: 1/9 byte-preserving read/save/read;
+// Data-counterexample checklist: 1/9 byte-preserving read/save/read;
 // 2 marks, link targets, attributes and edge paragraphs in the shape table;
 // 3 structured-looking plain text remains text; 4 the editor query consumes
 // the saved body; 5 imported block identity/order and representative node shapes;
@@ -2274,7 +2274,7 @@ test("summaries use the published locale address", async () => {
 // 10 the token table covers eight realistic normalized import shapes.
 // 11 no worker, callback, deadline, charge or background settlement exists
 // on this path; in-flight/retry order is covered by the form/dialog tests.
-describe("B108 — Markdown body is created with its page", () => {
+describe("Markdown body is created with its page", () => {
   const text = (value: string) => ({ type: "text", text: value })
   const paragraph = (...content: unknown[]) => ({ type: "paragraph", content })
   const document = (...content: unknown[]) => JSON.stringify({ type: "doc", content })
@@ -2283,7 +2283,7 @@ describe("B108 — Markdown body is created with its page", () => {
     id, type: FIXTURE_PROSE_TYPE, enabled: true, primary: { heading: asFixtureProse(createSampleBlock(fixtureProseType)).primary.heading, body },
   })
   // These are normalized PM-JSON values entering pages.create, not tests of
-  // marked/TipTap parsing or Word/Google Docs internals (unchanged by B108).
+  // marked/TipTap parsing or Word/Google Docs internals.
   const shapes = [
     {
       name: "loose text around block content",
@@ -2360,7 +2360,7 @@ describe("B108 — Markdown body is created with its page", () => {
     })
     const saved = await owner.query(api.cms.pages.getForEdit, { id })
     expect(saved).toMatchObject({ page: { status: "draft", content: { en: { blocks: [block] } } } })
-    const savedBody = (saved!.page.content!.en as { blocks: Block[] }).blocks[0]
+    const savedBody = currentBlocks((saved!.page.content!.en as { blocks: StoredBlock[] }).blocks)[0]
     expect(savedBody).toEqual(block)
     const stored = asFixtureProse(savedBody).primary.body
     expect(stored).toBe(body)

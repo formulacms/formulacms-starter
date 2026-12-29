@@ -190,7 +190,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
     expect(readRecoveryDraft(pageId, "en")?.savedAt).toBe(working.savedAt + 1)
   })
 
-  it("B503 review1 finding 1: retains successive unanswered copies with original bytes and bases", () => {
+  it("retains successive unanswered copies with original bytes and bases", () => {
     const offers = [draft, {
       ...draft, title: "Unanswered C", savedAt: draft.savedAt + 1,
       base: { draftGeneration: 1, sharedDraftGeneration: 2, lifecycleGeneration: 3 },
@@ -212,7 +212,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
     expect(readRecoveryDraft(pageId, "en", true)).toBeNull()
   })
 
-  it("B503 review1 finding 1: failed companion growth preserves both original offers and refuses replacement", () => {
+  it("failed companion growth preserves both original offers and refuses replacement", () => {
     writeRecoveryDraft(pageId, draft)
     expect(retainRecoveryDraft(pageId, "en", draft)).toBe(true)
     const working = { ...draft, title: "Unanswered C", savedAt: draft.savedAt + 1 }
@@ -236,7 +236,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
   })
 
   it.each(["{invalid", "[1]"])(
-    "B503 fixcheck1 finding 1: consuming working B with companion %s removes only B",
+    "consuming working B with companion %s removes only B",
     companion => {
       writeRecoveryDraft(pageId, draft)
       const key = recoveryKey(pageId, "en")
@@ -248,7 +248,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
     }
   )
 
-  it("B503 fixcheck1 finding 1: consuming working B preserves a different readable retained offer", () => {
+  it("consuming working B preserves a different readable retained offer", () => {
     const retained = { ...draft, title: "Older retained offer" }
     writeRecoveryDraft(pageId, retained)
     expect(retainRecoveryDraft(pageId, "en", retained)).toBe(true)
@@ -366,7 +366,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
   })
 
   it("never offers a copy older than the saved page, even with a refusal", () => {
-    // Same timestamp gate as before B83: an older copy is never offered.
+    // The timestamp gate: an older copy is never offered.
     writeRecoveryDraft(pageId, {
       ...draft,
       base: { ...savedBase, lifecycleGeneration: -1 },
@@ -378,7 +378,7 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
   })
 
   it.each(["current", "stale", "missing"] as const)(
-    "B503 final-review2 blocker 1: unacknowledged D with %s base survives a newer page-wide timestamp",
+    "unacknowledged D with %s base survives a newer page-wide timestamp",
     provenance => {
       const working = {
         ...draft, title: "Unacknowledged D", savedAt: 50,
@@ -393,12 +393,12 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
     }
   )
 
-  it("B503 final-review2 class guard: an acknowledged equal current-base working copy is not offered", () => {
+  it("an acknowledged equal current-base working copy is not offered", () => {
     writeRecoveryDraft(pageId, { ...draft, base: savedBase, savedAt: 50, unacknowledged: true })
     expect(readPendingRecoveryDraft(pageId, "en", snapshotForDraft(draft), 100, savedBase)).toBeNull()
   })
 
-  it("B503 fix8 keeps equal pending working C eligible until acknowledgement, without reviving an unmarked copy", () => {
+  it("keeps equal pending working C eligible until acknowledgement, without reviving an unmarked copy", () => {
     const working = { ...draft, base: savedBase, savedAt: 50, unacknowledged: true as const }
     writeRecoveryDraft(pageId, working)
     const snapshot = snapshotForDraft(draft)
@@ -494,6 +494,31 @@ describe("recovery draft persistence (jsdom tab storage)", () => {
       blocks: [{ ...hero, primary: { ...hero.primary, image: 42 } }],
     } as unknown as PageEditorRecoveryDraft
     expect(isCurrentSourceRecovery(badShape, "page", "en")).toBe(false)
+  })
+
+  it("reads unsaved work of before as the fields of today: a removed field is gone, also in a row, and Restore is possible", blockProfile([]), () => {
+    const banner = { ...createSampleBlock(bannerType), id: "b1" }
+    const [first, second] = banner.items as unknown as Record<string, unknown>[]
+    const typed = { ...banner, primary: { ...banner.primary, eyebrow: "Typed" }, items: [{ ...first, itemId: "a", label: "Typed too" }, { ...second, itemId: "b" }] }
+    writeRecoveryDraft(pageId, { ...draft, blocks: [{
+      ...typed,
+      primary: { ...typed.primary, price: "12 dollars" },
+      items: typed.items.map((row) => ({ ...row, note: "Bring a coat" })),
+    }] as never })
+    const recovered = readRecoveryDraft(pageId, "en")!
+    expect(recovered.blocks).toEqual([typed])
+    expect(isCurrentSourceRecovery(recovered, "page", "en")).toBe(true)
+    // Restore finds the offer and takes it out of the browser.
+    consumeRecoveryDraft(pageId, "en", recovered)
+    expect(readRecoveryDraft(pageId, "en")).toBeNull()
+  })
+
+  it("keeps the bytes of a block that has the fields of today, whatever their order", blockProfile([]), () => {
+    const banner = createSampleBlock(bannerType)
+    const captured = { ...draft, blocks: [{ ...banner, primary: Object.fromEntries(Object.entries(banner.primary).reverse()) }] as never }
+    writeRecoveryDraft(pageId, captured)
+    consumeRecoveryDraft(pageId, "en", captured)
+    expect(readRecoveryDraft(pageId, "en")).toBeNull()
   })
 
   it.each(["centered\n", "centered\r", "centered\u2028", "centered\u2029"])(

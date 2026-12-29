@@ -77,7 +77,7 @@ async function fixture(locales = ["en", "fr"], transactionLimits = false) {
   return { t, owner, create, publish, move, list, available, adminRow, restoreParentInEN, ancestry, parent, home }
 }
 
-describe("published pages under a page (B502)", () => {
+describe("published pages under a page", () => {
   test.each(["archive", "trash"] as const)("%s parent round trip restores the untouched child's EN and FR public addresses", async (operation) => {
     const f = await fixture()
     const child = await f.create("child", f.parent)
@@ -176,7 +176,7 @@ describe("published pages under a page (B502)", () => {
     expect(await f.available(child)).toEqual([{ locale: "en", ancestorNotPublic: false }])
   })
 
-  // B502, after the content-type trim (#261): these cases run on Page, so the
+  // These cases run on Page, so the
   // switch hides the parent too; they guard behaviour only. The own-language
   // gate is guarded by the Home case below (Home stays public when switched).
   test.each([false, true])("translation switch on Page hides the FR child, EN fallback stays (EN published: %s)", async (hasEnglish) => {

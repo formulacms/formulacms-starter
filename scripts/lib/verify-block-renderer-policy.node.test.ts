@@ -118,13 +118,26 @@ async function sourceCli(type: string, relative: string, family?: Family) {
   )
 }
 
-// The same rule for a block that a site owner made, whatever shipped blocks the site still has.
-test.each(families)("RF4d source policy refuses %s on a non-title field of the site owner's block", (family) => {
-  const root = trackTempDirectory(mkdtempSync(join(tmpdir(), "rf4d-owner-policy-")))
+function headingPolicy(type: string, source: string): string {
+  const root = trackTempDirectory(mkdtempSync(join(tmpdir(), "rf4d-policy-")))
   writeFixturePlace(root)
   writeFixtureBlockList(root)
-  const relative = `components/blocks/${FIXTURE_PROSE_TYPE}.tsx`
-  const source = `export function FixtureProse({ block, ctx }) {
+  const relative = `components/blocks/${type}.tsx`
+  mkdirSync(join(root, "components/blocks"), { recursive: true })
+  writeFileSync(join(root, relative), source)
+  return lintRendererSource(type, root, [relative]).failures.join("\n")
+}
+
+function expectRefusal(type: string, source: string, field: string, family: Family) {
+  expect(headingPolicy(type, source)).not.toContain("renderer heading policy:")
+  const refused = headingPolicy(type, mutate(source, field, family))
+  expect(refused).toContain("renderer heading policy:")
+  expect(refused).toContain(field)
+}
+
+// The same rule for a block that a site owner made, whatever shipped blocks the site still has.
+test.each(families)("RF4d source policy refuses %s on a non-title field of the site owner's block", (family) => {
+  expectRefusal(FIXTURE_PROSE_TYPE, `export function FixtureProse({ block, ctx }) {
   const fields = bindBlockFields(fixtureProseDef, block)
   return (
     <section>
@@ -133,22 +146,21 @@ test.each(families)("RF4d source policy refuses %s on a non-title field of the s
     </section>
   )
 }
-`
-  mkdirSync(join(root, "components/blocks"), { recursive: true })
-  const lint = (text: string) => {
-    writeFileSync(join(root, relative), text)
-    return lintRendererSource(FIXTURE_PROSE_TYPE, root, [relative]).failures.join("\n")
-  }
-  expect(lint(source)).not.toContain("renderer heading policy:")
-  const refused = lint(mutate(source, "primary.body", family))
-  expect(refused).toContain("renderer heading policy:")
-  expect(refused).toContain("primary.body")
+`, "primary.body", family)
 })
 
-for (const profileRow of INSTALLED_BLOCK_TYPES.filter(type => type in fields).flatMap((type) =>
-    families.map((family) => ({ type, family }))
-  )) {
-  test.each([profileRow])("RF4d source CLI rejects $type $family on a non-title field", blockProfile([profileRow.type]),
+const shipped = INSTALLED_BLOCK_TYPES.filter(type => type in fields)
+for (const profileRow of shipped.flatMap((type) => families.map((family) => ({ type, family })))) {
+  test.each([profileRow])("RF4d source policy refuses $type $family on a non-title field", blockProfile([profileRow.type]),
+    ({ type, family }) => {
+      expectRefusal(type, readFileSync(resolve(`components/blocks/${type}.tsx`), "utf8"), fields[type]!, family)
+    }
+  )
+}
+
+// One block is enough for the command line: it prints the refusal of the same check and ends with 1.
+for (const type of shipped.slice(0, 1)) {
+  test.each([{ type, family: families[0] }])("RF4d source CLI rejects $type $family on a non-title field", blockProfile([type]),
     async ({ type, family }) => {
       const result = await sourceCli(
         type,

@@ -20,8 +20,8 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("convex/react", () => ({
-  // The Trash question also asks for the published pages under the page
-  // (B502); an archived page has none, so that read answers empty here.
+  // The Trash question also asks for the published pages under the
+  // page; an archived page has none, so that read answers empty here.
   useConvex: () => ({
     query: (reference: unknown, args: unknown) =>
       getFunctionName(reference as never) === "cms/publication:listPublishedPageDescendants"
@@ -358,7 +358,7 @@ describe("ArchiveList", () => {
       })
     })
 
-    test("a row in two live menus names them in the Trash confirm (B230)", async () => {
+    test("a row in two live menus names them in the Trash confirm", async () => {
       mocks.liveMenus.mockResolvedValueOnce({ slugs: ["footer", "primary"], truncated: false })
       mocks.confirm.mockResolvedValue(false)
       showSnapshotRows()

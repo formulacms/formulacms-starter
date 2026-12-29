@@ -115,7 +115,7 @@ describe("rename", () => {
     await waitFor(() => expect(menu()).toHaveFocus())
   })
 
-  // B512 cases 2/4: rename explains the definition defect through one toast.
+  // Rename explains the definition defect through one toast.
   it.each(["en", "fr"] as const)("says in %s why the block has a definition that refuses it", async (locale) => {
     const messages = locale === "fr" ? fr : en
     const [[cause, rule]] = Object.entries(ADMISSION_CAUSES) as [[keyof typeof en.blocks.admission, string]]

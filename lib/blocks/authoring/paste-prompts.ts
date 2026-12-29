@@ -4,6 +4,7 @@
 // Below it stands the text for a block from a description, which shares <parts> and <limits>.
 import { part } from "@/lib/site-facts"
 import { BLOCK_GROUPS } from "@/lib/blocks/builder"
+import { ITEM_DIFFERENCE_RULES, MAP_OR_VIDEO_RULE, NO_SWITCH_RULE, SAME_FORM_LIST_RULE, SELF_FILLING_LIST_RULE } from "./scope-rules"
 
 import type { LeftOut } from "./code/check-types"
 
@@ -60,15 +61,14 @@ CONTENT
   also when it is one short paragraph.
 - Report every class and responsive line break that a rich text field cannot
   reproduce in "lost".
+- ${SAME_FORM_LIST_RULE}
+  Two buttons side by side stay link1 and link2.
 - Neighbouring items with the same parts and the same classes become one list,
   whatever their tags, in the form shown in <parts>. A pasted ol stays an ol; every
   other container becomes a ul. Each item is an li. The classes of the container
   stand on the ul or ol, those of the item on the li. When the item itself is a
   link or a button, its padding, height, width and focus classes stand on the link.
-- Not a difference between items: other words, another icon drawing, and an inner
-  list with another number of items.
-- If one item has another class, another part or a part less, make no list of
-  that group: write the items separately, each with its own fields, and report it.
+- ${ITEM_DIFFERENCE_RULES}
 - Exception: when only the first or only the last item differs, by a class or by an
   element without content such as a line, it stays one list, in the form of <parts>
   for the first and the last item.
@@ -118,8 +118,8 @@ CORRECT HTML
   never a plain text: also a card title, a short label, the name of an author, a
   number or a price. Put no heading tag around a title field: the field writes the
   tag.
-- Three or more parallel items (cards, logos, short feature lines) are a list, also
-  when the paste uses separate paragraphs or boxes. Running text is not a list.
+- Parallel items (cards, logos, short feature lines) are a list, also when the paste
+  uses separate paragraphs or boxes. Running text is not a list.
 - Text that stands alone is a paragraph. Text inside a paragraph, a link or a list
   line is a span. A quote that stands alone is a blockquote.
 
@@ -239,7 +239,7 @@ A space that stands inside the tag of the larger text stays inside that tag: <st
 "lost" and "unknown" are lists of short lines. "lost": what the paste shows and the block does not keep, with the place and the reason; an empty picture, icon or link, a changed tag and a button that became a link are not losses. "unknown": what the code does not tell, such as what a script would add.`
 
 const limits = `Fields
-- Only these kinds: title, text, rich text, image, icon, link with its label, and list. No yes/no, choice, number or date field, so no field can switch a look, a class or a part on or off.
+- Only these kinds: title, text, rich text, image, icon, link with its label, and list. ${NO_SWITCH_RULE}
 - Every field is required and is drawn in the jsx. Every text has its words in the sample; only the label of an icon link without any name is "". Every icon, picture and link is empty there: "" for an icon, only the alt text for a picture, { "type": "none" } for a link, "href": "" for a link in a sentence.
 - A list has at least one item. Each place in the paste has its own field, also when two places have the same words. An icon in a list is a field in each item, also when every item shows the same icon.
 - All items of one list have the same fields, all filled, and the same classes. Only the first or the last item may look different, in the form of <parts>.
@@ -321,9 +321,8 @@ ${Object.entries(promptRefusals).map(([code, when]) => `  ${code}: ${when}.`).jo
 PARTS THAT CANNOT WORK IN A BLOCK
 - Design the look of the section also when a part of it cannot work in a block. Never
   refuse it for that, and never leave the part out.
-- A map or a video is a picture field. Its alt text says what belongs there.
-- A list that would fill itself, such as the newest posts of the site, is a list with a
-  few example items. The rules below for facts and square brackets hold for them too.
+- ${MAP_OR_VIDEO_RULE}
+- ${SELF_FILLING_LIST_RULE} The rules below for facts and square brackets hold for them too.
 - A slider or carousel is a row that the visitor scrolls sideways, with all its items
   in it. It needs no script. Draw no arrows and no dots for it.
 - A part that needs a script, such as a countdown, tabs or a calculator, is drawn as it
@@ -354,8 +353,10 @@ CONTENT
 - A sentence with styled words or a link in it is one rich text field with the profile
   inline, several paragraphs are one with the profile full, and the answer in a list
   of questions is one with the profile basic. Every other text is a text field.
-- Three or more parallel items (cards, people, prices, questions) are one list, and
-  all its items have the same fields and the same look.
+- ${SAME_FORM_LIST_RULE}
+  Two buttons side by side stay link1 and link2.
+- All items of a list (cards, people, prices, questions) have the same fields and the
+  same look.
 - A picture is an image field: its sample is an alt text that says which picture
   belongs there, and you choose its placeholderSize. Write no placeholderNaturalSize.
 

@@ -226,12 +226,15 @@ describe("per-language page states", () => {
   })
 
   test("the editor and the list project identical locale entries, archived pages included", async () => {
+    // Only the editor needs to know which fields it was opened with.
+    const withoutFields = (edit: { publication?: { locales: object[] } | null } | null) =>
+      edit?.publication?.locales.map((entry) => ({ ...entry, blockFields: undefined }))
     const { owner } = await fixture()
     const pageId = await createPage(owner, "about", ["en", "fr"])
     await publish(owner, pageId, "en")
     const listed = await row(owner, pageId)
     const edit = await owner.query(api.cms.pages.getForEdit, { id: pageId })
-    expect(edit?.publication?.locales).toEqual(listed.locales)
+    expect(withoutFields(edit)).toEqual(listed.locales)
     expect(edit?.publication?.sharedDraftGeneration).toBe(
       listed.sharedDraftGeneration
     )
@@ -244,7 +247,7 @@ describe("per-language page states", () => {
     expect(inArchive.status).toBe("archived")
     expect(byLocale(inArchive.locales, "en")?.state).toBe("published")
     const edit2 = await owner.query(api.cms.pages.getForEdit, { id: pageId })
-    expect(edit2?.publication?.locales).toEqual(inArchive.locales)
+    expect(withoutFields(edit2)).toEqual(inArchive.locales)
   })
 
   test("listSummaries adds livePaths while preserving its existing shape", async () => {

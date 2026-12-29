@@ -224,7 +224,7 @@ function exists(root: string, path: string): boolean {
 }
 
 /**
- * The one message for a required file that is gone (seat ruling S1b). The
+ * The one message for a required file that is gone. The
  * first-copy step and the site check of C5b both call it, so the two never
  * disagree.
  * - Git has the file: the exact `git restore` command, which is Git's command

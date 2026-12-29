@@ -50,6 +50,7 @@ vi.mock("@/lib/auth/server", () => ({
 vi.mock("next-intl/server", () => ({
   getTranslations: async () => (key: string) => `Admin ${key}`,
   getFormatter: async () => ({}),
+  getLocale: async () => "en",
 }))
 
 // Exercise our real read wrapper; only the framework cache boundary is a seam.
@@ -90,7 +91,8 @@ vi.mock("@/components/content-types", async () => {
 })
 
 vi.mock("@/components/seo/json-ld", () => ({ PageJsonLd: mocks.pageJsonLd }))
-vi.mock("@/convex/lib/pages/blockBodyContent", () => ({
+vi.mock("@/convex/lib/pages/blockBodyContent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/convex/lib/pages/blockBodyContent")>()),
   hasBlockBody: () => true,
 }))
 vi.mock("@/convex/lib/contentTypes/routing", async (importOriginal) => {
@@ -133,6 +135,7 @@ const config = {
   enabledLocales: ["en", "fr"],
   homePageId: null as string | null,
   siteUrl: "https://example.com",
+  timezone: "America/Montreal",
   languageVersion: 1,
 }
 
@@ -248,7 +251,7 @@ describe("public localized Page route", () => {
     )
     render(await CmsPage({ params: Promise.resolve({ locale, path }) }))
     expect(mocks.redirect).not.toHaveBeenCalled()
-    expect(mocks.buildBlockRenderContext).toHaveBeenCalledWith(expect.objectContaining({ publicPath: formPath }))
+    expect(mocks.buildBlockRenderContext).toHaveBeenCalledWith(expect.objectContaining({ publicPath: formPath, timeZone: "America/Montreal" }))
   })
 
   test("an ordinary empty page is not marked Home", async () => {

@@ -36,7 +36,7 @@ async function fixture(locales = LANGUAGES) {
   })
   const home = await create("home")
   await t.run((ctx) => ctx.db.insert("siteSettings", {
-    siteName: "B502 reads", siteUrl: "", defaultLocale: "en", enabledLocales: locales, homePageId: home, updatedAt: 1,
+    siteName: "reads", siteUrl: "", defaultLocale: "en", enabledLocales: locales, homePageId: home, updatedAt: 1,
   }))
   const publish = async (pageId: Id<"pages">, locale: string) => {
     const p = (await owner.query(api.cms.pages.getForEdit, { id: pageId }))!.publication!
@@ -66,7 +66,7 @@ async function fixture(locales = LANGUAGES) {
   return { t, owner, home, published, publish, measure }
 }
 
-test("B502 shared callers retain their numeric base read ceilings at depth five in five languages", async () => {
+test("shared callers retain their numeric base read ceilings at depth five in five languages", async () => {
   const f = await fixture()
   const ancestors: Id<"pages">[] = []
   for (let depth = 0; depth < 4; depth++) ancestors.push(await f.published(`level-${depth}`, ancestors.at(-1)))
@@ -76,14 +76,14 @@ test("B502 shared callers retain their numeric base read ceilings at depth five 
   const picker = await f.measure(api.cms.pages.listLinkablePages, { limit: 50, includeDrafts: true, locale: "en" })
   const editor = await f.measure(api.cms.pages.getForEdit, { id: leaves[0]! })
   const verifiedEditor = await f.measure(api.cms.pages.getForEdit, { id: leaves[0]!, liveLocale: "en" })
-  process.stdout.write(`B502 production metrics shared=${JSON.stringify({ summaries: summaries.metrics, picker: picker.metrics, editor: editor.metrics, verifiedEditor: verifiedEditor.metrics })}\n`)
+  process.stdout.write(`production metrics shared=${JSON.stringify({ summaries: summaries.metrics, picker: picker.metrics, editor: editor.metrics, verifiedEditor: verifiedEditor.metrics })}\n`)
   const small = await fixture()
   const smallAncestors: Id<"pages">[] = []
   for (let depth = 0; depth < 4; depth++) smallAncestors.push(await small.published(`level-${depth}`, smallAncestors.at(-1)))
   const smallLeaves: Id<"pages">[] = []
   for (let i = 0; i < 5; i++) smallLeaves.push(await small.published(`leaf-${i}`, smallAncestors.at(-1)))
   const verifiedSmallEditor = await small.measure(api.cms.pages.getForEdit, { id: smallLeaves[0]!, liveLocale: "en" })
-  process.stdout.write(`B502 production metrics verified-scaling=${JSON.stringify({ largeLeaves: 50, large: verifiedEditor.metrics, smallLeaves: 5, small: verifiedSmallEditor.metrics })}\n`)
+  process.stdout.write(`production metrics verified-scaling=${JSON.stringify({ largeLeaves: 50, large: verifiedEditor.metrics, smallLeaves: 5, small: verifiedSmallEditor.metrics })}\n`)
   expect(summaries.result.map((row) => row._id).sort()).toEqual([f.home, ...ancestors, ...leaves].sort())
   expect(picker.result.map((row) => row._id).sort()).toEqual([f.home, ...ancestors, ...leaves].slice(0, 50).sort())
   expect(editor.result?.page._id).toBe(leaves[0])
@@ -92,9 +92,9 @@ test("B502 shared callers retain their numeric base read ceilings at depth five 
   expect(verifiedSmallEditor.result?.publication?.locales.find((row) => row.locale === "en")?.livePath)
     .toBe("/level-0/level-1/level-2/level-3/leaf-0")
   expect.soft(summaries.reads).toBeLessThanOrEqual(2_121)
-  expect.soft(picker.reads).toBeLessThanOrEqual(1_926)
+  expect.soft(picker.reads).toBeLessThanOrEqual(10)
   expect.soft(editor.reads).toBeLessThanOrEqual(43)
-  // Seat 08:56Z: a separate one-shot per-edited-locale/Publish URL check,
+  // A separate one-shot per-edited-locale/Publish URL check,
   // inside existing platform headroom; the ordinary editor ceiling stays 43.
   expect.soft(verifiedEditor.reads).toBeLessThanOrEqual(92)
   expect.soft(verifiedEditor.metrics.bytesRead).toBeLessThanOrEqual(65_536)
@@ -102,7 +102,7 @@ test("B502 shared callers retain their numeric base read ceilings at depth five 
   expect.soft(verifiedSmallEditor.metrics.bytesRead).toBeLessThanOrEqual(65_536)
 }, 120_000)
 
-test("B502 25 disjoint depth-five leaves fit the list budget and a cold per-row query fits 1000 reads", async () => {
+test("25 disjoint depth-five leaves fit the list budget and a cold per-row query fits 1000 reads", async () => {
   const f = await fixture()
   const parents: Id<"pages">[] = []
   // All ancestors precede every leaf, so descending pagination really selects 25 leaves.
@@ -114,18 +114,18 @@ test("B502 25 disjoint depth-five leaves fit the list budget and a cold per-row 
   const leaves: Id<"pages">[] = []
   for (let i = 0; i < 25; i++) leaves.push(await f.published(`leaf-${i}`, parents[i]))
   const list = await f.measure(api.cms.publication.listAdminPages, { paginationOpts: { numItems: 25, cursor: null }, scope: "content" })
-  process.stdout.write(`B502 production metrics disjoint-list=${JSON.stringify(list.metrics)}\n`)
+  process.stdout.write(`production metrics disjoint-list=${JSON.stringify(list.metrics)}\n`)
   expect(list.result.page.map((row) => row._id).sort()).toEqual([...leaves].sort())
   // Measured restored shared builder: 979; ceil(979 * 1.10) = 1077.
   expect(list.reads).toBeLessThanOrEqual(1_077)
   const row = await f.measure(availability, { pageId: leaves[0]! })
-  process.stdout.write(`B502 production metrics cold-row=${JSON.stringify(row.metrics)}\n`)
+  process.stdout.write(`production metrics cold-row=${JSON.stringify(row.metrics)}\n`)
   expect(row.result).toEqual([...LANGUAGES].sort().map((locale) => ({ locale, ancestorNotPublic: false })))
   expect(row.reads).toBeLessThanOrEqual(1_000)
   // 59 full checks, 2026-12-24: median 54 s, 95% under 103 s, slowest 116 s.
 }, 240_000)
 
-test.each([256, 257])("B502 descendants meter %i eligible ancestry rows with preferred-language replacement", async (ancestryRows) => {
+test.each([256, 257])("descendants meter %i eligible ancestry rows with preferred-language replacement", async (ancestryRows) => {
   const f = await fixture()
   const parent = await f.published("parent")
   // 98 descendants + parent + home = 100 pages, depth at most five.
@@ -149,7 +149,7 @@ test.each([256, 257])("B502 descendants meter %i eligible ancestry rows with pre
     .take(258))
   expect(references).toHaveLength(ancestryRows)
   const result = await f.measure(descendants, { pageId: parent, locale: "pt" })
-  process.stdout.write(`B502 production metrics descendants-${ancestryRows}=${JSON.stringify(result.metrics)}\n`)
+  process.stdout.write(`production metrics descendants-${ancestryRows}=${JSON.stringify(result.metrics)}\n`)
   expect(result.result.pages).toHaveLength(3)
   expect(result.result.pages.every((row) => row.title.endsWith("pt"))).toBe(true)
   expect(result.result).toMatchObject({ more: 95, truncated: ancestryRows > 256 })
@@ -158,7 +158,7 @@ test.each([256, 257])("B502 descendants meter %i eligible ancestry rows with pre
   expect(result.reads).toBeLessThanOrEqual(3_500)
 }, 120_000)
 
-test("B502 historical ancestor fan-out stops before the production read limit", async () => {
+test("historical ancestor fan-out stops before the production read limit", async () => {
   const f = await fixture(["en"])
   const a = await f.published("a")
   const b = await f.published("b", a)
@@ -200,14 +200,14 @@ test("B502 historical ancestor fan-out stops before the production read limit", 
     .take(257))
   expect(references).toHaveLength(183)
   const row = await f.measure(availability, { pageId: leaves.at(-1)! })
-  process.stdout.write(`B502 production metrics historical-cold-row=${JSON.stringify(row.metrics)}\n`)
+  process.stdout.write(`production metrics historical-cold-row=${JSON.stringify(row.metrics)}\n`)
   expect(row.result).toEqual([{ locale: "en", ancestorNotPublic: false }])
   expect(row.reads).toBeLessThanOrEqual(1_000)
   expect(row.metrics.databaseQueries).toBeLessThanOrEqual(640)
   expect(row.metrics.documentsRead).toBeLessThanOrEqual(4_000)
   expect(row.metrics.bytesRead).toBeLessThanOrEqual(2 * 1024 * 1024)
   const result = await f.measure(descendants, { pageId: a, locale: "en" })
-  process.stdout.write(`B502 production metrics historical-descendants=${JSON.stringify(result.metrics)}; result=${JSON.stringify(result.result)}\n`)
+  process.stdout.write(`production metrics historical-descendants=${JSON.stringify(result.metrics)}; result=${JSON.stringify(result.result)}\n`)
   expect(result.result.truncated).toBe(true)
   expect(result.result.pages).toHaveLength(3)
   expect(result.result.pages.every((page) => references.some((ref) => ref.pageId === page.pageId))).toBe(true)

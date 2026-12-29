@@ -29,7 +29,7 @@ function canonicalNavItem(id: string, targetId?: Id<"pages">): NavItem {
   }
 }
 
-describe("Plan 035 C3 canonical target references", () => {
+describe("canonical target references", () => {
   test.each(["legacy", "columns"])("identity mapping preserves exact %s stored shape and target order", (layout) => {
     const sections = [{
       id: "body", kind: "linkGroup" as const,
@@ -420,7 +420,7 @@ describe("canonical menu mutation reference integration", () => {
       })
       return pageId
     }
-    // B24: restore prunes targets that disappeared while the menu was deleted.
+    // Restore prunes targets that disappeared while the menu was deleted.
     const targetId = await publishedTarget("target")
     const changedTargetId = await publishedTarget("changed-target")
     const linkable = await asOwner.query(api.cms.pages.listLinkablePages, {

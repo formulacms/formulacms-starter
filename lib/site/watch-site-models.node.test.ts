@@ -27,19 +27,22 @@ function site() {
   return { root, write, index }
 }
 
-test("a change in the descriptor of a block that is newer than the watch gives a file of convex/ a new time", async () => {
+test.each([descriptor, "site/tables/late.ts"])("a change in %s, newer than the watch, gives a file of convex/ a new time", async (model) => {
   const { write, index } = site()
-  const watcher = watchSiteModels(roots[0]!)!
+  const changed: string[] = []
+  const watcher = watchSiteModels(roots[0]!, (type) => changed.push(type))!
   try {
-    write(descriptor, "export const late = 1\n")
+    write(model, "export const late = 1\n")
     write("site/blocks/late/renderer.tsx", "export const Late = 1\n")
     await wait(600)
     write("site/blocks/late/renderer.tsx", "export const Late = 2\n")
     await wait(600)
     expect(statSync(index).mtimeMs).toBe(1000)
-    write(descriptor, "export const late = 2\n")
+    write(model, "export const late = 2\n")
     await vi.waitFor(() => expect(statSync(index).mtimeMs).toBeGreaterThan(1000), { timeout: 5000 })
     expect(readFileSync(index, "utf8")).toBe("export {}\n")
+    // The drawing is checked again after a change of the block, never for a table.
+    expect(new Set(changed)).toEqual(new Set(["late"]))
   } finally { watcher.close() }
 })
 

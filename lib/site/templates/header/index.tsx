@@ -12,7 +12,7 @@ import { MainNav } from "./main-menu"
 import { MobileNav } from "./phone-menu"
 
 /**
- * B903: the width of the longest word of a text name, in units of its font
+ * The width of the longest word of a text name, in units of its font
  * size, a little more than measured in the site font at this weight. Below
  * `sm` the name's size is the free width (`--site-name-room`) divided by this,
  * from 12 to 16 px, so an ordinary word stays whole.
@@ -63,7 +63,7 @@ export function SiteHeader({
       href={homeHref}
       data-header-fit="name"
       aria-label={siteName ?? messages.homeLabel}
-      // B903: an image logo keeps its size; a text name may wrap. From `lg` it
+      // An image logo keeps its size; a text name may wrap. From `lg` it
       // starts at its longest word and takes the free room up to one line, so a
       // full row first wraps it, then cuts the account name.
       className={
@@ -109,7 +109,7 @@ export function SiteHeader({
         } as CSSProperties
       }
     >
-      {/* B903: from `xl` the row starts at the content's left edge and is as wide
+      {/* From `xl` the row starts at the content's left edge and is as wide
           as its narrowest content: at least up to the content's right edge, at
           most up to the window's edge. So a full row uses the empty side margin
           before it gives way to the menu button. */}
@@ -146,7 +146,7 @@ export function SiteHeader({
           </div>
         </div>
       </div>
-      {/* B903, B921: the phone menu and the submenus need JavaScript. Without it,
+      {/* The phone menu and the submenus need JavaScript. Without it,
           these plain links are the main menu below 1024 px, and at every width
           when the menu has submenus. */}
       <PlainMenuLinks

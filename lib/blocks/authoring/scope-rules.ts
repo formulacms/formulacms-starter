@@ -1,3 +1,17 @@
+/** What stands in the place of a field that a new block cannot have. Snapshot, From code and Prompt share these words. */
+export const NO_SWITCH_RULE = "No yes/no, choice, number or date field, so no field can switch a look, a class or a part on or off."
+export const SAME_FORM_LIST_RULE = `Items or lines of the same form are one list, also when there are only two, and
+  also inside an item of another list. A label or a heading before them is no item:
+  it is a field of its own, before the list. Never write numbered fields for them,
+  such as line1 and line2.`
+export const ITEM_DIFFERENCE_RULES = `Not a difference between items: other words, another icon drawing, and an inner
+  list with another number of items.
+- If one item has another class, another part or a part less, make no list of
+  that group: write the items separately, each with its own fields, and report it.`
+export const MAP_OR_VIDEO_RULE = "A map or a video is a picture field. Its alt text says what belongs there."
+export const SELF_FILLING_LIST_RULE = `A list that would fill itself, such as the newest posts of the site, is a list with a
+  few example items.`
+
 /** Creation-only scope rules. Tweak and refine flows already target one Block. */
 export const BLOCK_STRUCTURE_RULES = [
   "A block is ONE independently placeable editorial section with ONE editorial job. The test is whether an editor could place it on another page by itself and it would still make sense.",

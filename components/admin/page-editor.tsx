@@ -210,6 +210,7 @@ import {
   summarizeLocaleContent,
 } from "./page-editor/lib/content"
 import {
+  blockGapPath,
   checklistItemKey,
   checklistItemsKey,
   publishBlockerMessage,
@@ -727,7 +728,7 @@ function PageEditorSession({
   const tPrePublish = useTranslations("editor.prePublish")
   const resolveChecklistTarget = useChecklistTarget()
 
-  // B162: these reads never throw during render. A failure shows one local
+  // These reads never throw during render. A failure shows one local
   // error in the notice area; the data stays as while loading.
   const siteConfigQuery = useResilientQuery(api.cms.settings.getSiteConfig, {})
   const siteConfig = siteConfigQuery.data
@@ -1093,7 +1094,7 @@ function PageEditorSession({
       initialPageDraftHandoff?.slug ??
       initialSlugFor(currentLocale)
   )
-  /** The address the owner last typed, until its check catches up (B162). */
+  /** The address the owner last typed, until its check catches up. */
   const [typedSlug, setTypedSlug] = useState<string | null>(null)
   const [slugLinked, setSlugLinked] = useState(
     () => {
@@ -1329,7 +1330,7 @@ function PageEditorSession({
   const repeatedPreviewConflictRef = useRef<PreviewInlineEditCommit | null>(
     null
   )
-  // Descriptor-generic field bags (plan 029 C8). Populated once from the
+  // Descriptor-generic field bags. Populated once from the
   // stored doc + primitive defaults; the generic Content panel edits them,
   // save merges them into the descriptor-shaped `draft.localized` bag.
   // `sharedFieldValues` covers non-system-owned shared descriptor fields
@@ -1492,7 +1493,7 @@ function PageEditorSession({
       }
     )
 
-    // Plan 029 C9a — filter descriptor `missing_required_field` items whose
+    // Filter descriptor `missing_required_field` items whose
     // unsaved editor state already has content. The core-checked fields
     // (title/meta) have their own filter branch below; descriptor fields
     // use the same emptiness contract the server checklist used to emit
@@ -1509,7 +1510,7 @@ function PageEditorSession({
     }): boolean => {
       if (item.code !== "missing_required_field") return true
       const field = item.field ?? ""
-      // Plan 029 C9a — advisor-flagged bug: `isPrimitiveValueEmpty` on a
+      // Advisor-flagged bug: `isPrimitiveValueEmpty` on a
       // top-level group/list returns non-empty when ANY child is populated,
       // so a required nested leaf (e.g. `socials[0].url` empty while
       // `socials[0].platform` is filled) would have its blocker filtered
@@ -1601,7 +1602,7 @@ function PageEditorSession({
     ? undefined
     : SnapshotHistoryPanelSlot
   const historyInstalled = HistoryPanelSlot !== undefined
-  // Non-routable content types (testimonial — plan 029 C10) have
+  // Non-routable content types (such as testimonial) have
   // no public URL to serve SEO metadata against, and their
   // pure-form arm's `localizedValidator` doesn't accept
   // `metaTitle`/`metaDescription` — so the SEO tab is hidden.
@@ -1807,7 +1808,7 @@ function PageEditorSession({
 
   const addressMessages = usePageAddressMessages(defaultLocale)
   // The address check waits 300 ms after the owner's last keystroke in the
-  // address or the Heading (B162). Any other change (language switch, draft
+  // address or the Heading. Any other change (language switch, draft
   // adoption, restore, allocation) checks the address on screen at once, as
   // before, so the allocation linkage reads the current address.
   const [checkedSlug, setCheckedSlug] = useState(slug)
@@ -2082,7 +2083,7 @@ function PageEditorSession({
       ? {
           locale: submitted.locale,
           structureVersion: checklistStructureVersions.current.get(submitted.locale) ?? 0,
-          blocksKey: checklistBlocksKey(submitted.draft.blocks),
+          blocksKey: checklistBlocksKey(submitted.draft.blocks as Block[]),
         }
       : undefined
     const result = await saveEditorSnapshotDraft({
@@ -2401,7 +2402,7 @@ function PageEditorSession({
     },
     refuseDraft(draft, { snapshot, addressCleared }) {
       // Runs only for a localized write (title, content or address). Save
-      // accepts an empty Heading (owner 2026-11-28, B293): only Publish needs
+      // accepts an empty Heading (owner 2026-11-28): only Publish needs
       // it. Every caller is a user action, so the toast never fires from a
       // background tick.
       // Legacy path: clearing a non-default locale's address is legitimate
@@ -2776,7 +2777,7 @@ function PageEditorSession({
         metaTitle: saved?.metaTitle,
         metaDescription: saved?.metaDescription,
         blocks: saved?.blocks,
-        // Plan 029 C9a — descriptor localized fields (author roleTitle/bio,
+        // Descriptor localized fields (author roleTitle/bio,
         // future faq/testimonial) count towards hasAny/hasTranslatable so
         // the transfer popover doesn't lie about empty locales that in
         // fact carry descriptor content.
@@ -2845,7 +2846,7 @@ function PageEditorSession({
 
   function hasAnyTransferContentForTransfer(locale: Locale): boolean {
     const c = getLocaleEditorContentForTransfer(locale)
-    // Plan 029 C9a — descriptor localized fields feed into the transfer
+    // Descriptor localized fields feed into the transfer
     // popover's "has content" indicator via `summarizeLocaleContent`, so
     // an author with only roleTitle/bio filled in doesn't look empty.
     const draftLocalizedValues =
@@ -3139,7 +3140,7 @@ function PageEditorSession({
     setSeoOgDescription(draft.seoOgDescription)
     setCopiedLanguageValues(draft.copiedLanguageValues)
     setSeoOgImage(draft.seoOgImage)
-    // Plan 029 C8 — descriptor-generic bags participate in recovery.
+    // Descriptor-generic bags participate in recovery.
     // v1 payloads are refused by `readRecoveryDraft` so if we're here,
     // the bags are guaranteed present.
     setSharedFieldValues(draft.sharedFieldValues ?? {})
@@ -3188,9 +3189,9 @@ function PageEditorSession({
       },
       seo,
     })
-    // Plan 029 C8 + ADR-0041 §Migration step 2 — createPage's
+    // ADR-0041 §Migration step 2 — createPage's
     // `localizedContentInput` only accepts the system-owned title/meta/
-    // blocks bag today (C10 widens it). Follow the create with a single
+    // blocks bag today. Follow the create with a single
     // draft write so the recovered copy carries descriptor-generic
     // localized fields (author roleTitle/bio) and non-owned shared
     // descriptor values (author name/socials, post category) into the
@@ -3621,7 +3622,7 @@ function PageEditorSession({
   // Every Heading writer (header, Settings, their AI results, the preview)
   // stores the one heading-root form the preview capture and Save validate.
   function handleHeadingChange(value: string) {
-    // B133: a pending Copy/Push transfer locks every Heading writer too.
+    // A pending Copy/Push transfer locks every Heading writer too.
     if (transferPendingRef.current) return
     const heading = toFieldShape(headingContract, value).value
     setLocalizedFieldValues({ ...localizedFieldValues, heading })
@@ -4161,22 +4162,29 @@ function PageEditorSession({
     if (!hasChecklistBlockField(item)) return openReadinessReport()
     const target = resolveChecklistTarget(item, currentLocale)
     if (!target.blockId || !target.fieldPath) return openReadinessReport()
-    const field = { blockId: target.blockId, fieldPath: target.fieldPath }
-    const saved = asBlockBodyLocaleBag(page.content?.[target.locale])?.blocks ?? []
-    const binding = captureSavedChecklistField(saved, field, item.params?.blockType)
-    if (!binding ||
-      (binding.repeated && !canUseSavedChecklistItem(target.locale, saved, item)) ||
-      !switchToChecklistLocale(target.locale) ||
-      !savedChecklistFieldMatches(
-        binding,
-        blocksRef.current,
-        invalidatedChecklistLocales.current.has(target.locale),
-      )) return openReadinessReport()
+    // An empty field of the blocks on the screen has its address there. Only an
+    // item that the saved page alone knows is compared with the saved page.
+    const onScreen = blockGapPath(item, blocksRef.current, activeLocaleRef.current)
+    const field = { blockId: target.blockId, fieldPath: onScreen ?? target.fieldPath }
+    let repeated = onScreen !== undefined && /\.\d+(\.|$)/.test(field.fieldPath)
+    if (onScreen === undefined) {
+      const saved = asBlockBodyLocaleBag(page.content?.[target.locale])?.blocks ?? []
+      const binding = captureSavedChecklistField(saved, field, item.params?.blockType)
+      if (!binding ||
+        (binding.repeated && !canUseSavedChecklistItem(target.locale, saved, item)) ||
+        !switchToChecklistLocale(target.locale) ||
+        !savedChecklistFieldMatches(
+          binding,
+          blocksRef.current,
+          invalidatedChecklistLocales.current.has(target.locale),
+        )) return openReadinessReport()
+      repeated = Boolean(binding.repeated)
+    }
     // The target wears the accent ring while it keeps focus (owner, 2026-11-29).
     goToFieldRing.current = ringNextFocusedTarget((element) =>
-      element.closest<HTMLElement>("[data-block-field-path]")?.dataset.blockFieldPath === target.fieldPath)
-    focusPreviewField(field, undefined, binding.repeated ? blocksEpochRef.current : undefined)
-    if (binding.repeated) observePendingChecklistFocus()
+      element.closest<HTMLElement>("[data-block-field-path]")?.dataset.blockFieldPath === field.fieldPath)
+    focusPreviewField(field, undefined, repeated ? blocksEpochRef.current : undefined)
+    if (repeated) observePendingChecklistFocus()
     return true
   }
 
@@ -5193,7 +5201,7 @@ function PageEditorSession({
                 try {
                   await retryChildMove({ pageId: page._id, locale: currentLocale })
                 } catch (error) {
-                  if (isCurrent()) toast.error(displayError(error, tPageSave("publishFailed")))
+                  if (isCurrent()) toast.error(displayError(error, tPageSave("publishFailed"), false, true))
                 }
               }}>
                 {tMove("moveRetry")}
@@ -5346,7 +5354,7 @@ function PageEditorSession({
                         onPreviewSelectField={(target, result) => {
                           if (result?.status === "activated")
                             return focusPreviewField(target, result)
-                          // The form is drawn before the next letter (B1162).
+                          // The form is drawn before the next letter.
                           flushSync(() =>
                             focusPreviewField({ ...target, atOnce: true }, result)
                           )

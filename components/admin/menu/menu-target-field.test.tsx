@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import type { Id } from "@/convex/_generated/dataModel"
+import { BOUNDED_PILOT_MAX_PAGE_COUNT } from "@/convex/lib/pilotEnvelope"
 import { MenuAddressField, MenuTargetField } from "./menu-target-field"
 
 const mocks = vi.hoisted(() => ({
@@ -128,7 +129,7 @@ it("lists only pages published in the menu language, with no unpublished badge o
   expect(mocks.useQuery).toHaveBeenCalledWith(expect.anything(), {
     locale: "fr",
     includeDrafts: false,
-    limit: 100,
+    limit: BOUNDED_PILOT_MAX_PAGE_COUNT,
   })
   fireEvent.click(screen.getByRole("button", { name: "Choisir une page (FR)" }))
   expect(screen.getByText("/services")).toBeTruthy()

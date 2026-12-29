@@ -432,7 +432,7 @@ const OWNER_MADE: { name: string; primary: () => Primitive; offered: boolean }[]
   { name: "optional cta of writable text plus a required relation, in list rows", primary: () => group({ body: body(), rows: list(group({ title: text(), cta: group({ label: text(), page: page() }).optional() }), { min: 1, max: 3 }) }), offered: true },
   { name: "optional cta of writable text plus a required relation, under an unreached required group", primary: () => group({ body: body(), outer: group({ cta: group({ label: text(), page: page() }).optional() }) }), offered: true },
   { name: "optional group of a relation plus a boolean default, under an unreached required group", primary: () => group({ body: text(), outer: group({ related: group({ page: page(), flag: boolean({ default: false }) }).optional() }) }), offered: true },
-  // B326 (owner O2): an optional part with a required image, link or pair label is never written, so the block is offered.
+  // An optional part with a required image, link or pair label is never written, so the block is offered.
   { name: "optional group of writable text plus a required image", primary: () => group({ body: body(), card: group({ label: text(), picture: image() }).optional() }), offered: true },
   { name: "optional group of writable text plus a required link", primary: () => group({ body: body(), card: group({ label: text(), target: link() }).optional() }), offered: true },
   { name: "min 0 list of a button (label paired with a link)", primary: () => group({ body: body(), ctas: list(button, { max: 2 }) }), offered: true },
@@ -658,7 +658,7 @@ describe("owner-only button labels", () => {
     expect(result.state).toBe("saved")
     expect(result.repair).toBeUndefined()
     expect(mockModel).toHaveBeenCalledTimes(1)
-    expect(blockFieldGaps(readInstalledBlockDefinition(FORM), parsed.block))
+    expect(blockFieldGaps(readInstalledBlockDefinition(FORM), parsed.block, { optional: true }))
       .toContainEqual(expect.objectContaining({ path: "primary.actionLabel", code: "required_empty" }))
     const missingCopy = assemblePageCreatorBlock(FORM, "")
     // An answer without any known tag is malformed, so its heading is asked for again too.

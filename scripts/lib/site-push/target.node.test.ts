@@ -61,7 +61,7 @@ describe("one Convex target for every step", () => {
   test("the build cannot proceed without the backed-up deployment URL", () => {
     const env = { FORMULACMS_PUSH_BACKEND_URL: backend.url, NEXT_PUBLIC_CONVEX_URL: backend.url }
     expect(() => assertPushBuildTarget(env)).not.toThrow()
-    expect(() => assertPushBuildTarget({ ...env, NEXT_PUBLIC_CONVEX_URL: "https://other.convex.cloud" })).toThrow("not pushed")
+    expect(() => assertPushBuildTarget({ ...env, NEXT_PUBLIC_CONVEX_URL: "https://other.convex.cloud" })).toThrow("Nothing was put online.")
     expect(() => assertPushBuildTarget({})).toThrow()
   })
 })

@@ -365,7 +365,7 @@ function inventoryBindingAnchors(
 const SURFACE_TAGS = new Set(["header", "main", "footer", "nav", "aside"])
 
 /**
- * The named parts of every public page (Plan 033 Phase 4, ADR-0046).
+ * The named parts of every public page (ADR-0046).
  *
  * Two shapes qualify, and only these two:
  *

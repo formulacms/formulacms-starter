@@ -885,7 +885,7 @@ describe("Unit A amendment3 NEW reload loading guard", () => {
 })
 
 it.each(["retired-build", "test-build"])(
-  "NEW B1-R1 ignores delayed %s ready from a retired generation after current child connects", blockProfile([]),
+  "ignores delayed %s ready from a retired generation after current child connects", blockProfile([]),
   (buildId) => {
     const block = createSampleBlock(bannerType)
     const view = setup({ blocks: [block] })
@@ -918,7 +918,7 @@ it.each(["retired-build", "test-build"])(
     expect(view.props.onInlineEditCommit).not.toHaveBeenCalled()
   }
 )
-it("NEW B1-R1 ignores retired notices from earlier generations while accepting current retirement", () => {
+it("ignores retired notices from earlier generations while accepting current retirement", () => {
   const view = setup()
   const { frame, child, bridge } = handshake(view)
   const retired = (generation: string, buildId: string) =>
@@ -943,7 +943,7 @@ it("NEW B1-R1 ignores retired notices from earlier generations while accepting c
   expect(bridge.disconnect).toHaveBeenCalledOnce()
   expect(frame.style.visibility).toBe("hidden")
 })
-it("NEW B1-R1 ignores a current-generation ready with an unqualified claimed build", () => {
+it("ignores a current-generation ready with an unqualified claimed build", () => {
   const view = setup()
   const { frame, child, bridge } = handshake(view)
   act(() =>
@@ -1100,7 +1100,7 @@ it("initial fit is measured before passive effects and pane resize changes only 
   vi.unstubAllGlobals()
 })
 
-// B178: a keyboard-focused field never sits under the sticky preview bar.
+// A keyboard-focused field never sits under the sticky preview bar.
 it("publishes the sticky bar's height as the preview scroller's top scroll padding", () => {
   const observers: { node: Element; callback: () => void }[] = []
   let barHeight = 106

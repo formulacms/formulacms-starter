@@ -45,6 +45,16 @@
       "reason": "public field filter that a content type renderer calls"
     },
     {
+      "path": "convex/_generated/api",
+      "kind": "behaviour",
+      "reason": "the typed names of your own Convex functions. Use only your own, never `internal`: formulacms can rename its own"
+    },
+    {
+      "path": "lib/site/live-data",
+      "kind": "behaviour",
+      "reason": "reads your own query on the site and gives your sample in the Block editor"
+    },
+    {
       "path": "convex/_generated/dataModel",
       "kind": "behaviour",
       "reason": "Convex document types"

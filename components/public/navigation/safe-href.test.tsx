@@ -68,7 +68,7 @@ test.each(["https://partner.example.com/aide", "mailto:owner@example.com", "tel:
   }
 )
 
-test("B664 a French address with no // after the scheme renders as text, never a link", () => {
+test("a French address with no // after the scheme renders as text, never a link", () => {
   const html = renderToStaticMarkup(createElement(Footer, {
     chrome: null, logoUrl: null, locale: "fr", defaultLocale: "en",
     footerMenu: { nav: [{

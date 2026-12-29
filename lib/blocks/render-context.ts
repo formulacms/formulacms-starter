@@ -27,6 +27,8 @@ export async function buildBlockRenderContext(opts: {
   renderLocale: string
   presentationLocale?: string
   defaultLocale: string
+  /** The stored time zone of the site (`getSiteConfig().timezone`). */
+  timeZone?: string | null
   languageVersion: number
 } & (
   | { isPreview: true; publicPath?: string }
@@ -120,6 +122,7 @@ export async function buildBlockRenderContext(opts: {
     locale: renderLocale,
     presentationLocale: opts.presentationLocale ?? renderLocale,
     defaultLocale,
+    timeZone: opts.timeZone,
     languageVersion,
     pagePaths,
     publicLinksOnly: !isPreview,

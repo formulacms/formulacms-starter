@@ -55,7 +55,7 @@ describe("chosen H1 in public blocks", () => {
     const value = doc([3, "Answer"])
     const outline = { base: 2, block: { items: [{ title: doc([1, "Question"]), body: value }] }, fields: { "items.title": {}, "items.body": { kind: "body" as const, parent: "items.title" } } }
     const html = renderToStaticMarkup(<RichTextContent value={value} profile="basic" fieldPath="items[0].body" ctx={{ locale: "en", defaultLocale: "en", pagePaths: {}, outline }} />)
-    expect(html).toContain("<h3>Answer</h3>")
+    expect(html).toMatch(/<h3[^>]*>Answer<\/h3>/)
   })
   test("an H1 in a text changes no other heading", () => {
     expect(headings([rich("a", 2, [[3, "Before"], [1, "First"], [3, "After"], [4, "Nested"]])])).toEqual(["H2 Title a", "H3 Before", "H1 First", "H3 After", "H4 Nested"])

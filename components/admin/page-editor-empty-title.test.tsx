@@ -9,7 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel"
 import type { Page } from "./page-editor/lib/types"
 import { GO_TO_FIELD_RING } from "./page-editor/lib/readiness"
 
-// Mounted editor: Save accepts an empty Page name (owner 2026-11-28, B293) and
+// Mounted editor: Save accepts an empty Page name (owner 2026-11-28) and
 // the Heading shows its Required line while it is empty; a blank address
 // still refuses Save with a toast.
 const mocks = vi.hoisted(() => ({
@@ -390,7 +390,7 @@ test("Copy from with an empty Page name copies after a confirm that closed the p
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
   })
-  expect(trigger).toHaveFocus()
+  await waitFor(() => expect(trigger).toHaveFocus())
   expect(mocks.closeCalls.every((took) => !took)).toBe(true)
 })
 

@@ -2,6 +2,7 @@ import { v, type Infer } from "convex/values"
 import type { BlockStructure, BlockDescriptorStructure } from "./identity"
 import { blockDefinitionProblems } from "../definitions/blocks"
 import { formatDefinitionProblems } from "../definitions/common"
+import { storedBlocks } from "./keptFields"
 
 // ---- registry + reusable field descriptors --------------------------------
 export * from "./primitives"
@@ -130,6 +131,11 @@ export function readBlockDefinition(
 ): BlockDescriptorStructure | undefined {
   return registeredDescriptorReads[type]
 }
+
+/** What the database accepts for a block. A write is checked by the functions. */
+export const storedBlockValidator = storedBlocks(
+  Object.keys(blockDefs) as BlockType[]
+)
 
 export function readInstalledBlockDefinition(
   type: InstalledBlockType

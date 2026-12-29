@@ -39,6 +39,7 @@ export async function resolveLiveFrameContext(input: LiveFrameInput) {
       renderLocale: input.locale,
       presentationLocale: input.locale,
       defaultLocale: config.defaultLocale,
+      timeZone: config.timezone,
       isPreview: true,
       languageVersion: config.languageVersion,
     }),

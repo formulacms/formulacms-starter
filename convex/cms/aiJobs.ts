@@ -1,3 +1,5 @@
+import type { StoredBlock } from "../lib/blocks/keptFields"
+import { currentBlocks, currentContent } from "../lib/blocks/current"
 import { readAiValue } from "../../lib/ai/saved-values"
 /** AI1 U1b: owner-started durable jobs. No catalog entry is added here. */
 import { ConvexError, v, type Infer } from "convex/values"
@@ -19,6 +21,7 @@ import {
   resolveOptionalModuleGuardState,
   readModuleState,
 } from "../lib/modules/state"
+import { namedFields } from "../lib/namedFields"
 import {
   assistantInstructionsForProfile,
   JOB_ASSISTANT,
@@ -402,7 +405,7 @@ export function jobGenerationInput(
           type: row.blockType!,
           text:
             row.state === "saved" && typeof row.output === "object"
-              ? flattenBlockText(row.output)
+              ? flattenBlockText(currentBlocks([row.output])[0])
               : estimating
                 ? "é".repeat(SIBLING_TEXT_CAP + 1)
                 : "",
@@ -555,7 +558,7 @@ function draftInputOf(
     pageType,
     localizedKeys: Object.keys(def.localizedFields),
     blockBody: def.capabilities.blockBody,
-    content,
+    content: currentContent(content),
     ...options,
   })
 }
@@ -796,7 +799,7 @@ async function prepare(
     ...(typeof content.cardExcerpt === "string"
       ? { cardExcerpt: content.cardExcerpt }
       : {}),
-    blocks: (content.blocks ?? []) as Block[],
+    blocks: currentBlocks((content.blocks ?? []) as StoredBlock[]),
     translatables: collectTranslatableLeaves(
       contentTypeDefs[page.pageType].localizedFields,
       content
@@ -1027,7 +1030,7 @@ export async function finish(
   if (state === "done" && job.kind === "translation") {
     if (!job.sourcePage) throw new Error("Missing pinned translation source.")
     suggestion = await assembleTranslation(
-      job.sourcePage,
+      currentContent(job.sourcePage),
       units.map((unit) => {
         if (!unit.address || typeof unit.output !== "string")
           throw new Error("Missing translation unit output.")
@@ -1038,7 +1041,7 @@ export async function finish(
     if (job.sourcePage.draft)
       suggestion = {
         ...suggestion,
-        draft: translatedDraft(job.sourcePage.draft, suggestion),
+        draft: translatedDraft(currentContent(job.sourcePage.draft), suggestion),
       }
   }
   await endJob(
@@ -1270,14 +1273,19 @@ export const claimUnit = internalMutation({
       state: "inProgress",
       claimToken,
     })
+    // Only a write job reads its siblings (earlier sections as context), and
+    // it runs one unit at a time. A translation runs up to six workers that
+    // each write their own unit row: a range read of all rows here made
+    // parallel claims conflict, so a translation claim returns none.
+    const units = job.kind === "write" ? await unitsFor(ctx, jobId) : []
     return {
-      job,
-      unit: { ...unit, state: "inProgress", claimToken },
-      // Only a write job reads its siblings (earlier sections as context), and
-      // it runs one unit at a time. A translation runs up to six workers that
-      // each write their own unit row: a range read of all rows here made
-      // parallel claims conflict, so a translation claim returns none.
-      units: job.kind === "write" ? await unitsFor(ctx, jobId) : [],
+      job: namedFields(schema.doc("aiJobs"), job),
+      unit: {
+        ...namedFields(schema.doc("aiJobUnits"), unit),
+        state: "inProgress",
+        claimToken,
+      },
+      units: units.map((row) => namedFields(schema.doc("aiJobUnits"), row)),
       claimToken,
       catalog:
         tuple.mode === "catalog"
@@ -1289,7 +1297,7 @@ export const claimUnit = internalMutation({
   },
 })
 /** Shared API/local repair state transition; never fails a job for content gaps. */
-export function writeUnitResult(unit: Pick<Unit, "repair">, output: Extract<NonNullable<Unit["output"]>, object>, parseGaps: readonly (string | NonNullable<Unit["repair"]>["gaps"][number])[] = []) {
+export function writeUnitResult(unit: Pick<Unit, "repair">, output: Block, parseGaps: readonly (string | NonNullable<Unit["repair"]>["gaps"][number])[] = []) {
   const def = readBlockDefinition(assertBlockType(output.type))
   const gaps: NonNullable<Unit["repair"]>["gaps"] = [
     ...parseGaps.map((gap) => typeof gap === "string" ? { code: "parse_gap" as const, field: gap } : gap),
@@ -1632,7 +1640,7 @@ export const pageJobResult = query({
           index,
           blockType: readBlock(block).type,
           purpose: "",
-          fields: blockTextFields(block, true),
+          fields: blockTextFields(currentBlocks([block])[0], true),
         })),
       }
     }
@@ -1643,7 +1651,7 @@ export const pageJobResult = query({
       )
       .sort((a, b) => a.index - b.index)
       .map((unit) => {
-        const output = unit.output as Infer<typeof installedBlockValidator>
+        const [output] = currentBlocks([unit.output as Extract<typeof unit.output, object>])
         return {
           index: unit.index,
           blockType: unit.blockType ?? readBlock(output).type,
@@ -1762,7 +1770,7 @@ async function acceptTranslation(
   // The draft pinned at Start with the translation applied. A job made before
   // it existed cannot be accepted (Dismiss still works): the missing baseline
   // is never rebuilt from the live source.
-  const pinned = suggestion.draft
+  const pinned = suggestion.draft && currentContent(suggestion.draft)
   if (!pinned) throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
   const localized = structuredClone(pinned.localized) as Record<string, unknown>
   const target = targetStates[0]
@@ -1883,7 +1891,7 @@ export const acceptPageJob = mutation({
     const chosenUnits = saved
       .filter((unit) => chosen.includes(unit.index))
       .sort((a, b) => a.index - b.index)
-    const chosenBlocks = chosenUnits.map((unit) => unit.output as Block)
+    const chosenBlocks = currentBlocks(chosenUnits.map((unit) => unit.output as StoredBlock))
     // A module turned off after Start: its block is never saved.
     const availability = await readBlockModuleAvailability(ctx)
     if (chosenBlocks.some((block) =>
@@ -1891,7 +1899,7 @@ export const acceptPageJob = mutation({
       throw new ConvexError("AI_JOB_BLOCK_MODULE_OFF")
     // Acceptance saves a working draft; only Publish requires complete content.
     const gaps = chosenUnits.flatMap((unit, blockIndex) => {
-      const block = unit.output as Block
+      const block = chosenBlocks[blockIndex]!
       const identity = { locale: job.locale, blockIndex, blockType: block.type, blockId: block.id }
       return [
         ...(unit.repair?.gaps ?? []).filter((gap) => gap.code === "list_overflow")
@@ -1911,8 +1919,7 @@ export const acceptPageJob = mutation({
       throw new ConvexError("AI_JOB_SOURCE_UNAVAILABLE")
     const source = await currentLocaleSource(ctx, page, stateRows[0]!)
     if (!source) throw new ConvexError("AI_JOB_SOURCE_UNAVAILABLE")
-    const current = ((source.content as { blocks?: Block[] }).blocks ??
-      []) as Block[]
+    const current = currentBlocks((source.content as { blocks?: StoredBlock[] }).blocks ?? [])
     // AI-written sections carry no presentation choice (`assembleBlock` sets
     // none) and existing ones are not new assignments, so no catalog revision
     // is needed here.

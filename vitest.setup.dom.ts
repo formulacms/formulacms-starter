@@ -5,7 +5,7 @@ import "@testing-library/jest-dom/vitest"
 import { afterAll, afterEach, vi } from "vitest"
 import { cleanup, configure } from "@testing-library/react"
 
-// Owner wait limit (2026-11-28): 5 seconds; this is not the B309 fix.
+// Owner wait limit (2026-11-28): 5 seconds.
 configure({ asyncUtilTimeout: 5000 })
 
 // Capture the real timer before individual tests can install fake timers.

@@ -6,6 +6,7 @@ import { ConvexError } from "convex/values"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
+import { installSyscallRecorder, recordSyscalls } from "../convexSyscallRecorder"
 import schema from "./schema"
 
 // ADR-0037 amendment (2026-11-17), clauses 3, 4 and 7: the translation switch
@@ -301,6 +302,26 @@ async function addMenu(site: Site) {
       nav: nav(locale === "fr"),
     })
   }
+}
+
+async function publishNewPage(site: Site, slug: string) {
+  const pageId = await site.owner.mutation(api.cms.pages.create, {
+    pageType: "page",
+    status: "draft",
+    slug,
+    title: slug,
+    content: bothLanguages(slug),
+  })
+  for (const locale of ["en", "fr"]) await publish(site, pageId, locale)
+  return pageId
+}
+
+/** Every address the build and the Redirects screen get, as "locale url". */
+async function allUrls(t: T) {
+  const rows = await t.query(api.cms.pages.getAllLocalizedPageUrls, {
+    languageVersion: await languageVersion(t),
+  })
+  return rows.map(({ locale, url }) => `${locale} ${url}`).toSorted()
 }
 
 type SwitchedType = "page"
@@ -1111,5 +1132,61 @@ describe("translation switch: impact", () => {
       { pageType: "page" }
     )
     expect(impact.hiddenVersions).toEqual({ count: 25, capped: true })
+  })
+})
+
+describe("the list of all public addresses", () => {
+  test("reads the database as often for 8 published pages as for 4", blockProfile(["rich-text"]), async () => {
+    const site = await mlSite()
+    installSyscallRecorder()
+    const measure = async () => {
+      const { result, sets } = await recordSyscalls(() => allUrls(site.t))
+      return { addresses: result.length, reads: sets.reads.length }
+    }
+    const four = await measure()
+    for (const slug of ["one", "two", "three", "four"])
+      await publishNewPage(site, slug)
+    expect(four.addresses).toBe(8)
+    expect(await measure()).toEqual({ addresses: 16, reads: four.reads })
+  })
+
+  test("lists only the addresses that visitors can open", blockProfile(["rich-text"]), async () => {
+    const site = await mlSite()
+    const goneId = await publishNewPage(site, "gone")
+    const leave = async (
+      operation: "archivePage" | "softDeletePage",
+      pageId: Id<"pages">
+    ) => {
+      const { page } = await generations(site.t, pageId, "en")
+      const args = { pageId, expectedLifecycleGeneration: page!.lifecycleGeneration }
+      // Each function by its name: the starter check follows only such names.
+      if (operation === "archivePage") await site.owner.mutation(api.cms.publication.archivePage, args)
+      else await site.owner.mutation(api.cms.publication.softDeletePage, args)
+      await drain(site.t)
+    }
+    await leave("archivePage", site.contactId)
+    await leave("softDeletePage", goneId)
+    // Neither the archived nor the trashed page; the child page and the
+    // French addresses are whole.
+    expect(await allUrls(site.t)).toEqual([
+      "en /",
+      "en /about",
+      "en /about/team",
+      "fr /fr",
+      "fr /fr/a-propos",
+      "fr /fr/a-propos/team",
+    ])
+
+    await switchOff(site, "page")
+    expect(await allUrls(site.t)).toEqual([
+      "en /",
+      "en /about",
+      "en /about/team",
+      "fr /fr",
+    ])
+
+    // A page under an archived page answers "not found".
+    await leave("archivePage", site.aboutId)
+    expect(await allUrls(site.t)).toEqual(["en /", "fr /fr"])
   })
 })

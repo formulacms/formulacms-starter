@@ -117,6 +117,8 @@ export type TargetInfo = {
   inside?: boolean
   /** The other places of a repeated part: a change changes them all. */
   twins?: TargetRect[]
+  /** A formatted text: the words stand inside the tag. */
+  rich?: boolean
   /** The tag with the words of a link or a button: the text size stands there. */
   textPart?: Partial<TargetInfo>
 }
@@ -789,7 +791,7 @@ function TargetBox({
 }
 
 /**
- * Figma-style semantic tag (Plan 025 Phase 0b) pinned to the top-left of the
+ * Figma-style semantic tag pinned to the top-left of the
  * hovered element, so *before* the click the designer sees (a) what they're about
  * to select and (b) whether it takes a direct spacing edit or routes to the AI
  * escape hatch. It is honest to the CURRENT targeting model: `isSpacingEditablePath`

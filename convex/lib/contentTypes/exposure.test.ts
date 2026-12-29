@@ -64,7 +64,7 @@ describe("ADR-0038 exposure reader mechanics", () => {
  * Behavioral regression: every descriptor's public field surface, by name.
  *
  * `publicKeys` lists the top-level `sharedFields` + `localizedFields` keys
- * that MUST be public per plan 029 C10 addendum. `adminOnlyKeys` lists the
+ * that MUST be public. `adminOnlyKeys` lists the
  * keys that MUST NOT be public. Any field not listed is unconstrained (the
  * test doesn't judge it; add it explicitly to close the gap).
  *

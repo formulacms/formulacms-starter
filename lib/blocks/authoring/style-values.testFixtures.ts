@@ -301,7 +301,7 @@ export function gridworkSpecJson() {
   }
 }
 
-/** B688: verbatim Offer cards paste, independent of handoff files at runtime. */
+/** Verbatim Offer cards paste, independent of handoff files at runtime. */
 export const OFFER_PASTE = `const plans = [
   { name: 'Discovery', price: '2 weeks', text: 'Interviews, analytics review and a written plan you can act on.' },
   { name: 'Design sprint', price: '4 weeks', text: 'Wireframes, a tested prototype and a component list for your team.' },

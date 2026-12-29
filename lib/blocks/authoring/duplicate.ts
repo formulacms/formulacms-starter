@@ -12,6 +12,7 @@ import { assertSiteBlockWritable, blockPaths } from "../../site/paths"
 import { isAllowedSiteImport } from "../../site/import-allowlist"
 import { resolveToRootModule } from "../../site/rewrite-imports"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
+import { PLAIN_PROSE } from "./code/adapt-paste"
 import { blockDefinitionToSpec, loadCurrentBlockDefinition } from "./despec"
 import { admitBlockSpec } from "./factory-policy"
 import { CODE_NAME_LIMIT, rendererComponentName, toCamel, toPascal } from "./naming"
@@ -19,6 +20,7 @@ import { rootFile } from "./paths"
 import { persistCreation, type BlockPersistenceStage } from "./persist"
 import { findBlockCreationReferenceConflicts } from "./create"
 import { readManifest, registrationIdentifiers } from "./registration"
+import type { FieldSpec } from "./scaffold"
 import { withBlockWrite } from "./write-lock"
 import { isBlockNameError } from "./name-reservation"
 
@@ -78,7 +80,7 @@ function scopedCss(css: string, from: string, to: string) {
     if (node.kind === "declaration" && parents.length === 1) return
     if (node.kind !== "rule" || parents.length) refuse("source")
     const scope = `[data-block="${from}"]`
-    if (![scope, `.dark ${scope}`, `${scope}:not(:where(.dark *))`, `${scope} .prose`].includes(node.selector)) refuse("source")
+    if (![scope, `.dark ${scope}`, `${scope}:not(:where(.dark *))`, `${scope} .prose`, `${scope} ${PLAIN_PROSE}`].includes(node.selector)) refuse("source")
     edits.push({ start: node.selectorStart, end: node.selectorEnd,
       value: node.selector.replace(scope, `[data-block="${to}"]`) })
   })
@@ -250,6 +252,44 @@ function checkRegistrationNames(root: string, type: string) {
   }
 }
 
+/** Only the page editor fills a page field, and only the code of the site owner draws it. So the copy starts without
+ * a page, and the checks of a new block count the field as one without text. The descriptor itself stays as it was. */
+function emptyPageFields(field: FieldSpec, path: string, sample: unknown, chosen: string[]): string[] {
+  if (field.kind === "relation") {
+    const page = (sample ?? {}) as { pageId?: unknown }
+    if (typeof page.pageId === "string") chosen.push(page.pageId)
+    delete page.pageId
+    delete field.optional
+    return [path]
+  }
+  if (field.kind === "list")
+    return [...new Set((Array.isArray(sample) ? sample : []).flatMap(row => emptyPageFields(field.item, `${path}[]`, row, chosen)))]
+  if (field.kind !== "group") return []
+  const values = (sample ?? {}) as Record<string, unknown>
+  return Object.entries(field.fields).flatMap(([name, child]) => {
+    if (child.kind === "relation") values[name] ??= {}
+    return emptyPageFields(child, `${path}.${name}`, values[name], chosen)
+  })
+}
+
+/** Takes the pages out of the sample values in the descriptor of the copy. A link has its type beside the page and
+ * keeps it. A translated sample has only text. When the code writes a page in another way, there is no copy. */
+function withoutChosenPages(source: string, chosen: string[]) {
+  const file = ts.createSourceFile("descriptor.ts", source, ts.ScriptTarget.Latest, true)
+  const edits: Edit[] = []
+  const visit = (node: ts.Node): void => {
+    if (ts.isStringLiteralLike(node) && chosen.includes(node.text)) {
+      const field = ts.findAncestor(node, ts.isPropertyAssignment)
+      if (!field || field.name.getText(file).replace(/["']/g, "") !== "pageId") refuse("source")
+      if (field.parent.properties.length === 1) edits.push({ start: field.parent.getStart(file), end: field.parent.end, value: "{}" })
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(file)
+  if (edits.length !== chosen.length) refuse("source")
+  return edit(source, edits)
+}
+
 export async function duplicateBlock(from: string, expected: string, name: string,
   checks: Checks): Promise<DuplicateResult> {
   const root = checks.root ?? process.cwd()
@@ -310,12 +350,17 @@ export async function duplicateBlock(from: string, expected: string, name: strin
         && heading.config.contract === "title" && heading.config.heading?.role === "blockTitle"
         && body?.kind === "richText"
         && ["basic", "full"].includes(resolveFieldContract(body.config).contract)
-      const descriptorSource = bindDescriptor(requireHeading)
       const rendererSource = bindRenderer(requireHeading)
       if (requireHeading) delete heading.optional
       spec.type = type
       spec.label = label
-      spec.preview = def.preview
+      spec.preview = structuredClone(def.preview)
+      const chosen: string[] = []
+      const pageFields = [...emptyPageFields(spec.primary, "primary", spec.preview.primary, chosen),
+        ...spec.items ? emptyPageFields({ kind: "list", item: spec.items.item }, "items", spec.preview.items, chosen) : []]
+      const descriptorSource = withoutChosenPages(bindDescriptor(requireHeading), chosen)
+      if (pageFields.length) spec.coverage = [...spec.coverage ?? [],
+        ...pageFields.map(path => ({ path, status: "structural" as const, reason: "Page field" }))]
       admitBlockSpec(spec)
       await persistCreation(spec, { root, styleSource, afterStage: async stage => {
         await checks.afterStage?.(stage)

@@ -220,7 +220,7 @@ interface PreviewOverride {
  * curation exists to prevent.
  *
  * `verifyBlock` turns this into a hard failure for any design with an accepted
- * width on record (block-fidelity plan §5 B5 rule 3) — a picture compared
+ * width on record — a picture compared
  * against placeholder text measures the placeholder, not the design.
  */
 export function hasCuratedPreview(type: BlockType): boolean {

@@ -28,7 +28,7 @@ describe("ADMIN_NAVIGATION", () => {
   })
 })
 
-// M01c-P7 (recovery design B4, RG1): the installed navigation is evaluated at
+// The installed navigation is evaluated at
 // module load, so an invalid registration fails this suite before release.
 describe("installed admin navigation composition (M01c)", () => {
   it("registers Redirects and Inbox under optional modules that declare admin.navigation", () => {

@@ -11,6 +11,7 @@ import { markStructuralListOperation } from "@/lib/editor-structure"
 import { useDragReorder, moveItem } from "@/lib/use-drag-reorder"
 import type { ButtonField, CMSLinkField } from "@/convex/lib/blocks"
 import type { Id } from "@/convex/_generated/dataModel"
+import { BOUNDED_PILOT_MAX_PAGE_COUNT } from "@/convex/lib/pilotEnvelope"
 import { hasSelectedIcon, IconWidget } from "./field-editor"
 import { MoveArrows, useMoveArrowFocus } from "./move-arrows"
 import { Button } from "@/components/ui/button"
@@ -103,7 +104,7 @@ export function ButtonsEditor({
   const [mediaPickerIndex, setMediaPickerIndex] = useState<number | null>(null)
   const pages =
     useQuery(api.cms.pages.listLinkablePages, {
-      limit: 100,
+      limit: BOUNDED_PILOT_MAX_PAGE_COUNT,
       locale,
     }) ?? []
   const siteConfig = useResilientQuery(api.cms.settings.getSiteConfig, {}).data
@@ -146,7 +147,7 @@ export function ButtonsEditor({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" data-block-field-path={basePath}>
       <div className="flex items-center justify-between">
         <span className="block text-sm font-medium">{t("title")}</span>
         <button
@@ -244,6 +245,7 @@ export function ButtonsEditor({
 
               {button.link.type === "internal" && (
                 <select
+                  data-field-focus=""
                   value={button.link.pageId ?? ""}
                   aria-label={t("internalPage", { index: i + 1 })}
                   onChange={(e) =>
@@ -287,6 +289,7 @@ export function ButtonsEditor({
               {button.link.type === "anchor" && (
                 <input
                   type="text"
+                  data-field-focus=""
                   value={button.link.anchor ?? ""}
                   onChange={(e) => updateLink(i, { anchor: e.target.value })}
                   placeholder={t("anchorPlaceholder")}

@@ -901,7 +901,7 @@ test.each([
   } }))
 })
 
-describe.each(["en", "fr"] as const)("B234 %s: owner metadata across plans", (locale) => {
+describe.each(["en", "fr"] as const)("%s: owner metadata across plans", (locale) => {
   const words = (locale === "fr" ? fr : en).pages.aiWrite.wizard
   const { nameLabel } = (locale === "fr" ? fr : en).pages.newForm
   const settings = (locale === "fr" ? fr : en).editor.settings

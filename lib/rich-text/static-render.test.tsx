@@ -1632,7 +1632,7 @@ describe("static renderer compatibility adapter", () => {
             { type: "paragraph", content: [{ type: "text", text: "sibling" }] },
           ],
         })
-      ).toBe("<div><h2>repaired</h2><p>sibling</p></div>")
+      ).toBe('<div><h2 class="font-public-heading">repaired</h2><p>sibling</p></div>')
       expect(warning).not.toHaveBeenCalled()
 
       const hostileHandlers: ReadonlyArray<readonly [string, JSONContent]> = [

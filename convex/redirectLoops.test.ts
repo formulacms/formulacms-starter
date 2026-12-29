@@ -58,7 +58,7 @@ async function seedRules({ t }: App, rules: Rule[]) {
   })
 }
 
-// B77, owner-approved prototype v3 (2026-11-25): non-page targets refuse before the loop walk.
+// Owner, 2026-11-25: non-page targets refuse before the loop walk.
 async function expectRefusal(app: App, rule: Rule, code = "REDIRECT_TARGET_UNAVAILABLE") {
   const rows = () => app.t.run((ctx) => ctx.db.query("redirects").take(100))
   const before = await rows()

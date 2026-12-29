@@ -41,7 +41,7 @@ export interface SpacingTweakDiff {
  * A typography tweak: one role token's value in the site stylesheet.
  *
  * Nothing produces this any more. Site-wide token edits moved to
- * `/admin/design-system` in Plan 033 Phase 2 (ADR-0046), which describes a
+ * `/admin/design-system` (ADR-0046), which describes a
  * change by exact source span rather than by first matching variable name. The
  * shape stays in the union so an older client still typechecks against the
  * refusal it now receives.

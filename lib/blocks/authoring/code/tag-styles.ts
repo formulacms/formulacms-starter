@@ -93,7 +93,9 @@ function asClasses(list: string, names: readonly string[], style: string, bound:
   const nodes = scanCss(style).nodes, put = split(list).map(name => [name])
   if (nodes.some(({ kind }) => /^(?:rule|at-)/.test(kind)) || put.length !== names.length) return
   const lines = nodes.filter(node => node.kind === "declaration"), gone = new Set<CssDeclaration>()
-  const propertyOf = (line: CssDeclaration) => line.property.toLowerCase()
+  // The grey that a paste gives the words of `prose` counts as its colour, where no other one wins over it.
+  const isBody = names.includes("prose") && !names.some(name => { const is = classParts(name).name; return is === "prose-invert" || sets(is, "color") }) && !lines.some(({ property }) => /^(?:color|all)$/i.test(property))
+  const propertyOf = (line: CssDeclaration) => isBody && line.property === "--tw-prose-body" ? "color" : line.property.toLowerCase()
   const own = names.map(name => { const is = ownName(name); return is && defined.has(is) && isUnknown(is) ? undefined : is })
   const isImportant = (name: string) => { const { before, after } = classParts(name); return before.endsWith("!") || !!after }
   // On a tag around this one, a class such as `[&_p]:text-red-500` wins over a plain class here.

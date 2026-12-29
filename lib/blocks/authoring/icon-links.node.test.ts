@@ -203,8 +203,8 @@ describe("case 3: links without a name in the paste", () => {
     const stored = await reopen()
     expect(stored.coverage).toEqual(marked.coverage)
     const sent = { ...stored, description: "People and where to find them.", coverage: crewSpec.coverage }
-    await updateBlockType(parseBlockSpecJson(JSON.stringify(sent), { stored }), { usageCount: 1 }, root)
-    await updateBlockType({ ...sent, description: "People." }, { usageCount: 1 }, root)
+    await updateBlockType(parseBlockSpecJson(JSON.stringify(sent), { stored }), root)
+    await updateBlockType({ ...sent, description: "People." }, root)
     expect(await reopen()).toMatchObject({ description: "People.", coverage: marked.coverage })
     expect(await checks("crew-icons")).toEqual([[], []])
   }, 60_000)

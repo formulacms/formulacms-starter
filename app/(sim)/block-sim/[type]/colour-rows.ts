@@ -1,11 +1,11 @@
 import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, LINE_AXES, type ColourAxis, type LineAxis } from "@/lib/blocks/visual-tweak/map-target"
 import { givesBorder } from "@/lib/blocks/visual-tweak/responsive-spacing"
-import { colourName, colourSuffix, emitScopedSpacingUtility, findExpectedSpacingUtility, heldByCondition, isColour, isLook, scopedSpacingSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { colourName, colourSuffix, emitScopedSpacingUtility, findExpectedSpacingUtility, heldByCondition, isColour, isLook, isRich, scopedSpacingSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import type { SiteColour } from "@/lib/blocks/authoring/style-values"
 import { fixedSiteMode } from "@/lib/site-mode"
 import type { EditRow, PendingEdits, PendingTweakTarget } from "./visual-tweak-reducer"
 
-const USES = ["color", "background-color", "border-color", "hover:background-color"] as const
+const USES = ["color", "rich:color", "background-color", "border-color", "hover:background-color"] as const
 const SIDES = ["top", "right", "bottom", "left"] as const
 type SideUse = `border-${(typeof SIDES)[number]}-color`
 export type ColourUse = (typeof USES)[number] | SideUse
@@ -69,18 +69,26 @@ const isGiven = (element: Element | undefined, target: PendingTweakTarget, use: 
       (colourSuffix(token, use) !== null || colourSuffix(token, `dark:${use}`) !== null))
 }
 
+/** The `.prose` that the kit draws inside the tag of a formatted text: it carries the words. */
+export const proseOf = (element: Element) => [...element.children].find((child) => child.classList.contains("prose"))
+/** What the variant `rich` of app/globals.css colours, for a class that has no CSS yet. */
+export const RICH_WORDS = "& > .prose, & > .prose :where(p, h1, h2, h3, h4, h5, h6, li, strong, em, a, blockquote, figcaption, th, td, code):not(:where(pre *)), & > .prose :where(li)::marker"
+const wordsOf = (element: Element) => { const prose = proseOf(element); return prose?.querySelector("p, h1, h2, h3, h4, h5, h6") ?? prose ?? element }
+const isWords = (use: ColourUse) => use === "color" || use === "rich:color"
+
 export const UNSEEN = /^transparent$|^rgba\(.*, 0\)$|\/ 0\)$/
 /** The colour that the browser draws; nothing for one that nobody sees. */
 export function drawnColour(element: Element | undefined, use: ColourUse): string | undefined {
   if (!element || use === "hover:background-color") return undefined
-  const style = getComputedStyle(element)
+  const style = getComputedStyle(use === "rich:color" ? wordsOf(element) : element)
   const side = (["Top", "Right", "Bottom", "Left"] as const).find((side) => parseFloat(style[`border${side}Width`]) > 0)
-  const value = use === "color" ? style.color : isSide(use) ? style.getPropertyValue(use) : use === "background-color" ? style.backgroundColor : side && style[`border${side}Color`]
+  const value = isWords(use) ? style.color : isSide(use) ? style.getPropertyValue(use) : use === "background-color" ? style.backgroundColor : side && style[`border${side}Color`]
   return value && !UNSEEN.test(value) ? value : undefined
 }
 
 /** The colour that an element shows without one of its own. The canvas itself draws the page behind the block (dev-page.tsx). */
 const around = (element: Element, use: ColourUse) => use === "color" ? drawnColour(element.parentElement!, use)
+  : use === "rich:color" ? drawnColour(element, "color")
   : use === "background-color" && element.matches("[data-block-preview-root] > div > *") ? drawnColour(element, use) : undefined
 
 /** A colour that no pick can change safely: the name of the one class that gives it, else the colour as it is drawn. */
@@ -198,9 +206,9 @@ function borderRow(element: Element, target: PendingTweakTarget, border: PartBor
     locked: border.locked || !usual || !(/^[A-Z]/.test(target.tag) || drawnColour(element, "border-color") === getComputedStyle(element).color) }]
 }
 
-/** A part selected: its own colours, and the text colour that it gets from round it, as the browser draws it.
+/** A part selected: its own colours, and the text colour that it gets from round it, as the browser draws it. `rich`: a formatted text.
  *  `link`: the link or button that is one part with these words. `border`: as the canvas measures it. */
-export function partRows(element: Element, targets: readonly PendingTweakTarget[], edits: PendingEdits, dark: boolean, link?: string, border?: PartBorder): ColourRow[] {
+export function partRows(element: Element, targets: readonly PendingTweakTarget[], edits: PendingEdits, dark: boolean, link?: string, border?: PartBorder, rich = false): ColourRow[] {
   const chain: { element: Element; target: PendingTweakTarget }[] = []
   for (let node: Element | null = element; node; node = node.parentElement) {
     const loc = node.getAttribute("data-tweak-loc")
@@ -222,14 +230,21 @@ export function partRows(element: Element, targets: readonly PendingTweakTarget[
   const isShort = tag === "Text" || (tag === "RichText" && element.firstElementChild?.localName === "span")
   const isText = isShort || element.matches("a,button") || [...element.childNodes].some((node) => node.nodeType === 3 && node.nodeValue?.trim())
   const value = drawnColour(element, "color")
-  if (name && NAME.test(name) && (holder === 0 || shown(0) === shown(holder))) rows.push({ ...row, name })
+  const words = rich ? drawnColour(element, "rich:color") : undefined
+  const picked = words && read(0, "rich:color")
+  if (words) {
+    // Its words can have the colour of the tag, one of their own, or the one of `.prose`.
+    const given = words !== value
+    rows.push({ places: [{ use: "rich:color", target: chain[0].target }], dark, ...(picked === undefined ? lockedColour(element, "rich:color", dark)!
+      : picked && NAME.test(picked) ? { name: picked } : name && NAME.test(name) && words === shown(holder) ? { name, given } : { name: words, value: words, given }) })
+  } else if (name && NAME.test(name) && (holder === 0 || shown(0) === shown(holder))) rows.push({ ...row, name })
   // A long formatted text of the kit can draw a colour that no class of the block sets.
   else if (value && isText && (isShort || !/^[A-Z]/.test(tag)))
     rows.push({ ...row, ...(read(part, "color") === undefined ? lockedColour(chain[part].element, "color", dark)! :
       { name: value, value, given: value !== drawnColour(chain[part].element.parentElement!, "color") }) })
   const own = chain.filter(({ target }, index) => !index || target.loc === link)
   const box = own.at(-1)!
-  const others = USES.slice(1).flatMap((use) => use === "border-color" && border && box.target.component !== "part" ? borderRow(box.element, box.target, border, edits, dark) : blockRows(own.map(({ target }) => target), edits, dark, (target) => own.find((part) => part.target === target)?.element, true, [use]))
+  const others = USES.slice(2).flatMap((use) => use === "border-color" && border && box.target.component !== "part" ? borderRow(box.element, box.target, border, edits, dark) : blockRows(own.map(({ target }) => target), edits, dark, (target) => own.find((part) => part.target === target)?.element, true, [use]))
   if (box.target.component !== "part" && !others.some(({ places }) => places[0].use === "background-color") && ["transparent", null].includes(read(chain.indexOf(box), "background-color") as string | null)) {
     // A tag of the kit puts the class of the block in place of its own; over the CSS of the block no pick is sure to win.
     const drawn = drawnColour(box.element, "background-color") === around(box.element, "background-color") ? undefined : lockedColour(box.element, "background-color", dark)
@@ -247,7 +262,7 @@ export function takesColour(use: ColourUse, name: string): boolean {
   return colourSuffix(`${COLOUR_PREFIX[use]}-${name}`, use) === name
 }
 
-const hoverOf = (use: ColourUse) => use.startsWith("hover:") ? null : `hover:${use as "color"}` as const
+const hoverOf = (use: ColourUse) => /^(?:hover|rich):/.test(use) ? null : `hover:${use as "color"}` as const
 /** The variants and the utility of a class; undefined when it writes to another element than the tag itself. */
 function ownParts(token: string) {
   const [, variants, utility] = /^((?:(?:[^:[\]()]|\[[^\]]*\]|\([^)]*\))+:)*)(.+)$/.exec(token) ?? []
@@ -270,7 +285,7 @@ export const takesOwn = ({ places, dark, given, name }: ColourRow, edits: Pendin
   const own = [...target.sourceClassTokens, ...(target.originalSourceClassTokens ?? []),
     ...Object.entries(edits[target.loc] ?? {}).map(([axis, edit]) => isColour(axis) && emitScopedSpacingUtility(axis, edit!.suffix, "desktop"))]
   // Without a colour of its own in light, dark mode keeps the one that all these elements get from the site or from round them.
-  const keeps = !dark && !!hover && colourOf(target, use, edits) === null
+  const keeps = !dark && !use.startsWith("hover:") && colourOf(target, use, edits) === null
   return at(target).every((element) => {
     const others = [...element.classList].filter((token) => !own.includes(token) && !token.startsWith("draft:") && variantsOf(token, use) !== undefined && (keeps || variantsOf(token, use) !== ""))
     return others.join(" ") === (keeps && given ? `${COLOUR_PREFIX[use]}-${name}` : "") && (!keeps || given || drawnColour(element, use) === around(element, use))
@@ -319,7 +334,7 @@ export function pickColour({ places, name: shown, dark, given, hide, show = [] }
       if (withoutOpacity((dark && other) || plain || "") === name) return []
       if (other || (!dark && wide !== null)) return [next]
       // The first `dark:` class of this use: in light it keeps the colour of dark mode. It also draws over `hover:`.
-      const old = plain ?? (given ? shown! : use === "color" ? "inherit" : "transparent")
+      const old = plain ?? (given ? shown! : isWords(use) ? "inherit" : "transparent")
       const under = hover && colourOf(target, `dark:${hover}`, edits) === null && colourOf(target, hover, edits)
       return [next, ...(dark || hidesHover(target, use, edits) ? [] : [change(night, old), ...sides("").flatMap(({ side, name }) => colourOf(target, `dark:${side}`, edits) === null ? change(`dark:${side}`, name) : [])]), ...(under ? [change(`dark:${hover}`, under)] : [])]
     }
@@ -374,7 +389,8 @@ export function paintColours(doc: Document, rows: readonly EditRow[], site: read
       const selector = dark ? `${name}:is(.dark *)${hover ? ":where(:hover)" : ""}` : hover ? `${name}:where(:hover)`
         // In `.prose` the rule needs the weight of a class: `.prose` sets a colour itself.
         : `:where(${name}), .prose:where(${name})`
-      const rule = `${selector} { ${axis.replace(/^.*:/, "")}: ${colourValue(colour, site)}; }`
+      const colours = `${axis.replace(/^.*:/, "")}: ${colourValue(colour, site)};`
+      const rule = isRich(axis) ? `${dark ? selector : name} { ${RICH_WORDS} { ${colours} } }` : `${selector} { ${colours} }`
       rules.add(hover ? `@media (hover: hover) { ${rule} }` : rule)
     }
     for (const element of doc.querySelectorAll("[data-tweak-loc]")) {

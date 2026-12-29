@@ -73,7 +73,7 @@ describe("static renderer ProseMirror seams", () => {
     )
 
     expect(renderToStaticMarkup(createElement("div", null, output))).toBe(
-      "<div><h2>before</h2><h3>after</h3></div>"
+      `<div><h2 class="font-public-heading">before</h2><h3 class="font-public-heading">after</h3></div>`
     )
     expect(warning).toHaveBeenCalledTimes(1)
   })

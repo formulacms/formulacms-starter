@@ -16,6 +16,7 @@ import {
   validateUniqueBlockIds,
   convertBlockFields,
 } from "@/convex/lib/blocks/validate"
+import { currentBlock, same } from "@/convex/lib/blocks/keptFields"
 import type { Locale } from "@/lib/i18n/config"
 import type { RecoveryBase } from "./publication-base"
 import type { PageEditorRecoveryDraft } from "./types"
@@ -41,7 +42,7 @@ export function snapshotForDraft(
     seoOgTitle: draft.seoOgTitle,
     seoOgDescription: draft.seoOgDescription,
     seoOgImage: draft.seoOgImage,
-    // Plan 029 C8: descriptor-generic bags participate in unsaved-change
+    // Descriptor-generic bags participate in unsaved-change
     // detection so editing author roleTitle/bio flips the Save button.
     sharedFieldValues: draft.sharedFieldValues,
     localizedFieldValues: draft.localizedFieldValues,
@@ -136,7 +137,7 @@ export function sameDraftSnapshot(a: string, b: string): boolean {
 }
 
 /**
- * Recovery-payload schema version (plan 029 C8 Phase 3a).
+ * Recovery-payload schema version.
  *
  * v1 (pre-C8) — flat top-level bag: title/slug/pageType/authorId/tags/…
  * v2 (C8+)   — same bag PLUS `sharedFieldValues` + `localizedFieldValues`
@@ -355,7 +356,10 @@ function parseRecoveryDraft(raw: string, locale: Locale): StoredRecoveryDraft | 
               removedLinks: report.removedLinks,
             }))
         )
-        return converted.value
+        // The fields of today, so that Restore and Save work after an update.
+        // An unchanged block keeps its bytes: an offer is found by them.
+        const current = currentBlock(converted.value, readBlockDefinition) as Block
+        return same(current, block) ? converted.value : current
       })
       adopted = { value, reports }
     } catch {

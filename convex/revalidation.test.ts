@@ -55,7 +55,7 @@ async function makeConfiguredTest({
     timezone: "UTC",
     defaultLocale: "en",
   })
-  // B52 publishes Home during setup. Isolate the action under test from that
+  // Setup publishes Home. Isolate the action under test from that
   // setup receipt, using the same scheduled-job cleanup as the page fixture.
   await t.finishInProgressScheduledFunctions()
   await t.run(async (ctx) => {
@@ -703,7 +703,7 @@ describe("revalidation health", () => {
           timestamp: 100,
         },
       ],
-      // B1 (owner 2026-11-02): an unconfigured record is not a failure and
+      // Owner 2026-11-02: an unconfigured record is not a failure and
       // ends the streak, so the newest unconfigured attempt leaves it at 0.
       consecutiveFailureCount: 0,
       consecutiveFailureCountCapped: false,
@@ -805,7 +805,7 @@ describe("revalidation health", () => {
   })
 })
 
-describe("public-site update state (B1)", () => {
+describe("public-site update state", () => {
   const ORIGIN = "https://site.example.com"
   async function stateFor(
     options: {

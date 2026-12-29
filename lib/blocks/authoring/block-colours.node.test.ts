@@ -99,7 +99,6 @@ it("saves the names of the site's colours, and a field change, Duplicate and the
   expect(await updateBlockModel(
     { specJson: JSON.stringify(changed), expectedType: "price-cards", expectedSourceRevision: (await readBlockModelSourceRevision("price-cards", root))! },
     {
-      readUsage: async () => ({ usageCount: 1, hasHistory: false }) as never,
       runModelGate: async type => { const failures = await check(type); if (failures.length) throw new Error(failures.join("\n")) },
     },
     root,
@@ -158,6 +157,10 @@ it("takes None on a button of the site in both modes", async () => {
   const refused = (next: string) => refusedColour([{ target: "jsx.1", tag: "Button", sourceHash: "", scope: "desktop", group: operationGroup("background-color"),
     kind: "class.replace", expected: "bg-primary", next, postcondition: { kind: "class-token", value: next } }], "bg-primary", "bg-primary", css)
   expect(["bg-transparent", "dark:bg-transparent", "bg-red-500"].filter(refused)).toEqual(["bg-red-500"])
+  // The words of a formatted text: a colour of the block or of the site, and dark mode as it was.
+  const rich = (next: string) => refusedColour([{ target: "jsx.1", tag: "RichText", sourceHash: "", scope: "desktop", group: operationGroup("rich:color"),
+    kind: "class.replace", expected: null, next, postcondition: { kind: "class-token", value: next } }], "bg-[#6B6860]", "", css)
+  expect(["rich:text-[#6B6860]", "rich:text-primary", "dark:rich:text-inherit", "rich:text-red-500"].filter(rich)).toEqual(["rich:text-red-500"])
   const line = (next: string) => refusedColour([{ target: "jsx.1", tag: "div", sourceHash: "", scope: "desktop", group: operationGroup("border-style"),
     kind: "class.replace", expected: null, next, postcondition: { kind: "class-token", value: next } }], "border-dotted", "", css)
   expect(["border-none", "border-dotted", "border-dashed"].filter(line)).toEqual(["border-dashed"])

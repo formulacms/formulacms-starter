@@ -151,7 +151,9 @@ export function BlockList({
           >
             {ctx.previewBlock
               ? ctx.previewBlock(block, renderOccurrence)
-              : renderOccurrence(ctx)}
+              : ctx.placeBlock
+                ? ctx.placeBlock(block, () => renderOccurrence({ ...ctx, placeBlock: undefined }))
+                : renderOccurrence(ctx)}
           </div>
         )
       })}

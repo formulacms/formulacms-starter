@@ -100,7 +100,7 @@ function makePrimitive<
 }
 
 /**
- * Semantic emptiness check for a stored primitive value (plan 029 C9a).
+ * Semantic emptiness check for a stored primitive value.
  *
  * Pure and client-safe: no ctx, no Convex imports, no async — the publish
  * checklist calls this server-side and the editor's live checklist projection
@@ -430,13 +430,22 @@ export function table(
 // Combinators
 // ============================================================
 
+/** A number and a place have no empty value: a row may lack them (a field that
+ * is new, or that had another kind). They are then empty, never 0. */
+type FieldValidator<P extends Primitive> = P["kind"] extends "number" | "geopoint"
+  ? VOptional<P["validator"]>
+  : P["validator"]
+
 /** A named object of fields (primitives or nested groups). */
 export function group<F extends Record<string, Primitive>>(fields: F) {
   // One contained cast: map each field descriptor to its validator. The mapped
   // *type* stays precise, so v.object's Infer is exact (no `v.any()`).
   const validators = Object.fromEntries(
-    Object.entries(fields).map(([k, def]) => [k, def.validator])
-  ) as { [K in keyof F]: F[K]["validator"] }
+    Object.entries(fields).map(([k, def]) => [
+      k,
+      def.kind === "number" || def.kind === "geopoint" ? v.optional(def.validator) : def.validator,
+    ])
+  ) as { [K in keyof F]: FieldValidator<F[K]> }
   const validator = v.object(validators)
 
   const defaults: Record<string, unknown> = {}
@@ -613,7 +622,7 @@ export function safeExternalHref(value: string): string | undefined {
     case "tel":
       return safeTelHref(value)
     default:
-      // A site-relative address such as "/contact" is kept as typed (B430).
+      // A site-relative address such as "/contact" is kept as typed.
       return !scheme && isSiteRelativeAddress(value) ? value : undefined
   }
 }
@@ -623,7 +632,7 @@ export function safeMediaHref(value: string): string | undefined {
   if (hasUnsafeUrlCharacters(value) || value.startsWith("//")) return undefined
   const scheme = URL_SCHEME.exec(value)?.[1]?.toLowerCase()
   if (scheme) {
-    // No "//" after http(s): is relative on a same-scheme page (B659).
+    // No "//" after http(s): is relative on a same-scheme page.
     return (scheme === "http" || scheme === "https") &&
       /^https?:\/\//i.test(value)
       ? safeHttpHref(value)
@@ -631,7 +640,7 @@ export function safeMediaHref(value: string): string | undefined {
   }
   try {
     const parsed = new URL(value, MEDIA_RELATIVE_BASE)
-    // Dot segments can leave a "//" path ("/..//evil.com"): another host (B659).
+    // Dot segments can leave a "//" path ("/..//evil.com"): another host.
     return parsed.origin === MEDIA_RELATIVE_BASE.origin &&
       !parsed.pathname.startsWith("//")
       ? value

@@ -30,7 +30,7 @@ export function strictPushBuildReadError(key: string, cause: unknown): Error {
     ? `${characters.slice(0, 200).join("")}...`
     : safeKey
   return new Error(
-    `Push build could not read ${label}. Push in two steps: first push the new backend function without using it in pages, then push the pages that use it.`,
+    `The build could not read ${label} from the live site. Put your site online in two steps: first with the new backend function but without a page that uses it, then with the pages that use it.`,
     { cause }
   )
 }

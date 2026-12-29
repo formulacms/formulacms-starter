@@ -324,7 +324,7 @@ describe("PageEditor Archive and Unarchive match the Content list", () => {
       expect(direct).toBeEnabled()
       openMenu()
       const menu = await screen.findByRole("menu")
-      // Phone-only Copy opener (B190) comes first; sm and up show 2 items.
+      // Phone-only Copy opener comes first; sm and up show 2 items.
       const [phoneCopy, ...items] = within(menu).getAllByRole("menuitem")
       expect(phoneCopy).toHaveAccessibleName(copy.copyBetweenLocales)
       expect(phoneCopy).toHaveClass("sm:hidden")
@@ -477,7 +477,7 @@ describe("PageEditor Unpublish asks first", () => {
     { admin: "fr" as const, menus: [], entries: ["fr"], title: "Dépublier la version française ?", body: "Aucune autre version n’est publiée. La page n’est plus en ligne." },
     { admin: "en" as const, menus: ["primary"], entries: ["fr"], title: "Unpublish the French version?", body: "No other version is published. The page goes offline. Its link is hidden from the French menu." },
     { admin: "en" as const, menus: [], entries: ["en", "fr", "es"], title: "Unpublish the French version?", body: "The English and Spanish versions stay published." },
-  ])("names the $admin language being unpublished, $entries published, $menus.length menus (B225)", async ({ admin, menus, entries, title, body }) => {
+  ])("names the $admin language being unpublished, $entries published, $menus.length menus", async ({ admin, menus, entries, title, body }) => {
     mocks.enabledLocales = ["en", "fr", "es"]
     mocks.liveMenus = menus
     mount(entries.map((locale) => ({ locale, state: "published" as const, path: `/${locale}` })), "published", { locale: admin, contentLocale: "fr" })
@@ -490,7 +490,7 @@ describe("PageEditor Unpublish asks first", () => {
     expect(withdraw()).not.toHaveBeenCalled()
   })
 
-  it("a one-language site keeps today's question exactly and reads no menus (B225)", async () => {
+  it("a one-language site keeps today's question exactly and reads no menus", async () => {
     mocks.enabledLocales = ["en"]
     mocks.liveMenus = ["primary"]
     mount([{ locale: "en", state: "published", path: "/about" }])
@@ -559,7 +559,7 @@ describe("PageEditor Unpublish asks first", () => {
   it.each(["refusal", "error"] as const)("releases the Duplicate lock after a save %s", async (outcome) => {
     mount([{ locale: "en", state: "published", path: "/about" }])
     if (outcome === "refusal") {
-      // Save accepts an empty Heading (B293); an emptied address still refuses
+      // Save accepts an empty Heading; an emptied address still refuses
       // before any write.
       fireEvent.click(screen.getByRole("button", { name: copy.tabs.settings }))
       fireEvent.change(document.getElementById("page-slug")!, { target: { value: "" } })

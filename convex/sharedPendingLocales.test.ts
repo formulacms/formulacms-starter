@@ -12,7 +12,7 @@ import {
 } from "./lib/publishing/localeCandidate"
 import schema from "./schema"
 
-// B608 and the B423 repair. `getForEdit` says, for each language that is live
+// `getForEdit` says, for each language that is live
 // now, whether the live version lacks a saved shared field (the parent page,
 // the share image or a shared custom field). One Shared Draft holds these for
 // every language, so the answer compares content, never counters: a History

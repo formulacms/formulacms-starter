@@ -162,7 +162,7 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-test("B903: the menu button shows only while the full row does not fit", () => {
+test("the menu button shows only while the full row does not fit", () => {
   vi.stubGlobal("innerWidth", 1152)
   layout(() => WORDS[window.innerWidth]!)
   const { showsButton } = renderHeader()
@@ -174,7 +174,7 @@ test("B903: the menu button shows only while the full row does not fit", () => {
   expect(showsButton()).toBe(true)
 })
 
-test("B903: a new text size in an open page is measured without a resize", () => {
+test("a new text size in an open page is measured without a resize", () => {
   const observed = observeSizes()
   let text = TEXT_100
   layout(() => text)
@@ -189,7 +189,7 @@ test("B903: a new text size in an open page is measured without a resize", () =>
   expect(showsButton()).toBe(false)
 })
 
-test("B903: an account name that arrives later is measured too", async () => {
+test("an account name that arrives later is measured too", async () => {
   layout(() =>
     document.querySelector('header a[href="/admin"]')
       ? P_SIGNED_IN
@@ -204,7 +204,7 @@ test("B903: an account name that arrives later is measured too", async () => {
   expect(showsButton()).toBe(true)
 })
 
-test("B955: Log out in the phone menu also signs out the full menu", async () => {
+test("Log out in the phone menu also signs out the full menu", async () => {
   layout(() =>
     document.querySelector('header a[href="/admin"]')
       ? P_SIGNED_IN
@@ -228,7 +228,7 @@ test("B955: Log out in the phone menu also signs out the full menu", async () =>
   expect(showsButton()).toBe(false)
 })
 
-test("B955: an account name that arrives after Log out stays away", async () => {
+test("an account name that arrives after Log out stays away", async () => {
   const { answer, accountLink, signInLink } = renderHeader({
     name: "Marguerite-Anne Delacourtier",
   })
@@ -244,7 +244,7 @@ test("B955: an account name that arrives after Log out stays away", async () => 
 
 // On a slow processor the browser painted the full menu, sliding, before it
 // reached the script.
-test("B903: the server sends the header undecided, and the inline script alone decides", () => {
+test("the server sends the header undecided, and the inline script alone decides", () => {
   vi.stubGlobal("innerWidth", 1152)
   layout(() => WORDS[window.innerWidth]!)
   const { header } = serverHeader()
@@ -261,7 +261,7 @@ test("B903: the server sends the header undecided, and the inline script alone d
   expect(header.hasAttribute("data-menu-button")).toBe(true)
 })
 
-test("B903: React alone decides too, and the undecided state does not come back", () => {
+test("React alone decides too, and the undecided state does not come back", () => {
   vi.stubGlobal("innerWidth", 1152)
   vi.stubGlobal("fetch", () => new Promise(() => {}))
   layout(() => WORDS[window.innerWidth]!)
@@ -283,7 +283,7 @@ test("B903: React alone decides too, and the undecided state does not come back"
 
 // The site font came after the inline script: the full menu fitted in the
 // other font, and one painted picture showed it, too wide, in the site font.
-test("B903: a late site font is measured before React starts", () => {
+test("a late site font is measured before React starts", () => {
   const observed = observeSizes()
   let measured = WORDS[1920]!
   layout(() => measured)
@@ -296,7 +296,7 @@ test("B903: a late site font is measured before React starts", () => {
   expect(header.hasAttribute("data-menu-button")).toBe(true)
 })
 
-test("B903: a header in a part that is not shown yet stays undecided", () => {
+test("a header in a part that is not shown yet stays undecided", () => {
   const zero: Edges = [0, 0]
   layout(() => ({ row: zero, name: zero, controls: zero, endPadding: 24 }))
   const { header } = serverHeader()
@@ -308,7 +308,7 @@ test("B903: a header in a part that is not shown yet stays undecided", () => {
 
 // "Se connecter" was wider than the grey box: the full menu gave way to the
 // menu button when the session answer came.
-test("B903: the box that waits for the session has the size of the sign-in button", async () => {
+test("the box that waits for the session has the size of the sign-in button", async () => {
   vi.stubGlobal("fetch", async () => Response.json(null))
   const { container } = render(
     <PresentationLocaleProvider value={{ locale: "fr", defaultLocale: "en" }}>

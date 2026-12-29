@@ -317,7 +317,7 @@ describe("translation workflow", () => {
     const translateText = vi.fn(async (value: string) => `tx:${value}`)
     const translated = await translateBlock(fixtureAsBlock(block), { translateText })
 
-    // B350: the empty alt text is never sent to the translator.
+    // The empty alt text is never sent to the translator.
     expect(translateText.mock.calls.map(([value]) => value)).not.toContain("")
     expect(translated).toEqual({
       ...block,
@@ -349,7 +349,7 @@ describe("translation workflow", () => {
     expect(block.primary.description).toBe(description)
   })
 
-  test("B350 a picture's alt text is translated and every other image key stays byte for byte", async () => {
+  test("a picture's alt text is translated and every other image key stays byte for byte", async () => {
     const block = heroSample()
     const image = {
       storageId: "kg2b350storage" as Id<"_storage">,
@@ -381,7 +381,7 @@ describe("translation workflow", () => {
     expect(source).toEqual(before)
   })
 
-  test("B350 an empty, blank, absent or damaged alt text is kept with no translator call; an empty answer keeps the source alt", async () => {
+  test("an empty, blank, absent or damaged alt text is kept with no translator call; an empty answer keeps the source alt", async () => {
     const block = heroSample()
     const picture = omitAlt(block.primary.image)
     const withImage = (image: Record<string, unknown>) =>
@@ -415,7 +415,7 @@ describe("translation workflow", () => {
     expect(kept.primary.image.alt).toBe("Studio")
   })
 
-  test("B350 images in list rows and nested lists translate their alt at distinct indexed addresses", async () => {
+  test("images in list rows and nested lists translate their alt at distinct indexed addresses", async () => {
     const definition = group({
       gallery: list(
         group({ photo: image(), rows: list(group({ photo: image() })) })
@@ -1112,7 +1112,7 @@ describe("durable translation enumeration and assembly", () => {
         segment.address.startsWith("blocks[0].primary.")
       )
     ).toBe(true)
-    // B350: the picture's alt text is one plain-text segment.
+    // The picture's alt text is one plain-text segment.
     expect(
       segments
         .filter((segment) => segment.address === "blocks[0].primary.image.alt")
@@ -1144,7 +1144,7 @@ describe("durable translation enumeration and assembly", () => {
       assembleTranslation(page, [...outputs, outputs[0]!])
     ).rejects.toThrow("Duplicate")
   })
-  test("B350 a job started before alt translation keeps the source alt; a missing ordinary output ending in .alt, extra and duplicate outputs still refuse", async () => {
+  test("a job started before alt translation keeps the source alt; a missing ordinary output ending in .alt, extra and duplicate outputs still refuse", async () => {
     const { enumerateSegments, assembleTranslation } =
       await import("./translationWorkflow")
     const block = heroSample()

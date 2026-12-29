@@ -1,3 +1,4 @@
+import { currentBlocks } from "./current"
 import * as blockRegistry from "./index"
 import { assertRequiredBlockContent } from "./requiredContent"
 import { buildPrePublishChecklistWithReferences } from "../publishing/checklist"
@@ -55,6 +56,9 @@ const block = (
 const codes = (gaps: ReturnType<typeof blockFieldGaps>) =>
   gaps.map(({ code, path, kind }) => ({ code, path, kind }))
 
+/** The check that wants all content filled; Publish asks only for marked fields. */
+const contentGaps = (...[def, value]: Parameters<typeof blockFieldGaps>) => blockFieldGaps(def, value, { optional: true })
+
 describe("blockFieldGaps", () => {
   test("storage optionality does not make editorial content optional", () => {
     const def = {
@@ -75,7 +79,7 @@ describe("blockFieldGaps", () => {
     expect(isOptionalField(def.primary.config.fields.optionalText)).toBe(true)
     expect(
       codes(
-        blockFieldGaps(
+        contentGaps(
           def,
           block({
             title: "  ",
@@ -97,7 +101,7 @@ describe("blockFieldGaps", () => {
       { code: "placeholder_image", path: "primary.optionalIcon", kind: "image" },
     ])
     expect(
-      blockFieldGaps({ primary: group({ photo: image() }) }, block())
+      contentGaps({ primary: group({ photo: image() }) }, block())
     ).toEqual([
       {
         code: "required_empty",
@@ -108,7 +112,7 @@ describe("blockFieldGaps", () => {
       },
     ])
     expect(
-      blockFieldGaps(
+      contentGaps(
         { primary: group({ photo: image() }) },
         block({
           photo: { storageId: "real-storage", url: PLACEHOLDER_IMAGE_URL },
@@ -141,6 +145,19 @@ describe("blockFieldGaps", () => {
     ).toEqual([])
   })
 
+  test("a required caption beside an empty destination that may be left out is still required", () => {
+    const def = { primary: group({ caption: text(), target: link({ pairsWith: "caption" }).optional() }) }
+    const missing = [{ code: "required_empty", path: "primary.caption", kind: "text" }]
+    expect(codes(blockFieldGaps(def, block({ caption: "" })))).toEqual(missing)
+    expect(codes(blockFieldGaps(def, block({ caption: "", target: { type: "none" } })))).toEqual(missing)
+    expect(codes(blockFieldGaps(def, block({ caption: "Read", target: { type: "none" } })))).toEqual([])
+    const pair = [{ code: "link_pair", path: "primary.target", kind: "link" }]
+    expect(codes(blockFieldGaps(def, block({ caption: "", target: { type: "anchor", anchor: "more" } })))).toEqual(pair)
+    // Somebody chose a destination, and it does not work.
+    for (const url of ["javascript:alert(1)", "not an address"])
+      expect(codes(blockFieldGaps(def, block({ caption: "Read", target: { type: "external", url } })))).toEqual(pair)
+  })
+
   test("storage-optional pairs require both members", () => {
     const def = {
       primary: group({
@@ -148,16 +165,16 @@ describe("blockFieldGaps", () => {
         target: link({ pairsWith: "caption" }),
       }),
     }
-    expect(codes(blockFieldGaps(def, block()))).toEqual([{ code: "link_pair", path: "primary.target", kind: "link" }])
+    expect(codes(contentGaps(def, block()))).toEqual([{ code: "link_pair", path: "primary.target", kind: "link" }])
     expect(
-      codes(blockFieldGaps(def, block({ caption: " ", target: { type: "none" } })))
+      codes(contentGaps(def, block({ caption: " ", target: { type: "none" } })))
     ).toEqual([{ code: "link_pair", path: "primary.target", kind: "link" }])
-    expect(codes(blockFieldGaps(def, block({ caption: "More" })))).toEqual([
+    expect(codes(contentGaps(def, block({ caption: "More" })))).toEqual([
       { code: "link_pair", path: "primary.target", kind: "link" },
     ])
     expect(
       codes(
-        blockFieldGaps(
+        contentGaps(
           def,
           block({ target: { type: "external", url: "/more" } })
         )
@@ -176,12 +193,12 @@ describe("blockFieldGaps", () => {
         { min: 1 }
       ),
     }
-    expect(codes(blockFieldGaps(def, block({}, [])))).toEqual([
+    expect(codes(contentGaps(def, block({}, [])))).toEqual([
       { code: "required_empty", path: "items", kind: "list" },
     ])
     expect(
       codes(
-        blockFieldGaps(
+        contentGaps(
           def,
           block({}, [
             { enabled: false },
@@ -195,31 +212,30 @@ describe("blockFieldGaps", () => {
       { code: "required_empty", path: "items.1.nested.1.label", kind: "text" },
     ])
     expect(
-      blockFieldGaps({ ...def, items: def.items.optional() }, block({}, []))
+      contentGaps({ ...def, items: def.items.optional() }, block({}, []))
     ).toHaveLength(1)
     expect(
-      blockFieldGaps({ ...def, items: list(button) }, block({}, []))
+      contentGaps({ ...def, items: list(button) }, block({}, []))
     ).toHaveLength(1)
     expect(
-      blockFieldGaps({ ...def, items: list(button, { min: 0 }) }, block({}, []))
+      contentGaps({ ...def, items: list(button, { min: 0 }) }, block({}, []))
     ).toHaveLength(1)
     expect(
-      blockFieldGaps(
+      contentGaps(
         { primary: group({ nested: group({ title: text() }).optional() }) },
         block()
       )
     ).toHaveLength(1)
   })
 
-  // R1 supersedes the 2026-11-28 optional-content rule.
   test("absent groups expose storage-optional content gaps", () => {
     const def = {
       primary: group({
         nested: group({ title: text().optional(), body: richText({ contract: "basic" }).optional() }),
       }),
     }
-    expect(blockFieldGaps(def, block({ nested: {} }))).toHaveLength(2)
-    expect(blockFieldGaps(def, block({}))).toHaveLength(2)
+    expect(contentGaps(def, block({ nested: {} }))).toHaveLength(2)
+    expect(contentGaps(def, block({}))).toHaveLength(2)
   })
 
   test("enabled list rows require storage-optional content", () => {
@@ -227,9 +243,9 @@ describe("blockFieldGaps", () => {
       primary: group({}),
       items: list(group({ label: text().optional(), note: text().optional() })),
     }
-    expect(blockFieldGaps(def, block({}, [{ enabled: true }]))).toHaveLength(2)
+    expect(contentGaps(def, block({}, [{ enabled: true }]))).toHaveLength(2)
     expect(
-      blockFieldGaps(def, block({}, [{ enabled: true, label: "", note: "" }]))
+      contentGaps(def, block({}, [{ enabled: true, label: "", note: "" }]))
     ).toHaveLength(2)
   })
 
@@ -395,7 +411,7 @@ describe("all exported primitive kinds have an explicit emptiness decision", () 
     test.each([false, true])("required/optional=%s across missing, null, neutral and filled", (optional) => {
       const descriptor = { primary: group({ value: optional ? def.optional() : def }) }
       for (const [value, missing] of [[undefined, true], [null, true], [empty, content], [filled, false]] as const) {
-        const gaps = blockFieldGaps(descriptor, block({ value }))
+        const gaps = contentGaps(descriptor, block({ value }))
         expect(gaps, JSON.stringify(value)).toHaveLength(missing && !["boolean", "number", "select"].includes(def.kind) ? 1 : 0)
         // One placeholder meaning: a required image holding `{}` is a placeholder
         // image (a warning on Publish); a missing or null image is still empty.
@@ -407,8 +423,8 @@ describe("all exported primitive kinds have an explicit emptiness decision", () 
   test.each([false, true])("group container optional=%s follows child emptiness and inactive ancestors", (optional) => {
     const value = group({ child: text() })
     const descriptor = { primary: group({ value: optional ? value.optional() : value }) }
-    for (const empty of [undefined, null, {}]) expect(blockFieldGaps(descriptor, block({ value: empty }))).toHaveLength(1)
-    expect(blockFieldGaps(descriptor, block({ value: { child: "Copy" } }))).toEqual([])
+    for (const empty of [undefined, null, {}]) expect(contentGaps(descriptor, block({ value: empty }))).toHaveLength(1)
+    expect(contentGaps(descriptor, block({ value: { child: "Copy" } }))).toEqual([])
   })
 })
 
@@ -423,19 +439,19 @@ describe("list minimum class guard", () => {
       const input = (value: unknown[]) => location === "items" ? block({}, value)
         : block(location === "nested" ? { outer: [{ rows: value }] } : { rows: value })
       for (const value of [[{ copy: "One" }], [{ enabled: false, copy: "Inactive" }, { copy: "One" }]])
-        expect(codes(blockFieldGaps(descriptor, input(value)))).toEqual([{ code: "required_empty", path, kind: "list" }])
-      expect(blockFieldGaps(descriptor, input([{ copy: "One" }, { copy: "Two" }]))).toEqual([])
-      expect(blockFieldGaps(descriptor, input([]))).toHaveLength(1)
+        expect(codes(contentGaps(descriptor, input(value)))).toEqual([{ code: "required_empty", path, kind: "list" }])
+      expect(contentGaps(descriptor, input([{ copy: "One" }, { copy: "Two" }]))).toEqual([])
+      expect(contentGaps(descriptor, input([]))).toHaveLength(1)
     }
   })
   test("absent and inactive lists still require active rows", () => {
     const inner = list(group({ copy: text() }), { min: 2 })
     const descriptor = { primary: group({ outer: list(group({ rows: inner })).optional(), empty: list(text()) }) }
-    expect(codes(blockFieldGaps(descriptor, block({ empty: [] })))).toEqual([
+    expect(codes(contentGaps(descriptor, block({ empty: [] })))).toEqual([
       { code: "required_empty", path: "primary.outer", kind: "list" },
       { code: "required_empty", path: "primary.empty", kind: "list" },
     ])
-    expect(blockFieldGaps(descriptor, block({ outer: [{ enabled: false, rows: [{ copy: "One" }] }], empty: [] }))).toHaveLength(2)
+    expect(contentGaps(descriptor, block({ outer: [{ enabled: false, rows: [{ copy: "One" }] }], empty: [] }))).toHaveLength(2)
   })
 })
 
@@ -536,7 +552,7 @@ describe("isRequiredField", () => {
     expect(isRequiredField(def, "primary.rows")).toBe(true)
     expect(isRequiredField(def, "primary.rows[].label")).toBe(true)
     expect(isRequiredField(def, "primary.loose")).toBe(true)
-    expect(isRequiredField(def, "primary.optionalRows")).toBe(true)
+    expect(isRequiredField(def, "primary.optionalRows")).toBe(false)
     expect(isRequiredField(def, "primary.part")).toBe(false)
     expect(isRequiredField(def, "primary.part.copy")).toBe(true)
   })
@@ -567,7 +583,8 @@ describe("isRequiredField", () => {
         ).toEqual({
           type,
           path: field.path,
-          required: isRequiredField(def, field.path, undefined, { titles: true }),
+          // The shape also asks for content that a block of the owner may leave empty.
+          required: isRequiredField(def, field.path, undefined, { titles: true, optional: !formulacmsBlockTypes.includes(type) }),
         })
     }
   })
@@ -680,7 +697,7 @@ test("2026-11-28: partial Save retains shape validation; incomplete content and 
   await f.t.run(async ctx => {
     const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", f.pageId).eq("locale", "en")).unique())!
     if (!("blocks" in draft.content)) throw new Error("fixture")
-    const blocks = draft.content.blocks!
+    const blocks = currentBlocks(draft.content.blocks!)
     const b = blocks[0]!
     if (b.type !== "hero") throw new Error("fixture")
     b.items[0]!.label = ""

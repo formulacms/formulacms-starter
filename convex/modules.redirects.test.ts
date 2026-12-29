@@ -11,8 +11,7 @@ import {
 } from "./lib/modules/state"
 import schema from "./schema"
 
-// M01d: advisory Redirects switch-off consequences (RG10, RG11, B7, B9,
-// C8–C10; M01d-P1–P7). Behavior is driven through the registered
+// Advisory Redirects switch-off consequences. Behavior is driven through the registered
 // `cms.modules`, `cms.redirects`, `cms.publication` and `cms.pages` entry
 // points. Direct writes only seed rows that no guarded entry can produce.
 const modules = import.meta.glob("./**/*.ts")

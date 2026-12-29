@@ -16,6 +16,7 @@ import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
 import { isPlaceholderImage } from "@/convex/lib/blocks/primitives"
 import { isPlaceholderImageSource } from "@/components/block-kit"
+import { renderSample } from "./render-sample"
 import { readRegisteredVerificationCatalog } from "./verification-catalog"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
@@ -208,7 +209,7 @@ function inspectCoverageFixture(
     previewRichText: (field) => stamp({ ...field, kind: "richText" }),
   }
   try {
-    const html = renderToStaticMarkup(
+    const html = renderSample(
       render(structuredClone(fixture.block) as Block, ctx)
     )
     for (const path of expected)
@@ -309,7 +310,7 @@ export function verifyPreviewHosts(
     return field.rendered
   }
   try {
-    renderToStaticMarkup(
+    renderSample(
       render(structuredClone(block) as Block, {
         locale: "en",
         defaultLocale: "en",
@@ -356,7 +357,7 @@ export function verifyEmptyLooks(
     let block: Block
     try {
       block = emptyLookBlock(type, look)
-      renderToStaticMarkup(
+      renderSample(
         render(structuredClone(block), {
           locale: "en",
           defaultLocale: "en",

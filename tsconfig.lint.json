@@ -1,0 +1,7 @@
+{
+  // The types that `pnpm lint` reads for convex/. In a site, convex/tsconfig.json
+  // leaves out the test files; here they are in.
+  "extends": "./convex/tsconfig.json",
+  "include": ["convex/**/*"],
+  "exclude": ["convex/_generated"]
+}

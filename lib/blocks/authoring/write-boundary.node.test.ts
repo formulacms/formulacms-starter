@@ -67,11 +67,7 @@ describe("block writer identity boundary", () => {
           kind === "create"
             ? createBlockRecoverably(spec(), { root })
             : kind === "update"
-              ? updateBlockType(
-                  { ...spec(), type: existingType },
-                  { usageCount: 0 },
-                  root
-                )
+              ? updateBlockType({ ...spec(), type: existingType }, root)
               : renameBlockMetadata(existingType, "A different label", root)
         await expect(operation).rejects.toThrow(placeMessage)
         const after = await Promise.all(

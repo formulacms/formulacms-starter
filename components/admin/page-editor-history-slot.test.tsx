@@ -46,7 +46,7 @@ import { Component, Profiler, type ReactNode } from "react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 
-// Trash, Archive and Unpublish read the page's live menus first (B230/B225/B251).
+// Trash, Archive and Unpublish read the page's live menus first.
 const NO_MOVES = { pages: [], total: 0 }
 async function noMenusQuery(reference?: unknown): Promise<unknown> {
   if (getFunctionName(reference as never) === "cms/publication:previewPublishedDescendantMoves") return NO_MOVES
@@ -661,7 +661,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
   )
 
   test(
-    "B83 keeps locale switching disabled from Save through Publish and returns without recovery",
+    "keeps locale switching disabled from Save through Publish and returns without recovery",
     blockProfile([]),
     async () => {
       mocks.enabledLocales = ["en", "fr"]
@@ -769,7 +769,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
   )
 
   test(
-    "B137 live EN to FR to EN keeps unsaved text, preview edits and reload recovery",
+    "live EN to FR to EN keeps unsaved text, preview edits and reload recovery",
     blockProfile([]),
     () => {
       mocks.enabledLocales = ["en", "fr"]
@@ -804,7 +804,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
   )
 
   test.each(["success", "refused"] as const)(
-    "B133 Copy locks dirty FR until save %s and preserves exact titles",
+    "Copy locks dirty FR until save %s and preserves exact titles",
     blockProfile([]),
     async (outcome) => {
       mocks.enabledLocales = ["en", "fr"]
@@ -862,7 +862,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
       ] as const).map((outcome) => ({ direction, outcome }))
     )
   )(
-    "B133 $direction lock liveness: save $outcome",
+    "$direction lock liveness: save $outcome",
     blockProfile([]),
     async ({ direction, outcome }) => {
       // Hold only the awaited save seam: usePageSave still owns the real scope
@@ -952,7 +952,7 @@ describe("PageEditor with a bound History participant (FR2c row H)", () => {
   )
 
   test.each(["copy", "push"] as const)(
-    "B133 old %s settlement cannot unlock a newer transfer in a revisited scope",
+    "old %s settlement cannot unlock a newer transfer in a revisited scope",
     blockProfile([]),
     async (direction) => {
       let resolveFirst!: (saved: boolean) => void
@@ -1555,7 +1555,7 @@ describe("ED10 R1 parent publication", () => {
     ["one line", fixtureButtonsType, "items.1.label"],
     ["formatted text", fixtureCardsType, "items.1.body"],
   ] as const)(
-    "B1162: the cursor is in the clicked list item before the next letter (%s)",
+    "the cursor is in the clicked list item before the next letter (%s)",
     blockProfile([]),
     async (_kind, type, fieldPath) => {
       mocks.realSidebar = true
@@ -1894,7 +1894,7 @@ describe("ED10 R1 parent publication", () => {
   )
 })
 
-describe("B1 real Page consumer replacement safety", () => {
+describe("real Page consumer replacement safety", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.blockProps.length = 0
@@ -2107,7 +2107,7 @@ describe("B1 real Page consumer replacement safety", () => {
     }
   )
   test.each(["acknowledgement", "failure"] as const)(
-    "B503 fix8 conflict Discard waits for pending Save %s",
+    "conflict Discard waits for pending Save %s",
     blockProfile([]),
     async outcome => {
       const view = b1Page()
@@ -5094,7 +5094,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     })
 
     test(
-      "B503 fix9 target adapter acknowledges localized success before shared failure",
+      "target adapter acknowledges localized success before shared failure",
       blockProfile([]),
       async () => {
         const hook = vi.spyOn(pageSaveHook, "usePageSave")
@@ -5215,7 +5215,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     )
 
     test.each(["Save", "Publish"])(
-      "B503 final-review2 blocker 2: B at generation 1 waits for Save C, then Restore and %s refuses its original base",
+      "B at generation 1 waits for Save C, then Restore and %s refuses its original base",
       blockProfile([]),
       async (action) => {
         writeRecoveryDraft(pageId, {
@@ -5258,7 +5258,7 @@ describe("E1 a tab never saves over content it has not loaded", () => {
     )
 
     test.each(["acknowledgement", "failure"] as const)(
-      "B503 fix6: recovery choices and keyboard history wait for Save %s",
+      "recovery choices and keyboard history wait for Save %s",
       blockProfile([]),
       async (outcome) => {
         writeRecoveryDraft(pageId, copy("Recovered B"))
@@ -6092,7 +6092,7 @@ describe("per-language identifier intent boundaries", () => {
           openSettings()
         } else {
           typeIdentifier("typed-match")
-          // B162: the address check runs 300 ms after the last keystroke.
+          // The address check runs 300 ms after the last keystroke.
           await waitFor(() =>
             expect(query()).toMatchObject({
               locale,

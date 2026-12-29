@@ -11,7 +11,7 @@ export function ContactForm({ block, ctx }: { block: ContactFormBlock; ctx: Bloc
   const headingId = `${block.id}-heading`
   const heading = isOutlineFieldVisible(block.primary.heading) ? (
     <RichText fields={fields} fieldPath="primary.heading" id={headingId}
-      className="mt-stack text-title font-medium tracking-tight text-balance text-on-surface" ctx={ctx} />
+      className="mt-stack font-public-heading text-title font-medium tracking-tight text-balance text-on-surface" ctx={ctx} />
   ) : null
   const content = (
     <section className="bg-surface">

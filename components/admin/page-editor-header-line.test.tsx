@@ -444,7 +444,7 @@ test.each([
   ["fr", "missing block", "Publication impossible : Bannière › Image : ajoutez une image."],
   ["en", "type-only pair", "Can’t publish: EN Hero: the button or link needs both a label and a destination."],
   ["fr", "type-only pair", "Publication impossible : EN Bannière : le bouton ou le lien doit avoir un libellé et une destination."],
-] as const)("the header reason (%s, %s) and Go to field opening the report", blockProfile(["hero"]), async (locale, kind, label) => {
+] as const)("the header reason (%s, %s) and where Go to field leads", blockProfile(["hero"]), async (locale, kind, label) => {
   const missing = { blockId: "hero-2", blockType: "hero", fieldName: "image", variant: "image" } as const
   mocks.checklist = { canPublish: false, warnings: [], blockers: [kind === "missing block"
     ? { code: "missing_required_block_field", severity: "blocker", message: "RAW", locales: ["en"], params: missing, field: "content.en.blocks.hero.primary.image" }
@@ -453,11 +453,16 @@ test.each([
   try {
     const { header } = mount({ locale, requestedLocale: "en", entries: blockerEntries("en"), blocks: [] })
     // The block exists only in the unsaved draft: readiness names its gap,
-    // and Go to field, which binds to the saved draft, opens the report.
+    // and Go to field leads to it there.
     if (kind === "missing block") act(() => mocks.editBlocks?.([heroWithoutImage("hero-2")]))
     const repair = header.getByRole("button", { name: locale === "fr" ? "Aller au champ" : "Go to field" })
     expect(repair.closest("p")).toHaveTextContent(label)
     fireEvent.click(repair)
+    if (kind === "missing block") {
+      await waitFor(() => expect(screen.getByRole("textbox", { name: "primary.image" })).toHaveFocus())
+      expect(mocks.focusTargets).toEqual([expect.objectContaining({ blockId: "hero-2", fieldPath: "primary.image" })])
+      return
+    }
     expect(await screen.findByRole("dialog", { name: locale === "en" ? "Page readiness" : "Préparation de la page" })).toBeVisible()
     expect(mocks.focusTargets).toHaveLength(0)
   } finally { mocks.checklist = { canPublish: true, blockers: [], warnings: [] } }
@@ -558,7 +563,7 @@ test("a readiness action dispatches its own item even when Heading blocks first"
 // does not change its fingerprint.
 const emptySavedValue = JSON.stringify(buildPMDocForContract("", {contract:"basic"}))
 
-test.each(["unchanged", "remove first", "reorder", "remove block"] as const)("a saved contact form row does not focus another draft row (%s)", blockProfile([]), async (change) => {
+test.each(["unchanged", "remove first", "reorder", "remove block"] as const)("Go to field leads to the row that is empty in the unsaved draft (%s)", blockProfile([]), async (change) => {
   const block = asFixtureCards(createInstalledSampleBlock(fixtureCardsType))
   const sample = block.items[0]
   const a = { ...sample, itemId: "a" }
@@ -574,18 +579,15 @@ test.each(["unchanged", "remove first", "reorder", "remove block"] as const)("a 
     act(() => mocks.editBlocks?.(change === "remove block" ? [] : [fixtureAsBlock({ ...saved, items: next })]))
   }
   if (change === "remove block") {
-    // Readiness follows the unsaved blocks (B339): the removed block's gap is gone.
+    // Readiness follows the unsaved blocks: the removed block's gap is gone.
     expect(header.queryByRole("button", { name: "Go to field" })).toBeNull()
     expect(mocks.focusTargets).toHaveLength(0)
     return
   }
   fireEvent.click(header.getByRole("button", { name: "Go to field" }))
-  if (change === "unchanged") {
-    await waitFor(() => expect(screen.getByRole("textbox", { name: "items.1.body" })).toHaveFocus())
-  } else {
-    expect(await screen.findByRole("dialog", { name: "Page readiness" })).toBeVisible()
-    expect(mocks.focusTargets).toHaveLength(0)
-  }
+  const path = change === "unchanged" ? "items.1.body" : "items.0.body"
+  await waitFor(() => expect(screen.getByRole("textbox", { name: path })).toHaveFocus())
+  expect(mocks.focusTargets).toEqual([expect.objectContaining({ blockId: saved.id, fieldPath: path })])
 })
 
 test("a saved repeated blocker switches language before checking and focusing its row", blockProfile([]), async () => {
@@ -630,20 +632,23 @@ const saveCases = (["en", "fr"] as const).flatMap((locale) =>
 
 test.each(saveCases)("saved checklist positions re-qualify only after a matched accepted Save ($locale, $change)", blockProfile([]), async ({ locale, change }) => {
   const contact = asFixtureCards(createInstalledSampleBlock(fixtureCardsType))
-  // Owner 2026-12-06: keep the body the only gap, including after Save.
+  // Only the saved page knows a text link without an address: the warning does
+  // not follow the unsaved blocks, so its row must be proven to be the same.
   const row = { title: contact.items[0].title, icon: "Zap" }
   const a = { ...row, body: "A" }
-  const b = { ...row, body: emptySavedValue }
+  const b = { ...row, body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+    { type: "text", text: "Shop the sale", marks: [{ type: "link", attrs: { href: "" } }] },
+  ] }] }) }
   const c = { ...row, body: "C" }
   const saved = { ...contact, items: [a, b, c] }
   const extra = { ...contact, id: "added-contact", items: [a] }
-  const extraWithBlocker = { ...extra, items: [b] }
+  const extraWithWarning = { ...extra, items: [b] }
+  const missingAddress = (field: string, blockId: string): PrePublishChecklistItem =>
+    ({ ...blocking(locale, "missing_link_address", field, { blockType: "fixture-cards", blockId }), severity: "warning" })
   const checklist = (index: number, includesExtra = false): PrePublishChecklist => ({
-    canPublish: false, warnings: [], blockers: [
-      blocking(locale, "missing_required_block_field", `content.${locale}.blocks.fixture-cards.items.${index}.body`, { blockType: "fixture-cards", blockId: contact.id }),
-      ...(includesExtra ? [
-        blocking(locale, "missing_required_block_field", `content.${locale}.blocks.fixture-cards.items.0.body`, { blockType: "fixture-cards", blockId: extra.id }),
-      ] : []),
+    canPublish: true, blockers: [], warnings: [
+      missingAddress(`content.${locale}.blocks.fixture-cards.items.${index}.body`, contact.id),
+      ...(includesExtra ? [missingAddress(`content.${locale}.blocks.fixture-cards.items.0.body`, extra.id)] : []),
     ],
   })
   const oldChecklist = checklist(1)
@@ -677,13 +682,13 @@ test.each(saveCases)("saved checklist positions re-qualify only after a matched 
   const { header, refreshSaved } = mount({
     locale, requestedLocale: locale, blocks: [fixtureAsBlock(saved)], entries: blockerEntries(locale),
   })
-  const repair = () => fireEvent.click(header.getByRole("button", {
-    name: locale === "en" ? "Go to field" : "Aller au champ",
-  }))
+  const copy = (locale === "en" ? en : fr).editor.readiness
+  const repair = () => {
+    fireEvent.click(header.getByRole("button", { name: new RegExp(`^${copy.title}`) }))
+    fireEvent.click(within(screen.getByRole("dialog", { name: copy.title })).getByRole("button", { name: copy.suggestions.editText }))
+  }
   async function expectReadiness() {
-    const dialog = await screen.findByRole("dialog", {
-      name: locale === "en" ? "Page readiness" : "Préparation de la page",
-    })
+    const dialog = await screen.findByRole("dialog", { name: copy.title })
     expect(dialog).toBeVisible()
     fireEvent.keyDown(dialog, { key: "Escape" })
     await waitFor(() => expect(dialog).not.toBeInTheDocument())
@@ -699,7 +704,7 @@ test.each(saveCases)("saved checklist positions re-qualify only after a matched 
     expect(mocks.focusTargets).toHaveLength(0)
   }
 
-  act(() => mocks.editBlocks?.(change === "add block" ? [fixtureAsBlock(saved), fixtureAsBlock(extraWithBlocker)] : [fixtureAsBlock({ ...saved, items: [b, c] })]))
+  act(() => mocks.editBlocks?.(change === "add block" ? [fixtureAsBlock(saved), fixtureAsBlock(extraWithWarning)] : [fixtureAsBlock({ ...saved, items: [b, c] })]))
   repair()
   await expectReadiness()
   expect(mocks.focusTargets).toHaveLength(0)
@@ -781,15 +786,13 @@ test.each(saveCases)("saved checklist positions re-qualify only after a matched 
   await waitFor(() => expect(screen.getByRole("textbox", { name: expectedPath })).toHaveFocus())
   expect(mocks.focusTargets.at(-1)).toMatchObject({ blockId: contact.id, fieldPath: expectedPath })
 
-  const focused = screen.getByRole("textbox", { name: expectedPath })
   const storedContact = asFixtureCards(refreshed.find((block) => (block.type as string) === "fixture-cards"))
   if (storedContact.type !== "fixture-cards") throw new Error("Expected the contact form")
   act(() => mocks.editBlocks?.([fixtureAsBlock({ ...storedContact, items: storedContact.items.filter((_, index) =>
     index !== (change === "add block" ? 1 : 0)) })]))
-  // The row with the empty value left the unsaved draft: readiness follows it
-  // (B339), so no blocker and no Go to field remain.
-  expect(header.queryByRole("button", { name: locale === "en" ? "Go to field" : "Aller au champ" })).toBeNull()
-  expect(focused).not.toHaveFocus()
+  // The row of the warning left the unsaved draft: no other row gets the cursor.
+  repair()
+  await expectReadiness()
   expect(mocks.focusTargets).toHaveLength(1)
 })
 

@@ -398,7 +398,7 @@ test("a resend gesture guard belongs only to its Inbox message", async () => {
   expect(mocks.sendAgain).toHaveBeenLastCalledWith({ id: "second", expectedResendCount: 0 })
 })
 
-// B303: server and browser use the request zone, independent of either host.
+// Server and browser use the request zone, independent of either host.
 // The default clock is 24-hour, with no seconds in either admin language.
 const MONTREAL = "America/Montreal"
 const receivedAt = Date.UTC(2026, 10, 26, 20, 0) // 15:00 in Montreal

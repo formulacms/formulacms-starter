@@ -190,7 +190,7 @@ describe("buildFieldDoc", () => {
     }
   });
 
-  test("B770: keeps empty input and turns the newlines of a title into one line break", () => {
+  test("keeps empty input and turns the newlines of a title into one line break", () => {
     const empty = buildFieldDoc("", blockTitle);
     expect(validateStrict(resolveFieldContract(blockTitle), JSON.stringify(empty))).toEqual({ ok: true });
     const multiline = buildFieldDoc("one\n\ntwo\n", blockTitle);

@@ -88,7 +88,7 @@ describe("live checklist translation inputs and revision compatibility", () => {
         checklist.blockers.some((item) =>
           item.field?.endsWith(".primary.eyebrow")
         )
-      ).toBe(true) // Owner 2026-12-06: storage-optional eyebrow is required.
+      ).toBe(false) // Owner 2026-12-28: an optional field never stops Publish.
       expect(
         checklist.warnings.find(
           (item) => item.code === "missing_image_alt_text"
