@@ -98,7 +98,8 @@ test("a red check names itself, the file and the first error, and goes on from t
   commit(work, "a of the owner")
   expect(checkUpdate(site).ready).toBe(true)
   expect(ran()).toHaveLength(9)
-})
+  // Six runs of the update check in one test: 3 s alone, 32 s measured beside a full CI run (2026-12-30).
+}, 90_000)
 
 // What the checks of a real site print, copied as it is.
 const FACTORIES = `[ELIFECYCLE] Command failed with exit code 1.

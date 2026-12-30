@@ -2,8 +2,8 @@
   "schemaVersion": 2,
   "artifact": "community",
   "release": {
-    "engineSha": "271171f748783aae97a7c8dcc6771e66986f0887",
-    "releaseManifestSha256": "09e8494a0b315c686ede0fc29db6853bc241b1da93822a6dbc6ffd0e9460ff32",
+    "engineSha": "4d52cbaa1e8999f3d96c70c816737e9c03593cd9",
+    "releaseManifestSha256": "15f75356e47821f263aebf8ce44e827c52c146e62e2acd049428476040d0728c",
     "distributionManifestSha256": "9e6e2b50a1bd656ac6d06def534a2ccaf54e2cdec82921c4047c2c85fd1e090b",
     "generatorDigests": [
       {
@@ -583,8 +583,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(core)/(auth)/sign-in/page.test.tsx",
-      "sourceSha256": "c83df32f8ae6587cac53a092829b38061aac22b5dda64298cc2ba783691579df",
-      "outputSha256": "c83df32f8ae6587cac53a092829b38061aac22b5dda64298cc2ba783691579df"
+      "sourceSha256": "151bcc848543a0ef45e18c3cdaac953ce1f25b832f428e249f67cebe5239ca16",
+      "outputSha256": "151bcc848543a0ef45e18c3cdaac953ce1f25b832f428e249f67cebe5239ca16"
     },
     {
       "target": "app/(core)/(auth)/sign-in/page.tsx",
@@ -592,8 +592,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(core)/(auth)/sign-in/page.tsx",
-      "sourceSha256": "a27457cfa1f9df69a91d61b184da59883b77a1ef5981f0f4b0eb51acc3e85ec9",
-      "outputSha256": "a27457cfa1f9df69a91d61b184da59883b77a1ef5981f0f4b0eb51acc3e85ec9"
+      "sourceSha256": "3b64e8b512280f367eeba632be15671dc75acce78179ae8efde647e862c6b83e",
+      "outputSha256": "3b64e8b512280f367eeba632be15671dc75acce78179ae8efde647e862c6b83e"
     },
     {
       "target": "app/(core)/(auth)/sign-in/safe-next-path.test.ts",
@@ -610,8 +610,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(core)/(auth)/sign-in/safe-next-path.ts",
-      "sourceSha256": "e50be724be8a345704e2ee03b8b8da61b70671f1c338fabe27ad866012bd6e27",
-      "outputSha256": "e50be724be8a345704e2ee03b8b8da61b70671f1c338fabe27ad866012bd6e27"
+      "sourceSha256": "0748a39f263555cf71bc88f4824aa24ae3369850d9919fa9bcf22d5e063f3e17",
+      "outputSha256": "0748a39f263555cf71bc88f4824aa24ae3369850d9919fa9bcf22d5e063f3e17"
     },
     {
       "target": "app/(core)/admin/(authenticated)/archive/page.tsx",
@@ -940,8 +940,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(core)/admin/(authenticated)/layout.test.tsx",
-      "sourceSha256": "f967505a850ae50df58f3571d132b8428064b9527528f0d84325495fbfd95237",
-      "outputSha256": "f967505a850ae50df58f3571d132b8428064b9527528f0d84325495fbfd95237"
+      "sourceSha256": "6deb7dd97db03f44f792ed183bf217d3148d3ba04607855b7e99d24f2a32067f",
+      "outputSha256": "6deb7dd97db03f44f792ed183bf217d3148d3ba04607855b7e99d24f2a32067f"
     },
     {
       "target": "app/(core)/admin/(authenticated)/layout.tsx",
@@ -2770,8 +2770,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "CHANGELOG.md",
-      "sourceSha256": "efa83032aba9849d5b33d77913ff5f44396fc41fd5da55c1ef7828e31ec0b5ee",
-      "outputSha256": "efa83032aba9849d5b33d77913ff5f44396fc41fd5da55c1ef7828e31ec0b5ee"
+      "sourceSha256": "906182f731f96ae4ca2514f307cf50d3285dd05c5b16ee3f17d13b4e3e3a1907",
+      "outputSha256": "906182f731f96ae4ca2514f307cf50d3285dd05c5b16ee3f17d13b4e3e3a1907"
     },
     {
       "target": "CLAUDE.md",
@@ -2884,8 +2884,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/admin-shell.tsx",
-      "sourceSha256": "19136418d9bdc66652d6210ab895231d3bd39447d077d66d9e724c7f060c76a4",
-      "outputSha256": "19136418d9bdc66652d6210ab895231d3bd39447d077d66d9e724c7f060c76a4"
+      "sourceSha256": "51a377f36e7214b1e3fed08a3a0d9fbb0f53ed89bd44f6a76763818b96d23623",
+      "outputSha256": "51a377f36e7214b1e3fed08a3a0d9fbb0f53ed89bd44f6a76763818b96d23623"
     },
     {
       "target": "components/admin/ai-add-block-entry.test.tsx",
@@ -3181,8 +3181,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/authenticated-admin-shell.tsx",
-      "sourceSha256": "90328fc5c2e8ca9c43b2eca9fd173c6aaaf29eae553ff7f9dcb2d1356a10d2c7",
-      "outputSha256": "90328fc5c2e8ca9c43b2eca9fd173c6aaaf29eae553ff7f9dcb2d1356a10d2c7"
+      "sourceSha256": "985734b2b902d1c50c81ce8c8e4d1e332d64a370942ae16e89d4be04d99f0f33",
+      "outputSha256": "985734b2b902d1c50c81ce8c8e4d1e332d64a370942ae16e89d4be04d99f0f33"
     },
     {
       "target": "components/admin/block-builder-focus-wait.test.tsx",
@@ -3208,8 +3208,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/block-builder.test.tsx",
-      "sourceSha256": "34730582bce37284e8adbfdc007f9a0188c7faea72a4057a8a23bfaecc48de54",
-      "outputSha256": "34730582bce37284e8adbfdc007f9a0188c7faea72a4057a8a23bfaecc48de54"
+      "sourceSha256": "9b8582269918741d4c2705024cd5df3bf3de5345e7eb35ef16aae0ac5b70bfb9",
+      "outputSha256": "9b8582269918741d4c2705024cd5df3bf3de5345e7eb35ef16aae0ac5b70bfb9"
     },
     {
       "target": "components/admin/block-builder.tsx",
@@ -3217,8 +3217,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/block-builder.tsx",
-      "sourceSha256": "d94f3471ee60f01095b504fc9c2f79ff44c77e09cc3897a3760fdc813a270f12",
-      "outputSha256": "f1a184b453e4366ee395be7b86feed12aa0a3029287ac1c4e79890b5feeb1cb1",
+      "sourceSha256": "985176c5cf1eae1b76685a02934273ee340298fc524bba0f135a95d1ee9ce32c",
+      "outputSha256": "3d5b1b38f9737d3b86fd4e0a2ab8557c10a45a13c1818dcbb362c35d39c9d630",
       "deterministicTransforms": [
         {
           "id": "community-surface-selection",
@@ -3403,8 +3403,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/blocks/create-block-brief.tsx",
-      "sourceSha256": "8dce12d311e463faa47dc853210eea6ea94862330f5b2633ec1986b1500a9e25",
-      "outputSha256": "8dce12d311e463faa47dc853210eea6ea94862330f5b2633ec1986b1500a9e25"
+      "sourceSha256": "1d535393471e4be02bc805f37ad39b74d3f93d5169e98894faf5614cf0e1ac01",
+      "outputSha256": "1d535393471e4be02bc805f37ad39b74d3f93d5169e98894faf5614cf0e1ac01"
     },
     {
       "target": "components/admin/blocks/dev-ai-readiness-notice.tsx",
@@ -4639,8 +4639,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/owner-shell.test.tsx",
-      "sourceSha256": "d03e064da6ac139bbbfff62b5df049b052b298b0c33d6ccbd9ea3e0e87af88d2",
-      "outputSha256": "d03e064da6ac139bbbfff62b5df049b052b298b0c33d6ccbd9ea3e0e87af88d2"
+      "sourceSha256": "9ee5ab41baa1fe2175bc61b616e99aa97fb76a2c33e615f376ce8f0ec92e9405",
+      "outputSha256": "9ee5ab41baa1fe2175bc61b616e99aa97fb76a2c33e615f376ce8f0ec92e9405"
     },
     {
       "target": "components/admin/page-editor-absent-language.test.tsx",
@@ -11274,8 +11274,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "docs/starter/operations.md",
-      "sourceSha256": "240e44077b8a13a15db252243f466b33f46df0e06e72560985870f115e223271",
-      "outputSha256": "240e44077b8a13a15db252243f466b33f46df0e06e72560985870f115e223271"
+      "sourceSha256": "d3acd6331808fa9d26a7a0824b24df9d8b646c54b986be51c6ca818200163e71",
+      "outputSha256": "d3acd6331808fa9d26a7a0824b24df9d8b646c54b986be51c6ca818200163e71"
     },
     {
       "target": "docs/starter/put-online.md",
@@ -11283,8 +11283,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "docs/starter/put-online.md",
-      "sourceSha256": "9d0e88141a9b9dd0b3ac6afedd0a71bd097caa0530ff524ea2ecadca452d3b3a",
-      "outputSha256": "9d0e88141a9b9dd0b3ac6afedd0a71bd097caa0530ff524ea2ecadca452d3b3a"
+      "sourceSha256": "a1e7eef645927ece72a42c43d8d368061c2ad731c3ab79726d64400148551749",
+      "outputSha256": "a1e7eef645927ece72a42c43d8d368061c2ad731c3ab79726d64400148551749"
     },
     {
       "target": "docs/starter/security-headers.md",
@@ -11400,8 +11400,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "engine.manifest.json",
-      "sourceSha256": "6a126294d912dbcf89ea5a031659f8e896f6842a9678f85154ba42276fd698f3",
-      "outputSha256": "6a126294d912dbcf89ea5a031659f8e896f6842a9678f85154ba42276fd698f3"
+      "sourceSha256": "05dc6233be0d4795d9ee2da2fcbf8126f14330672c25d69ab70d6b965b8f52ae",
+      "outputSha256": "05dc6233be0d4795d9ee2da2fcbf8126f14330672c25d69ab70d6b965b8f52ae"
     },
     {
       "target": "eslint.config.mjs",
@@ -16064,8 +16064,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/check-update.node.test.ts",
-      "sourceSha256": "51cce1489c3115b1ddb6ff05a92db24b3a114d11da718d3d5fb3e0c56173da13",
-      "outputSha256": "51cce1489c3115b1ddb6ff05a92db24b3a114d11da718d3d5fb3e0c56173da13"
+      "sourceSha256": "98f0c27c093aa4b194798400bacee4380eff88096bfb07f92e525c3f2755b598",
+      "outputSha256": "98f0c27c093aa4b194798400bacee4380eff88096bfb07f92e525c3f2755b598"
     },
     {
       "target": "lib/site/check-update.ts",
@@ -16685,8 +16685,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/update-command.node.test.ts",
-      "sourceSha256": "b50a6730b0267111598636c892462fd4107b37fcb3340d7ceae28cb151133669",
-      "outputSha256": "b50a6730b0267111598636c892462fd4107b37fcb3340d7ceae28cb151133669"
+      "sourceSha256": "0e3a63469e70b1f6207d2b559cfe9a818f967cd14265955b81d276c4106dde10",
+      "outputSha256": "0e3a63469e70b1f6207d2b559cfe9a818f967cd14265955b81d276c4106dde10"
     },
     {
       "target": "lib/site/update-command.ts",
@@ -16895,8 +16895,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "package.json",
-      "sourceSha256": "7eea59ec032f014a246d5e260186d1511d5a679b39279305d8fc7fbb7a2ed3fb",
-      "outputSha256": "fc3ebf145620d63288ae5d99d9d10ad6bd2f8c13fcebc0ce13f5823df22fbd29",
+      "sourceSha256": "a99a15705a7170e3f27e8281af6ec2d156db4266b9483dcfb09b741450da7335",
+      "outputSha256": "4c78e23bcff957f6c0d34bd1d47b6b0e79a77ccf192c61ccad5c9be83ba4b611",
       "deterministicTransforms": [
         {
           "id": "package-overlay",
@@ -16961,8 +16961,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "proxy.test.ts",
-      "sourceSha256": "3a41640e4086ae21347240a3507ecb2ad21e6ae61f920d710520a6c2354bf12e",
-      "outputSha256": "3a41640e4086ae21347240a3507ecb2ad21e6ae61f920d710520a6c2354bf12e"
+      "sourceSha256": "baefd9cabb8fe741c70fb0902d30714de5fc0708c2362e0f231d27c09e4313c9",
+      "outputSha256": "baefd9cabb8fe741c70fb0902d30714de5fc0708c2362e0f231d27c09e4313c9"
     },
     {
       "target": "proxy.ts",
@@ -16970,8 +16970,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "proxy.ts",
-      "sourceSha256": "aeaaf68896ae124678ff86747f516c3bb07f9066943b4d3e0dfdbbd12a1b7180",
-      "outputSha256": "aeaaf68896ae124678ff86747f516c3bb07f9066943b4d3e0dfdbbd12a1b7180"
+      "sourceSha256": "85b6cc4ccce176cf0a57c3b41a14018438bc52b5b44fbcbc0ec25e4a399e3847",
+      "outputSha256": "85b6cc4ccce176cf0a57c3b41a14018438bc52b5b44fbcbc0ec25e4a399e3847"
     },
     {
       "target": "public/.gitkeep",
@@ -17168,8 +17168,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "scripts/check-public-routing-production.mjs",
-      "sourceSha256": "14d202620b9566191a5e9e5acf39ed7438b04ed4a721bec77f9cd88c4076ea5e",
-      "outputSha256": "14d202620b9566191a5e9e5acf39ed7438b04ed4a721bec77f9cd88c4076ea5e"
+      "sourceSha256": "d8f4734795542a8de6c7c93b82262ceef0940e240d10cc1072282e3ab2e62dd3",
+      "outputSha256": "d8f4734795542a8de6c7c93b82262ceef0940e240d10cc1072282e3ab2e62dd3"
     },
     {
       "target": "scripts/check-public-static-html.mjs",
@@ -17885,8 +17885,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "scripts/lib/site-push/restore.node.test.ts",
-      "sourceSha256": "f1d50f54136e334dd2ab2585d964d51a488ca4c3feb17f6b8828269f01e595e6",
-      "outputSha256": "f1d50f54136e334dd2ab2585d964d51a488ca4c3feb17f6b8828269f01e595e6"
+      "sourceSha256": "1cff20453b59ebc5211c9dac56297267aefdc4a177febd0675b6c5eb74e098df",
+      "outputSha256": "1cff20453b59ebc5211c9dac56297267aefdc4a177febd0675b6c5eb74e098df"
     },
     {
       "target": "scripts/lib/site-push/restore.ts",
@@ -17948,8 +17948,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "scripts/lib/site-push/store.ts",
-      "sourceSha256": "77f0ba2f7dfddb22f6566c46d88c60fd5127fa0d222b9b20288e8cbed73926e5",
-      "outputSha256": "77f0ba2f7dfddb22f6566c46d88c60fd5127fa0d222b9b20288e8cbed73926e5"
+      "sourceSha256": "87d9e86491d241f100ccf2efcfc638c61f653c9c4daba4a7d3385de0a0777346",
+      "outputSha256": "87d9e86491d241f100ccf2efcfc638c61f653c9c4daba4a7d3385de0a0777346"
     },
     {
       "target": "scripts/lib/site-push/strange-words.ts",
@@ -18457,8 +18457,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "starter.transitions.json",
-      "sourceSha256": "58249bb71248555156e9a8438910d9b141b8aaa3dcffec63223bb73d93bf1d9f",
-      "outputSha256": "58249bb71248555156e9a8438910d9b141b8aaa3dcffec63223bb73d93bf1d9f"
+      "sourceSha256": "c68a6cec51b4946f11d8c3e4ecdb1e718310aacf5e8982e4579360d366c44509",
+      "outputSha256": "c68a6cec51b4946f11d8c3e4ecdb1e718310aacf5e8982e4579360d366c44509"
     },
     {
       "target": "test-utils/admin-i18n.tsx",

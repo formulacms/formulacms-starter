@@ -7,6 +7,23 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.1
+
+Run `pnpm site:update` in a site of 0.6.0 to get this version. See "Update your
+site" in `docs/starter/operations.md`.
+
+### Fixed
+
+- Backups from `pnpm site:restore` stay: the one from before each restore, and each
+  one that you downloaded with `d`. Before, a later `pnpm site:prod` could delete
+  them. They take disk space; you may delete the ones that you no longer need.
+- In the page editor, the first click on a button of another block works, also while
+  you write in the preview. Before, the button moved away and you had to click twice.
+- When "Generate proposal" is off on the Snapshot tab of the Block creator, a line
+  under it says what is missing: the block name or the snapshot image.
+- When an admin page takes longer than a minute to open, the admin brings you back
+  to it once; if it is as slow the second time, the sign-in form appears.
+
 ## 0.6.0
 
 0.6.0 is the first version that can be updated: from here on, `pnpm site:update`

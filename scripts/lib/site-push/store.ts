@@ -227,8 +227,9 @@ export class PushStore {
       records.findLast((record) => record.kind !== "backup" && record.steps.pages === "passed"),
       // The version that site:restore takes without a number: its pages can have failed.
       records.findLast((record) => record.kind === "push" && record.steps.backend === "passed"),
-      // The site as it was before the last restore changed it.
-      records.findLast((record) => record.kind === "backup"),
+      // Each download and each backup from before a restore: only the owner deletes those.
+      // One can hold the only copy of a visitor message.
+      ...records.filter((record) => record.kind === "backup"),
     ].map((record) => record?.backupPath)
     const named = new Set(records.map((record) => record.backupPath))
     files.sort((a, b) => b.time - a.time || b.path.localeCompare(a.path))

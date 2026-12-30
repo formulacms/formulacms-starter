@@ -260,6 +260,9 @@ export default {
     root: join(process.cwd(), ".."),
     resolveAlias: { "convex/nextjs": "./stubs/convex-nextjs.js" },
   },
+  // A .ts file under app/ turns on the type check of Next.js. The stubs have no
+  // types; pnpm typecheck checks the real files.
+  typescript: { ignoreBuildErrors: true },
 }
 `,
     // Every Convex function reference is a path the stubbed fetchQuery reads.
@@ -280,7 +283,7 @@ export default {
     "lib/auth/convexAuth.ts": `export const convexAuthNextjsProxy = handler => handler`,
     "lib/cms/cache.ts": `export function isSiteLanguageVersionChanged() { return false }`,
     "lib/modules/containment.ts": `export function reportContainedModuleFailure() {}`,
-    "jsconfig.json": JSON.stringify({
+    "tsconfig.json": JSON.stringify({
       compilerOptions: { baseUrl: ".", paths: { "@/convex/lib/*": ["../convex/lib/*"], "@/*": ["./*"] } },
     }),
     "lib/i18n/site-config.ts": `export async function getSiteConfigState() {
@@ -321,6 +324,7 @@ export default {
   }
   for (const name of [
     "proxy.ts",
+    "app/(core)/(auth)/sign-in/safe-next-path.ts",
     "config/block-simulator.ts",
     "config/site-modes.ts",
     "lib/navigation/safe-href.ts",

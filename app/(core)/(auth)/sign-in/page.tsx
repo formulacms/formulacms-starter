@@ -1,8 +1,8 @@
 "use client"
 
-import { Suspense, useState } from "react"
+import { Suspense, useEffect, useRef, useState } from "react"
 import { useRouter, useSearchParams } from "next/navigation"
-import { useQuery } from "convex/react"
+import { useConvex, useConvexAuth, useQuery } from "convex/react"
 import { ConvexError } from "convex/values"
 import { Loader2 } from "lucide-react"
 import { useForm } from "react-hook-form"
@@ -29,7 +29,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { safeNextPath } from "./safe-next-path"
+import { safeNextPath, takeSendOn } from "./safe-next-path"
 
 type SignInValues = {
   username: string
@@ -67,6 +67,37 @@ function SignInForm() {
   // per-field one — `root` is where react-hook-form keeps those.
   const formError = form.formState.errors.root?.message
   const busy = form.formState.isSubmitting
+
+  // A page that opens slower than the login token lives ends here. The
+  // proven owner goes on to it, unless they began to type; after any other
+  // answer the form stays.
+  const convex = useConvex()
+  const { isAuthenticated } = useConvexAuth()
+  const next = searchParams.get("next")
+  const typed = useRef(false)
+  const arrivedSignedIn = isAuthenticated && form.formState.submitCount === 0
+  useEffect(() => {
+    if (!arrivedSignedIn) return
+    let here = true
+    const loaded = new Promise<void>((resolve) => {
+      if (document.readyState !== "loading") resolve()
+      else document.addEventListener("DOMContentLoaded", () => resolve())
+    })
+    const owner = convex.query(api.cms.owner.getOwnerSession, {})
+    Promise.all([owner, loaded]).then(
+      ([session]) => {
+        // Next.js follows a streamed redirect at once and again after a second,
+        // by this tag. It reloads this page; the owner goes on from there.
+        if (document.querySelector("meta[http-equiv=refresh]")) return
+        const to = safeNextPath(next, window.location.origin)
+        if (!here || !session || typed.current || !takeSendOn(to)) return
+        router.replace(to)
+        router.refresh()
+      },
+      () => {}
+    )
+    return () => void (here = false)
+  }, [arrivedSignedIn, convex, next, router])
 
   const handleSubmit = form.handleSubmit(async (values) => {
     const result = await signIn({
@@ -152,6 +183,12 @@ function SignInForm() {
         <Form {...form}>
           <form
             onSubmit={handleSubmit}
+            onInput={({ nativeEvent }) => {
+              // A browser that fills in the saved login names no input type.
+              const { inputType } = nativeEvent as InputEvent
+              if (inputType && inputType !== "insertReplacementText")
+                typed.current = true
+            }}
             className="flex flex-col gap-4"
             noValidate
           >

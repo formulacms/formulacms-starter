@@ -1,10 +1,17 @@
+import { headers } from "next/headers"
 import { redirect, unstable_rethrow } from "next/navigation"
+import { ADMIN_PATH_HEADER } from "@/app/(core)/(auth)/sign-in/safe-next-path"
 import { api } from "@/convex/_generated/api"
 import { fetchAuthQuery, safeIsAuthenticated } from "@/lib/auth/server"
 import { AdminShell } from "@/components/admin/admin-shell"
 import { INSTALLED_ADMIN_CONTRIBUTIONS } from "./admin-contributions"
 import { reportContainedModuleFailure } from "@/lib/modules/containment"
 import { ADMIN_AI_HELP_SERVER_BINDING } from "@/components/admin/contributions/ai-help.server"
+
+async function redirectToSignIn(): Promise<never> {
+  const asked = (await headers()).get(ADMIN_PATH_HEADER)
+  redirect(asked ? `/sign-in?next=${encodeURIComponent(asked)}` : "/sign-in")
+}
 
 export async function AuthenticatedAdminShell({
   children,
@@ -14,9 +21,9 @@ export async function AuthenticatedAdminShell({
   // The authenticated route group is also the direct-route boundary. A
   // Convex Auth session alone is insufficient: only the exact durable owner
   // binding may render the admin tree.
-  if (!(await safeIsAuthenticated())) redirect("/sign-in")
+  if (!(await safeIsAuthenticated())) return redirectToSignIn()
   const owner = await fetchAuthQuery(api.cms.owner.getOwnerSession, {})
-  if (!owner) redirect("/sign-in")
+  if (!owner) return redirectToSignIn()
   // shell-module-state: no binding means no optional state read at all.
   // The participant gates itself on the live module state, so route data is
   // passed whatever the outcome: switching a module does not re-render this

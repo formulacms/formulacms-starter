@@ -15,6 +15,7 @@ import { useTranslations } from "next-intl"
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { VisuallyHidden } from "@radix-ui/react-visually-hidden"
 import { api } from "@/convex/_generated/api"
+import { allowSendOn } from "@/app/(core)/(auth)/sign-in/safe-next-path"
 import {
   AdminCommandPaletteProvider,
   useRegisterAdminCommands,
@@ -172,7 +173,7 @@ export function AdminShell({
     if (!isLoading && (!isAuthenticated || owner === null)) {
       router.replace("/sign-in")
       router.refresh()
-    }
+    } else if (owner) allowSendOn()
   }, [isLoading, isAuthenticated, owner, router])
 
   useEffect(() => {

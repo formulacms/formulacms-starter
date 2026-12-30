@@ -1,4 +1,5 @@
 import {
+  act,
   fireEvent,
   render as renderWithTestingLibrary,
   screen,
@@ -19,13 +20,14 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   signIn: vi.fn(),
   useQuery: vi.fn(),
+  isAuthenticated: false,
+  convex: { query: vi.fn() },
+  // The router of Next.js is the same object in every render.
+  router: {} as { replace: unknown; refresh: unknown },
 }))
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({
-    replace: mocks.replace,
-    refresh: mocks.refresh,
-  }),
+  useRouter: () => mocks.router,
   useSearchParams: () => new URLSearchParams(mocks.search),
 }))
 
@@ -43,6 +45,11 @@ vi.mock("next/link", () => ({
 
 vi.mock("convex/react", () => ({
   useQuery: mocks.useQuery,
+  useConvexAuth: () => ({
+    isLoading: false,
+    isAuthenticated: mocks.isAuthenticated,
+  }),
+  useConvex: () => mocks.convex,
 }))
 
 vi.mock("@/lib/auth/client", () => ({
@@ -68,7 +75,12 @@ describe("sign-in experience", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.owner = { established: true }
+    mocks.router.replace = mocks.replace
+    mocks.router.refresh = mocks.refresh
     mocks.search = ""
+    mocks.isAuthenticated = false
+    mocks.convex.query.mockResolvedValue({ role: "admin" })
+    sessionStorage.clear()
     mocks.signIn.mockResolvedValue({ status: "complete" })
     mocks.useQuery.mockImplementation((reference) => {
       const name = getFunctionName(reference)
@@ -250,6 +262,250 @@ describe("sign-in experience", () => {
       expect(mocks.refresh).toHaveBeenCalledOnce()
     })
   })
+
+  // Real case: the page took longer to open than the login token lives.
+  // The session is good, so the owner goes on to the page.
+  describe("a person who arrives signed in", () => {
+    const settle = () => act(async () => {})
+    const form = () => screen.getByLabelText("Password")
+
+    beforeEach(() => {
+      mocks.isAuthenticated = true
+      mocks.search = `next=${encodeURIComponent("/admin/pages/p1?locale=fr")}`
+    })
+
+    test("the owner goes on to the page they asked for", async () => {
+      renderPage()
+      await settle()
+
+      expect(getFunctionName(mocks.convex.query.mock.calls[0]![0])).toBe(
+        "cms/owner:getOwnerSession"
+      )
+      expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(
+        "/admin/pages/p1?locale=fr"
+      )
+    })
+
+    test("the owner goes on once: sent back a second time, they get the form", async () => {
+      renderPage().unmount()
+      const first = renderPage()
+      await settle()
+      expect(mocks.replace).toHaveBeenCalledOnce()
+      first.unmount()
+
+      renderPage()
+      await settle()
+      expect(mocks.replace).toHaveBeenCalledOnce()
+      expect(form()).toBeEnabled()
+    })
+
+    // Real case: Next.js sends a streamed redirect twice, in the browser at once
+    // and as a reload of this page after a second. Going on before the reload
+    // ended on the form in 1 of 12 openings.
+    const reload = () => {
+      const meta = document.createElement("meta")
+      meta.httpEquiv = "refresh"
+      meta.content = "1;url=/sign-in"
+      document.head.append(meta)
+      return () => meta.remove()
+    }
+
+    test("the owner goes on only after the reload that Next.js still has to make", async () => {
+      const reloaded = reload()
+      const first = renderPage()
+      await settle()
+      expect(mocks.convex.query).toHaveBeenCalledOnce()
+      expect(mocks.replace).not.toHaveBeenCalled()
+      first.unmount()
+      reloaded()
+
+      renderPage()
+      await settle()
+      expect(mocks.replace).toHaveBeenCalledOnce()
+    })
+
+    test.each([true, false])(
+      "while the document still loads, it waits to see whether a reload comes (%s)",
+      async (comes) => {
+        const state = vi
+          .spyOn(document, "readyState", "get")
+          .mockReturnValue("loading")
+        renderPage()
+        await settle()
+        expect(mocks.replace).not.toHaveBeenCalled()
+
+        const reloaded = comes ? reload() : () => {}
+        state.mockRestore()
+        await act(async () => {
+          document.dispatchEvent(new Event("DOMContentLoaded"))
+        })
+        reloaded()
+        expect(mocks.replace).toHaveBeenCalledTimes(comes ? 0 : 1)
+      }
+    )
+
+    // Real case: the first page was slow twice and left the form; the owner then
+    // opens another slow page in the same tab.
+    test("another page goes on by itself again; both pages in turn make no loop", async () => {
+      const arrive = async (path: string) => {
+        mocks.replace.mockClear()
+        mocks.search = `next=${encodeURIComponent(path)}`
+        const view = renderPage()
+        await settle()
+        const went = mocks.replace.mock.calls.map(([to]) => to)
+        view.unmount()
+        return went
+      }
+      expect(await arrive("/admin/pages/p1")).toEqual(["/admin/pages/p1"])
+      expect(await arrive("/admin/pages/p1")).toEqual([])
+      expect(await arrive("/admin/media")).toEqual(["/admin/media"])
+      expect(await arrive("/admin/pages/p1")).toEqual([])
+      expect(await arrive("/admin/media")).toEqual([])
+    })
+
+    test("a server that refuses with a new address each time makes no loop", async () => {
+      for (let i = 0; i < 20; i++) {
+        mocks.search = `next=${encodeURIComponent(`/admin?n=${i}`)}`
+        const view = renderPage()
+        await settle()
+        view.unmount()
+      }
+      expect(mocks.replace.mock.calls.length).toBeLessThanOrEqual(5)
+    })
+
+    // Real case: the form is there for about a second before the answer comes.
+    const input = (field: string, value: string, inputType?: string) => {
+      const element = screen.getByLabelText(field) as HTMLInputElement
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value"
+      )!.set!.call(element, value)
+      fireEvent(
+        element,
+        inputType
+          ? new InputEvent("input", { bubbles: true, inputType })
+          : new Event("input", { bubbles: true })
+      )
+    }
+    const answerLater = () => {
+      let answer: (owner: unknown) => void = () => {}
+      mocks.convex.query.mockReturnValue(
+        new Promise((resolve) => (answer = resolve))
+      )
+      return () => act(async () => answer({ role: "admin" }))
+    }
+
+    test.each(["insertText", "insertFromPaste", "deleteContentBackward"])(
+      "a person who began to type (%s) keeps the form and the text",
+      async (inputType) => {
+        const answer = answerLater()
+        renderPage()
+        input("Username", "own", inputType)
+        await answer()
+
+        expect(mocks.replace).not.toHaveBeenCalled()
+        expect(screen.getByLabelText("Username")).toHaveValue("own")
+      }
+    )
+
+    test.each([undefined, "insertReplacementText"])(
+      "a browser that fills in the saved login by itself (%s) is no typing",
+      async (inputType) => {
+        const answer = answerLater()
+        renderPage()
+        input("Username", "owner", inputType)
+        input("Password", "saved", inputType)
+        await answer()
+
+        expect(mocks.replace).toHaveBeenCalledOnce()
+      }
+    )
+
+    test("somebody who is not the owner gets the form", async () => {
+      mocks.convex.query.mockResolvedValue(null)
+      renderPage()
+      await settle()
+
+      expect(mocks.convex.query).toHaveBeenCalledOnce()
+      expect(mocks.replace).not.toHaveBeenCalled()
+      expect(form()).toBeEnabled()
+    })
+
+    test("the form stays when the owner check throws", async () => {
+      mocks.convex.query.mockRejectedValue(
+        new ConvexError("CMS_OWNER_UNAVAILABLE")
+      )
+      renderPage()
+      await settle()
+
+      expect(mocks.convex.query).toHaveBeenCalledOnce()
+      expect(mocks.replace).not.toHaveBeenCalled()
+      expect(form()).toBeEnabled()
+    })
+
+    test("the form stays when the browser cannot keep that it went on", async () => {
+      const set = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(() => {
+          throw new DOMException("denied", "SecurityError")
+        })
+      renderPage()
+      await settle()
+      set.mockRestore()
+
+      expect(mocks.convex.query).toHaveBeenCalledOnce()
+      expect(mocks.replace).not.toHaveBeenCalled()
+      expect(form()).toBeEnabled()
+    })
+
+    test("right after signing out, a late answer about the owner changes nothing", async () => {
+      let answer: (owner: unknown) => void = () => {}
+      mocks.convex.query.mockReturnValue(
+        new Promise((resolve) => (answer = resolve))
+      )
+      const view = renderPage()
+      mocks.isAuthenticated = false
+      view.rerender(
+        <NextIntlClientProvider locale="en" messages={en}>
+          <SignInPage />
+        </NextIntlClientProvider>
+      )
+      await act(async () => answer({ role: "admin" }))
+
+      expect(mocks.convex.query).toHaveBeenCalledOnce()
+      expect(mocks.replace).not.toHaveBeenCalled()
+      expect(form()).toBeEnabled()
+    })
+
+    test.each([
+      "https://evil.test/admin",
+      "//evil.test",
+      "/\\evil.test",
+      "/%09/evil.test".replace("%09", "\t"),
+      "javascript:alert(1)",
+      "admin/pages",
+      "",
+    ])("a next address that is not a page of this site (%j) opens the admin", async (next) => {
+      mocks.search = `next=${encodeURIComponent(next)}`
+      renderPage()
+      await settle()
+
+      expect(mocks.replace).toHaveBeenCalledExactlyOnceWith("/admin")
+    })
+  })
+
+  test.each([true, false])(
+    "signed out, also at the first setup of a site (owner exists: %s): nobody goes on",
+    async (established) => {
+      mocks.owner = { established }
+      mocks.search = "next=%2Fadmin%2Fpages"
+      renderPage()
+      await act(async () => {})
+
+      expect(mocks.convex.query).not.toHaveBeenCalled()
+      expect(mocks.replace).not.toHaveBeenCalled()
+    }
+  )
 
   test("renders the credential form in French", () => {
     renderPage("fr")

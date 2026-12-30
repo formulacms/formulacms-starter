@@ -141,6 +141,17 @@ describe("AdminShell owner boundary", () => {
     expect(screen.getByText("Protected owner content")).toBeInTheDocument()
   })
 
+  test("a page that opened lets the sign-in page send the owner on again", () => {
+    sessionStorage.setItem("formulacms:sign-in-sent-on", "1")
+    mocks.owner = null
+    renderShell().unmount()
+    expect(sessionStorage.getItem("formulacms:sign-in-sent-on")).toBe("1")
+
+    mocks.owner = owner
+    renderShell()
+    expect(sessionStorage.getItem("formulacms:sign-in-sent-on")).toBeNull()
+  })
+
   test("redirects and renders no protected children after owner loss", async () => {
     const view = renderShell()
 

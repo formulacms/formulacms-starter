@@ -18,6 +18,7 @@ import { isHomeAliasPath } from "@/lib/pages/home-aliases"
 import { SUPPORTED_LOCALES } from "@/lib/i18n/config"
 import { BLOCK_SIMULATOR_ROUTE } from "@/config/block-simulator"
 import { fixedSiteMode } from "@/lib/site-mode"
+import { ADMIN_PATH_HEADER } from "@/app/(core)/(auth)/sign-in/safe-next-path"
 import createMiddleware from "next-intl/middleware"
 import { AUTH_JWT_COOKIE } from "@convex-dev/auth/ssr"
 import type { ConvexAuthNextjsProxyCtx } from "@convex-dev/auth/ssr/nextjs"
@@ -167,10 +168,12 @@ type GetToken = ConvexAuthNextjsProxyCtx["getToken"]
 // Next.js hides cookies renewed here from route handlers; remove when https://github.com/vercel/next.js/pull/102019 is in.
 async function passWithLogin(request: NextRequest, getToken: GetToken) {
   const token = await getToken()
-  if (!token || token === request.cookies.get(AUTH_JWT_COOKIE)?.value) {
-    return NextResponse.next()
-  }
-  request.cookies.set(AUTH_JWT_COOKIE, token)
+  const { pathname, search } = request.nextUrl
+  const isAdmin = pathname === "/admin" || pathname.startsWith("/admin/")
+  if (isAdmin) request.headers.set(ADMIN_PATH_HEADER, pathname + search)
+  if (token && token !== request.cookies.get(AUTH_JWT_COOKIE)?.value) {
+    request.cookies.set(AUTH_JWT_COOKIE, token)
+  } else if (!isAdmin) return NextResponse.next()
   return NextResponse.next({ request })
 }
 

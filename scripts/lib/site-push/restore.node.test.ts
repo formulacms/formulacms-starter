@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events"
 import { unlinkSync } from "node:fs"
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { restoreSite, parseRestoreArgs, reportRestoreFailure, RESTORE_INTERRUPTED, type RestoreOptions } from "./restore"
 import * as markerModule from "./marker"
@@ -724,6 +724,86 @@ describe("N1-N3 recovery", () => {
     calls = []
     expect((await restore({ number: undefined })).outcome).toBe("restored")
     expect(calls.find((call) => call.args.includes("import"))?.args).toContain(records[1].backupPath)
+  })
+
+  describe("downloads and backups from before a restore, after later runs", () => {
+    const keep = 2
+    const zips = () => readdir(store.backupsPath)
+    const exists = async (path: string) => (await zips()).includes(basename(path))
+    const download = async () => { answer = "d"; expect((await restore()).outcome).toBe("downloaded"); answer = "r" }
+    /** What a run of site:prod that is refused after its backup leaves. */
+    const refusedRun = async () => {
+      const backupPath = store.newBackupPath()
+      await writeFile(backupPath, "synthetic backup", { mode: 0o600 })
+      await store.retainBackups(keep, [backupPath])
+      await store.append({ kind: "push", utcTime: new Date().toISOString(), commitSha: liveSha, backend, vercelProjectId: "prj_fixture",
+        backupPath, deploymentUrl: null, steps: { backup: "passed", backend: "not_run", pages: "not_run" } })
+    }
+    beforeEach(async () => {
+      await writeFile(join(root, "formulacms.versions.json"), JSON.stringify({ keepBackups: keep }))
+      const original = (await store.readRecords()).map((row) => row.backupPath)
+      // The live site has a page that the chosen version does not have, so "d" is offered.
+      readZip.mockImplementation(async (path?: string) => original.includes(path!) ? empty
+        : new Map([["pages", new Map([["new", { _id: "new", _creationTime: 1 }]])]]))
+    })
+
+    const saved = async () => (await store.readRecords()).filter((row) => row.kind === "backup").map((row) => row.backupPath)
+    const runs = async () => { for (let i = 0; i <= keep + 2; i++) await refusedRun() }
+    const allStay = async (count: number) => {
+      expect(await saved()).toHaveLength(count)
+      for (const path of await saved()) expect(await exists(path)).toBe(true)
+    }
+
+    // The owner downloads, deletes an inbox message and restores: only the download still has the message.
+    test.each(["restored", "undone"])("a download stays after a restore that was %s", async (outcome) => {
+      await download()
+      if (outcome === "undone") pageChecks.mockRejectedValueOnce(new PageCheckError("home:en", "not set up", "non-public"))
+      expect((await restore()).outcome).toBe(outcome)
+      await runs()
+      await allStay(2)
+    })
+
+    test("a download stays after a restore that failed and was finished later", async () => {
+      await download()
+      pageChecks.mockRejectedValueOnce(new Error("page 500"))
+      await expect(restore()).rejects.toThrow("page 500")
+      await allStay(2)
+      expect((await restore({ number: undefined })).outcome).toBe("restored")
+      await runs()
+      await allStay(2)
+    })
+
+    test("a download stays after a restore that failed before it changed the site", async () => {
+      await download()
+      fail = ["pull --yes"]
+      await expect(restore()).rejects.toThrow("Vercel settings failed")
+      await runs()
+      await allStay(1)
+    })
+
+    test("all stay after two restores and several downloads, and the older backups of runs go", async () => {
+      await restore()
+      for (let i = 0; i < 3; i++) await download()
+      await restore()
+      await runs()
+      await allStay(5)
+      // Beside these five and the newest runs: the version online and the one for site:restore.
+      expect((await zips()).length).toBeLessThanOrEqual(5 + keep + 2)
+    })
+
+    test("a list of versions that 0.5.11 wrote keeps them too", async () => {
+      const [first, second, downloaded, before] = Array.from({ length: 4 }, () => store.newBackupPath())
+      for (const path of [first, second, downloaded, before]) await writeFile(path, "synthetic backup", { mode: 0o600 })
+      const row = (number: number, kind: string, commitSha: string, backupPath: string, steps: object) => JSON.stringify({
+        kind, utcTime: `2026-12-2${number}T10:00:00.000Z`, commitSha, backend, vercelProjectId: "prj_fixture", backupPath,
+        deploymentUrl: "https://live.vercel.app", steps, number })
+      const pushed = { checks: "passed", backup: "passed", backend: "passed", pages: "passed" }
+      await writeFile(store.recordsPath, [row(1, "push", chosenSha, first, pushed), row(2, "push", liveSha, second, pushed),
+        row(3, "backup", liveSha, downloaded, { backup: "passed" }), row(4, "backup", liveSha, before, { backup: "passed" }),
+        row(5, "restore", chosenSha, first, { "restoring.import": "passed", backend: "passed", pages: "passed" })].join("\n") + "\n", { mode: 0o600 })
+      await runs()
+      expect([await exists(downloaded), await exists(before)]).toEqual([true, true])
+    })
   })
 
   test("site:prod refuses the same pending marker", async () => {

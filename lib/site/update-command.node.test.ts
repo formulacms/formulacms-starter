@@ -25,6 +25,8 @@ beforeEach(() => {
   look = async () => "no"
   bin = pnpmFolder()
   vi.stubEnv("PATH", `${bin}:${process.env.PATH}`)
+  // The site address of the real owner can stand in their terminal; the site of the test has its own.
+  vi.stubEnv("NEXT_PUBLIC_SITE_URL", undefined)
 })
 afterEach(() => { vi.unstubAllEnvs(); removeFolders() })
 

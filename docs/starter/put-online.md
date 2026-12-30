@@ -212,8 +212,13 @@ commit them or attach them to a support report.
 
 The default is to keep the 10 newest backups. `pnpm site:prod` deletes older ones
 that the list names, but never the backup of the last version that went online,
-nor the one that `pnpm site:restore` takes when you give no number, nor the newest
-backup that `pnpm site:restore` saved. So up to three more of these can stay.
+nor the one that `pnpm site:restore` takes when you give no number.
+
+It also never deletes a backup that `pnpm site:restore` saved: each one that you
+downloaded with `d`, and the one from before each restore. One of these can hold
+the only copy of a visitor message. They all stay and take disk space. When you
+no longer need one, you may delete its file yourself; the command printed its path.
+
 To change the number, put this setting in `formulacms.versions.json` at your
 site's root and commit it:
 

@@ -149,7 +149,10 @@ describe("public locale proxy", () => {
     test("signed out: no login is added", async () => {
       const response = await pass(null)
       expect(response.headers.get("x-middleware-next")).toBe("1")
-      expect(response.headers.get("x-middleware-override-headers")).toBeNull()
+      expect(
+        response.headers.get("x-middleware-request-cookie") ??
+          `${AUTH_JWT_COOKIE}=old; other=kept`
+      ).toBe(`${AUTH_JWT_COOKIE}=old; other=kept`)
     })
   })
 

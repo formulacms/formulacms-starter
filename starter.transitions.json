@@ -501,6 +501,37 @@
         "block-registration",
         "tokens"
       ]
+    },
+    {
+      "id": "v0.6.0-to-v0.6.1",
+      "source": {
+        "tag": "v0.6.0",
+        "tagObjectOid": "acd8423987cfbd028f72a35ef01baba074f3bfb1",
+        "starterCommitOid": "84254ec06e87de17a5a86763d9e4d8be64e50a1d",
+        "engineCommitOid": "271171f748783aae97a7c8dcc6771e66986f0887",
+        "generatedTreeDigest": "3eb70e0a69047b6277e41014b10ce7e8414b367afbaa7ae8812775721d0b92d1"
+      },
+      "targetTag": "v0.6.1",
+      "class": "update",
+      "composable": false,
+      "rollback": {
+        "codeArtifact": "supported",
+        "boundary": "Restore the saved v0.6.0 code of the site; this hop changes no data, required configuration, or administrator state."
+      },
+      "migrationIds": [],
+      "configurationChanges": [],
+      "manualActionIds": [],
+      "requirements": {
+        "membershipReconciliation": false
+      },
+      "checks": [
+        "frozen-install",
+        "typecheck",
+        "lint",
+        "tests",
+        "block-registration",
+        "tokens"
+      ]
     }
   ]
 }

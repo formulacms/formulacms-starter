@@ -190,13 +190,12 @@ function draggableRow(label: string): HTMLElement {
 // Each fireEvent flushes separately, so focus can rerender before the click.
 function clickBlockControl(target: HTMLElement, pointer: "mouse" | "touch") {
   fireEvent.pointerDown(target, { pointerType: pointer })
-  if (pointer === "mouse") {
-    fireEvent.mouseDown(target)
-    act(() => target.focus())
-  }
-  fireEvent.pointerUp(target, { pointerType: pointer })
-  if (pointer === "mouse") fireEvent.mouseUp(target)
-  else act(() => target.focus())
+  // The order of a browser: a touch sends its mouse events when the finger is up.
+  if (pointer === "touch") fireEvent.pointerUp(target, { pointerType: pointer })
+  fireEvent.mouseDown(target)
+  act(() => target.focus())
+  if (pointer === "mouse") fireEvent.pointerUp(target, { pointerType: pointer })
+  fireEvent.mouseUp(target)
   fireEvent.click(target)
 }
 
@@ -1966,6 +1965,36 @@ describe("native drag press intent", () => {
     act(() => header.parentElement!.focus())
     expect(view.onSelect).toHaveBeenLastCalledWith("one")
     expect(view.onChange).not.toHaveBeenCalled()
+  })
+
+  // The layout itself was measured in a browser: jsdom has none.
+  it.each(["mouse", "touch"] as const)("a %s press on a button of another block opens and closes nothing before its click", blockProfile([]), (pointer) => {
+    const view = setup("one")
+    const before = view.expanded()
+    const remove = view.getAllByRole("button", { name: /^Remove / })[1]
+    const pressed: unknown[] = []
+    remove.addEventListener("mouseup", () => pressed.push(view.onSelect.mock.calls.length, view.expanded()))
+    mocks.confirm.mockClear()
+    clickBlockControl(remove, pointer)
+    expect(pressed).toEqual([0, before])
+    expect(view.onSelect).toHaveBeenLastCalledWith("two")
+    expect(mocks.confirm).toHaveBeenCalledOnce()
+  })
+
+  it("words marked with the mouse past the edge of an open block still select that block", blockProfile([]), () => {
+    const view = setup()
+    // Block one stays open by its own button while the preview selects block two.
+    fireEvent.click(view.container.querySelector("[data-block-disclosure]")!)
+    act(() => view.getAllByRole("button", { name: /^Remove / })[1].focus())
+    const words = view.container.querySelector<HTMLElement>("[data-block-field-path] [contenteditable='true'], [data-block-field-path] input")!
+    view.onSelect.mockClear()
+    const field = words.closest<HTMLElement>("[data-block-field-path]")!
+    fireEvent.pointerDown(field, { button: 0, pointerType: "mouse" })
+    fireEvent.mouseDown(field, { button: 0 })
+    act(() => words.focus())
+    expect(view.onSelect).not.toHaveBeenCalled()
+    fireEvent.pointerUp(document.body, { button: 0, pointerType: "mouse" })
+    expect(view.onSelect).toHaveBeenLastCalledWith("one")
   })
 
   it("keyboard move buttons reorder both ways without selecting or scrolling", blockProfile([]), () => {

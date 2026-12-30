@@ -30,3 +30,28 @@ export function safeNextPath(
     return fallback
   }
 }
+
+/** The admin page that was asked for. Only `proxy.ts` sets this header. */
+export const ADMIN_PATH_HEADER = "x-formulacms-admin-path"
+
+const SENT_ON_KEY = "formulacms:sign-in-sent-on"
+
+/** The sign-in page sends the owner on once to each address, and five times in
+ * all, until an admin page opens: a server that keeps refusing the login must
+ * not make a loop, whatever addresses it sends back. */
+export function takeSendOn(to: string): boolean {
+  try {
+    const sent: string[] = JSON.parse(sessionStorage.getItem(SENT_ON_KEY) ?? "[]")
+    if (sent.includes(to) || sent.length >= 5) return false
+    sessionStorage.setItem(SENT_ON_KEY, JSON.stringify([...sent, to]))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function allowSendOn(): void {
+  try {
+    sessionStorage.removeItem(SENT_ON_KEY)
+  } catch {} // No storage: nobody is ever sent on.
+}

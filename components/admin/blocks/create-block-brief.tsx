@@ -1098,6 +1098,11 @@ export function CreateBlockBrief({
     </div>
   )
 
+  // Why "Generate proposal" is off. Without AI, the notice above the tabs says it.
+  const missing = activeMode !== "snapshot" || !aiReady || isBusy ? null
+    : !name.trim() ? feedback("catalog.duplicate.empty")
+      : !image ? t("validation.addSnapshotFirst") : null
+
   // One name, one main button and one message for the three tabs. Each tab keeps its own name.
   const nameBox = (
     <Card ref={nameBoxRef} className="max-w-3xl">
@@ -1137,6 +1142,7 @@ export function CreateBlockBrief({
         {message && status !== "writing" && status !== "renderer-failed" && status !== "done" && (activeMode === "snapshot"
           ? <p role="status" className="text-sm whitespace-pre-wrap text-muted-foreground">{message}</p>
           : <p ref={messageRef} tabIndex={-1} role="alert" className="text-sm text-destructive">{message}</p>)}
+        {missing && (!message || status === "done") && <p role="status" className="text-sm text-muted-foreground">{missing}</p>}
       </CardContent>
     </Card>
   )

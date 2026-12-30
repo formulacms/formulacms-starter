@@ -490,20 +490,7 @@ export function BlockBuilder({
   const [expanded, setExpanded] = useState<string | null>(null)
   const [starterType, setStarterType] = useState<BlockType | null>(null)
   const rowSelectedBlockId = useRef<string | null>(null)
-  const pointerDisclosureId = useRef<string | null>(null)
-  const pointerDragId = useRef<string | null>(null)
-  useEffect(() => {
-    const clear = () => { pointerDragId.current = null }
-    // Release can happen outside the row, and keyboard focus must never
-    // inherit an abandoned pointer gesture. Do not cancel native activation.
-    const events = ["pointerup", "pointercancel", "mouseup", "keydown"] as const
-    for (const event of events) window.addEventListener(event, clear, true)
-    window.addEventListener("blur", clear)
-    return () => {
-      for (const event of events) window.removeEventListener(event, clear, true)
-      window.removeEventListener("blur", clear)
-    }
-  }, [])
+  const pressedRowId = useRef<string | null>(null)
   const rowRefs = useRef<Map<string, HTMLDivElement> | null>(null)
   if (rowRefs.current === null) {
     rowRefs.current = new Map()
@@ -683,6 +670,29 @@ export function BlockBuilder({
     onSelectedBlockIdChange?.(blockId)
   }
 
+  const endPress = useEffectEvent((event: Event) => {
+    const id = pressedRowId.current
+    pressedRowId.current = null
+    // Marking words can end outside the row: then no click comes to select it.
+    if (id && event.type === "pointerup") {
+      const row = rowRefs.current?.get(id)
+      if (row?.querySelector("[data-block-field-path]:focus-within") && !row.contains(event.target as Node))
+        selectBlock(id, true)
+    }
+  })
+  useEffect(() => {
+    const clear = (event: Event) => endPress(event)
+    // Release can happen outside the row, and keyboard focus must never
+    // inherit an abandoned pointer gesture. Do not cancel native activation.
+    const events = ["pointerup", "pointercancel", "mouseup", "keydown"] as const
+    for (const event of events) window.addEventListener(event, clear, true)
+    window.addEventListener("blur", clear)
+    return () => {
+      for (const event of events) window.removeEventListener(event, clear, true)
+      window.removeEventListener("blur", clear)
+    }
+  }, [])
+
   function addBlock(type: BlockType) {
     // Seed every newly-added block with the descriptor's sample content (the
     // same data the thumbnail/sim renders), so an editor never lands on an
@@ -818,8 +828,16 @@ export function BlockBuilder({
               else rowRefs.current?.delete(readBlock(block).id)
             }}
             tabIndex={-1}
+            // The mouse events of a touch come after its pointer events, so the
+            // press is noted here. A native list opens on the press itself.
+            onMouseDownCapture={(event) => {
+              pressedRowId.current =
+                event.button === 0 && !(event.target instanceof HTMLSelectElement)
+                  ? readBlock(block).id
+                  : null
+            }}
             onClickCapture={(event) => {
-              pointerDragId.current = null
+              pressedRowId.current = null
               if (
                 event.target instanceof Element &&
                 event.target.closest(
@@ -835,12 +853,10 @@ export function BlockBuilder({
                 event.target.closest("[data-block-reorder]")
               )
                 return
-              // Pointer focus precedes click. Let the disclosure click decide
-              // its state; keyboard focus still selects and opens the row.
-              if (pointerDisclosureId.current === readBlock(block).id) return
-              // A grip/header press can focus this ancestor row before
-              // dragstart. Opening its form now would move the drop targets.
-              if (pointerDragId.current === readBlock(block).id) return
+              // A press moves the focus before its click or drag. Selecting now
+              // closes another row, and the pressed button or the drop target
+              // moves away: the click selects. Keyboard focus selects at once.
+              if (pressedRowId.current === readBlock(block).id) return
               selectBlock(readBlock(block).id, true)
             }}
             // No `overflow-hidden` here: it would clip the rich-text editor's
@@ -854,16 +870,6 @@ export function BlockBuilder({
               {...drag}
               role="group"
               aria-label={t("drag")}
-              onPointerDownCapture={(event) => {
-                pointerDragId.current =
-                  event.button === 0 &&
-                  event.target instanceof Element &&
-                  !event.target.closest(
-                    "button, input, textarea, select, a, [contenteditable], [role='button']"
-                  )
-                    ? readBlock(block).id
-                    : null
-              }}
               onDragStart={() => {
                 dragBaseline.current = {
                   locale: currentLocale,
@@ -874,12 +880,12 @@ export function BlockBuilder({
               onDrop={() => {
                 drag.onDrop()
                 dragBaseline.current = null
-                pointerDragId.current = null
+                pressedRowId.current = null
               }}
               onDragEnd={() => {
                 drag.onDragEnd()
                 dragBaseline.current = null
-                pointerDragId.current = null
+                pressedRowId.current = null
               }}
               className={`flex flex-wrap items-center gap-2 p-3 ${disabled ? "opacity-60" : ""}`}
             >
@@ -887,18 +893,7 @@ export function BlockBuilder({
               <button
                 type="button"
                 data-block-disclosure=""
-                onPointerDown={() => {
-                  pointerDisclosureId.current = readBlock(block).id
-                }}
-                onPointerCancel={() => {
-                  pointerDisclosureId.current = null
-                }}
-                onBlur={() => {
-                  if (pointerDisclosureId.current === readBlock(block).id)
-                    pointerDisclosureId.current = null
-                }}
                 onClick={() => {
-                  pointerDisclosureId.current = null
                   const shouldCollapse = isOpen && selected
                   selectBlock(shouldCollapse ? null : readBlock(block).id, true)
                   setExpanded(shouldCollapse ? null : readBlock(block).id)
