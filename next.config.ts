@@ -58,8 +58,8 @@ const nextConfig: NextConfig = {
   ],
   // In `next dev`, Next serves its dev resources (`/_next/*`, hot reload) only
   // to localhost and the hostname the server was started with. These are the
-  // other loopback names that scripts/lib/dev-server-origin.ts and
-  // convex/auth.ts already accept. Development only; `next build` ignores it.
+  // other loopback names. `pnpm dev` itself takes localhost and 127.0.0.1 only
+  // (scripts/lib/dev-server-origin.ts). Development only; `next build` ignores it.
   allowedDevOrigins: ["127.0.0.1", "[::1]"],
   // `next dev --webpack` drops a compiled page after 60 s without a visit and
   // keeps 5 pages (Next 16.4 defaults), so an owner moving between admin

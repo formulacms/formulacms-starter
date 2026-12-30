@@ -7,6 +7,45 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.0
+
+0.6.0 is the first version that can be updated: from here on, `pnpm site:update`
+brings newer versions into your site. There is no update from 0.5.11 to 0.6.0.
+Start a new site and a new Convex deployment from v0.6.0.
+
+### Added
+
+- `pnpm site:update` updates your site without a rebuild. It does not replace the
+  files in your `site/` folder. It works in a copy beside your site, asks you when your
+  changes and ours conflict, checks the copy and shows it with your own
+  content. Your site changes only after a yes from you. `pnpm site:update drop` gives
+  the update up. See "Update your site" in `docs/starter/operations.md`.
+- `pnpm test:update` runs the small list of tests that finds mistakes in your blocks,
+  content types and functions. The update runs it. It runs all tests, `pnpm test:run`,
+  only when you changed or deleted a code file of formulacms outside `site/`.
+- After `pnpm site:prod`, the command names the way back, `pnpm site:rollback`,
+  when an earlier version with other code was online.
+
+### Changed
+
+- `pnpm site:prod` stops while a change of the default language is not finished.
+  It says where to finish it, and nothing is put online.
+- `update-model` names each field that it removed, and says when its words will
+  be deleted. To keep them, put the field back before that.
+
+### Removed
+
+- The code of the old converter of From code is gone. Nothing changes for you:
+  From code, Snapshot and Prompt work as before, and so do your blocks.
+
+### Fixed
+
+- `pnpm test:run` stays green after you change your site: when you add a field to
+  Hero, Rich text or Contact form with a design that draws it, make a field
+  required, change French words or add a content type of your own.
+- Pages in the main language now open correctly when you run `pnpm dev` with
+  `127.0.0.1` as the site address.
+
 ## 0.5.11
 
 0.5.11 supports fresh installs only; there is no upgrade path from 0.5.10.

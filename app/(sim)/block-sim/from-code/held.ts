@@ -7,7 +7,7 @@ import type { NotCopied } from "@/lib/blocks/authoring/code/not-copied"
 import { rootFile } from "@/lib/blocks/authoring/paths"
 import type { ReferenceImage } from "@/lib/blocks/authoring/reference"
 import { localStateDirectory } from "@/lib/local-state/directory"
-import type { Paste } from "./scratch"
+import type { Paste } from "./paste-input"
 
 const HOUR = 3600000
 const nameForm = /^[a-f0-9]{64}\.jsx$/

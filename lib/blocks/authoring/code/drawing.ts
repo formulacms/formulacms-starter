@@ -65,8 +65,8 @@ export function drawing<T>(
       const name = names.get(attr.name.toLowerCase())
       if (name && safe(name, attr.value) && !attrs.some(a => a.name === name))
         attrs.push({ ...attr, name })
-      // A slot name styles nothing unless a kept class reads it (emit checks); a clip
-      // rule acts only inside a clipPath, which is never kept. Silent (server.ts).
+      // A slot name styles nothing unless a kept class reads it; a clip rule acts
+      // only inside a clipPath, which is never kept.
       else if (tag === "svg" && attr.name.toLowerCase() === "data-slot") warn("slot-attribute", attr.range)
       else if (tag === "path" && /^clip-?rule$/i.test(attr.name)) warn("inert-attribute", attr.range)
       else warn("removed-attribute", attr.range)

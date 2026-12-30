@@ -1,13 +1,12 @@
 // Release 0.5.5 step 8b: the answer of AI becomes a checked block that the server holds. The preview draws the
 // held copy, and nothing is saved. Every section and every answer here is written by hand.
-import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import ts from "typescript"
 import { afterAll, afterEach, beforeEach, expect, it, vi } from "vitest"
 import type { AiAnswer } from "@/lib/blocks/authoring/code/answer-block"
-import { previewFromCode } from "@/lib/blocks/authoring/code/server"
 import { previewBlockSpecPersistence } from "@/lib/blocks/authoring/persist"
 import type { BlockSpec } from "@/lib/blocks/authoring/scaffold"
 import { frozenAnswer } from "@/lib/blocks/frozen-answers"
@@ -20,10 +19,6 @@ import { heldAnswer } from "./held"
 
 vi.mock("@/lib/owner-server", () => ({ requireInstallationOwner: vi.fn() }))
 vi.mock("@/lib/blocks/frozen-answers", () => ({ frozenAnswer: vi.fn() }))
-vi.mock("@/lib/blocks/authoring/code/server", async importOriginal => {
-  const server = await importOriginal<typeof import("@/lib/blocks/authoring/code/server")>()
-  return { ...server, previewFromCode: vi.fn(server.previewFromCode) }
-})
 // Watch the one compilation step of the preview.
 vi.mock("typescript", async importOriginal => {
   const actual = await importOriginal<{ default: typeof import("typescript") }>()
@@ -40,7 +35,6 @@ const answers = new Map<string, AiAnswer>()
 beforeEach(() => {
   vi.mocked(requireInstallationOwner).mockReset().mockResolvedValue({} as never)
   vi.mocked(frozenAnswer).mockReset().mockImplementation((_scenario, paste) => answers.get(paste))
-  vi.mocked(previewFromCode).mockClear()
   vi.mocked(ts.transpileModule).mockClear()
 })
 afterEach(() => {
@@ -72,12 +66,12 @@ const hold = async (paste: string, name?: string) => {
   expect("until" in result).toBe(true)
   return result.nonce!
 }
-const draw = async (nonce: string) => renderToStaticMarkup(await PreviewPage({
-  params: Promise.resolve({ nonce }), searchParams: Promise.resolve({ theme: "light" }),
+const draw = async (nonce: string, theme = "light") => renderToStaticMarkup(await PreviewPage({
+  params: Promise.resolve({ nonce }), searchParams: Promise.resolve({ theme }),
 }))
 const file = (nonce: string) => join(root, "held", `${nonce}.jsx`)
 
-it("holds two answers at once and draws each from its own copy, without the converter", async () => {
+it("holds two answers at once and draws each from its own copy", async () => {
   const [one, two] = await Promise.all([hold(team("Our crew")), hold(team("Our crew"), "Team two")])
   const three = await hold(team("Our boats"))
   expect(new Set([one, two, three]).size).toBe(3)
@@ -94,7 +88,6 @@ it("holds two answers at once and draws each from its own copy, without the conv
   await clearCodePreviewAction(one!)
   await expect(draw(one!)).rejects.toThrow(/404/)
   expect(await draw(two!)).toContain("Our crew")
-  expect(previewFromCode).not.toHaveBeenCalled()
   expect(existsSync(blockPaths("team").descriptor)).toBe(false)
 })
 
@@ -184,6 +177,32 @@ it("uses no id of another form as a path", async () => {
   expect(heldAnswer(nonce)).toBeDefined()
 })
 
+// Until release 0.5.10 the address of a preview had a UUID, and its paste stood in one file of the project.
+it("shows an old preview address, and a theme that does not exist, as not found", async () => {
+  await expect(draw("4f8c2a1e-7b3d-4c59-9e60-1d2f3a4b5c6d")).rejects.toThrow(/404/)
+  await expect(draw(await hold(team("Our crew")), "bogus")).rejects.toThrow(/404/)
+  expect(ts.transpileModule).not.toHaveBeenCalled()
+})
+
+it.each(["file", "folder"])("follows no link in place of the %s of the held answers", async kind => {
+  const nonce = await hold(team("Our crew")), folder = join(root, "held"), away = join(root, "away")
+  if (kind === "folder") {
+    renameSync(folder, away)
+    symlinkSync(away, folder)
+  } else {
+    mkdirSync(away)
+    renameSync(file(nonce), join(away, "x.jsx"))
+    symlinkSync(join(away, "x.jsx"), file(nonce))
+  }
+  try {
+    await expect(draw(nonce)).rejects.toThrow(/Linked authoring/)
+    await expect(clearCodePreviewAction(nonce)).rejects.toThrow(/Linked authoring/)
+    expect(readdirSync(away)).toHaveLength(1)
+  } finally {
+    rmSync(away, { recursive: true })
+  }
+})
+
 it("holds a link that has no name in the paste, and takes its mark from no other place", async () => {
   const link = (name: string) => `<section class="p-4"><p>Follow us</p><a class="text-gray-700" href="#"${name}>${svg}</a></section>`
   const answer = (label: string): AiAnswer => ({
@@ -247,9 +266,18 @@ it("holds, draws and saves one part outside a list, with a link in it", async ()
   expect(await previewBlockSpecPersistence(held.spec, { rendererBody: held.body })).toMatchObject({ savedBody: held.body, conflicts: [] })
 })
 
-it("leaves a paste without a recorded answer to AI, and never converts it", async () => {
+it("leaves a paste without a recorded answer to AI", async () => {
   expect(await previewAnswerAction("frozen-answer", "<section><h2>Nothing frozen</h2></section>", "Team", "as-pasted")).toBeNull()
-  expect(previewFromCode).not.toHaveBeenCalled()
+})
+
+it("refuses a call of another form, and keeps another error of the owner check on the page", async () => {
+  const call = previewAnswerAction as (...args: unknown[]) => Promise<unknown>
+  const paste = team("Our crew"), nonce = await hold(paste)
+  for (const args of [[paste, "html", "Team", "as-pasted"], [paste, "Team", "other"], [paste, null, "as-pasted"]])
+    await expect(call("frozen-answer", ...args)).rejects.toThrow("Invalid block preview input")
+  await expect(clearCodePreviewAction("")).rejects.toThrow("Invalid preview nonce")
+  vi.mocked(requireInstallationOwner).mockRejectedValue(new Error("Convex is unreachable."))
+  await expect(draw(nonce)).rejects.toThrow("Convex is unreachable.")
 })
 
 it("refuses production and another user on each action and on the page", async () => {

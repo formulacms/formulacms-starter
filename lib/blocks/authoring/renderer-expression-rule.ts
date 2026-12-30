@@ -7,10 +7,10 @@ import { containers, hidesWords, linkWrappers, wrapperAttribute } from "./code/t
 import { isPlainArbitraryClass } from "./renderer-source-lint"
 
 /**
- * The finite grammar of a From code renderer body: exactly the forms the
- * converter (code/emit.ts) writes, and nothing else. This fail-closed syntax
- * check runs before the body is compiled for a preview and before it is saved.
- * Field coverage and label pairing stay in the binding rule.
+ * The finite grammar of the renderer body of a block that AI writes, and nothing
+ * else. This fail-closed syntax check runs before the body is compiled for a
+ * preview and before it is saved. Field coverage and label pairing stay in the
+ * binding rule, which also applies it to the code of a block with an icon.
  */
 
 /** A link with an icon whose label a screen reader cannot say. Around the label stand only elements with
@@ -49,7 +49,7 @@ type FromCodeField = {
   readonly item?: { readonly kind: string; readonly fields?: FromCodeFields }
 }
 
-/** The scaffold's row key at the first list depth, exactly as From code writes it. */
+/** The scaffold's row key at the first list depth, exactly as the code of a block writes it. */
 export const fromCodeRowKey =
   `typeof item0 === "object" && item0 !== null && "itemId" in item0 ? String((item0 as { itemId: string }).itemId) : index0`
 
@@ -57,9 +57,8 @@ export const fromCodeRowKey =
 type Row = { lists: string[]; fields: FromCodeFields; outer?: Row }
 type Refusal = AllowedCodeResult["refused"][number]
 
-const kitKinds: Readonly<Record<string, string>> = { Text: "text", RichText: "richText", KitImage: "image" }
 const textHosts = new Set(["span", "p", "div"])
-const aiKinds: Readonly<Record<string, string>> = { ...kitKinds, KitIcon: "icon" }
+const kinds: Readonly<Record<string, string>> = { Text: "text", RichText: "richText", KitImage: "image", KitIcon: "icon" }
 const iconPlaces = new Set(["left", "right", "tile", "pasted"])
 const aiAttribute = /^(?:id|role|(?:aria|data)-[\w-]+)$/
 const address = /\/\/|^\s*(?:javascript|data):/i
@@ -162,22 +161,12 @@ export function aiClassAllowed(token: string): boolean {
   return isPlainArbitraryClass(before + rest.replace(/-\(--[\w-]+\)(?=(?:\/[\w.%-]+)?!?$)/, "-name"))
 }
 
-/** Returns why the body is outside the From code grammar, or undefined. */
-export function fromCodeRendererFailure(body: string, fields: FromCodeFields): string | undefined {
-  const [first] = checkBody(body, fields, false).refused
-  return first && (first.offset < 0 ? first.what : `${first.what} at offset ${first.offset}`)
-}
-
-/** What a block that AI writes may not hold. `doubleButton`: the code may be older or written by hand, and keeps the converter's button. */
+/** What a block that AI writes may not hold. `doubleButton`: the code may be older or written by hand, and keeps a link
+ * that is a button while it has no address, as earlier releases wrote it. */
 export function aiRendererResult(body: string, fields: FromCodeFields, doubleButton = false): AllowedCodeResult {
-  return checkBody(body, fields, true, doubleButton)
-}
-
-// One grammar for the converter and for AI. An offset below zero: the converter's refusal of the whole body.
-function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButton = true): AllowedCodeResult {
   const refused: Refusal[] = []
   const whole = (what: string, code: Refusal["code"]): AllowedCodeResult =>
-    ({ refused: [{ code, what, offset: ai ? 0 : -1 }] })
+    ({ refused: [{ code, what, offset: 0 }] })
   const file = ts.createSourceFile("from-code.tsx", body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
   if ((file as ts.SourceFile & { parseDiagnostics: readonly ts.Diagnostic[] }).parseDiagnostics.length)
     return whole("the body could not be parsed", "syntax")
@@ -186,15 +175,14 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
       statement.expression.getStart(file) !== 0 || statement.expression.end !== body.length)
     return whole("the body is not exactly one expression", "syntax")
 
-  // The converter needs the first failure. AI repairs all of them at once, so there each child is judged.
+  // AI repairs all failures at once, so each child is judged.
   let failures: Refusal[] = []
   function refuse(node: ts.Node, what: string, code: Refusal["code"] = "form") {
     failures.push({ code, what, offset: node.getStart(file) })
     return false
   }
   const each = <Child>(children: readonly Child[], judge: (child: Child) => boolean) =>
-    ai ? children.map(judge).every(Boolean) : children.every(judge)
-  const kinds = ai ? aiKinds : kitKinds
+    children.map(judge).every(Boolean)
   const receiverOf = (row?: Row) => row ? `item${row.lists.length - 1}` : "primary"
   const holdsLink = (node: ts.Node): boolean =>
     (ts.isJsxOpeningElement(node) && tagName(node) === "a") || !!ts.forEachChild(node, holdsLink)
@@ -207,7 +195,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
     if (!props) return refuse(opening, "unsupported props")
     for (const [name, value] of props) {
       const text = literal(value)
-      if (text === undefined || !allowed(name, text) || (ai && !/^(?:className|xmlns)$/.test(name) && address.test(text)))
+      if (text === undefined || !allowed(name, text) || (!/^(?:className|xmlns)$/.test(name) && address.test(text)))
         return refuse(value, `unsupported prop ${name}`)
     }
     return true
@@ -216,7 +204,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
   // Away from links, a block of an AI keeps its own names and roles, as plain strings.
   function strings(host: ts.JsxElement | ts.JsxSelfClosingElement, allowed: (name: string, value: string) => boolean) {
     return literals(ts.isJsxElement(host) ? host.openingElement : host, (name, value) =>
-      allowed(name, value) || (ai && aiAttribute.test(name) && !holdsLink(host)))
+      allowed(name, value) || (aiAttribute.test(name) && !holdsLink(host)))
   }
 
   // In a row, only `primary.<list>[${index0}].<child>` with the row's own indexes and a
@@ -237,7 +225,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
     const props = jsxProps(node)
     if (!props) return refuse(node, "unsupported props")
     const allowed = new Set(["fields", "fieldPath", "ctx", "className",
-      ...(tag === "Text" || (ai && tag === "RichText") ? ["as"] : []), ...(tag === "KitIcon" ? ["place", "placeholderClassName"] : []),
+      ...(tag === "Text" || tag === "RichText" ? ["as"] : []), ...(tag === "KitIcon" ? ["place", "placeholderClassName"] : []),
       ...(tag === "KitImage" ? [...imageSizes, "placeholderNaturalSize"] : [])])
     for (const [name, value] of props) {
       if (!allowed.has(name) || (name !== "fields" && name !== "ctx" && !(row && name === "fieldPath") &&
@@ -259,7 +247,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
       return refuse(node, "unsupported RichText host")
     const name = row ? rowChild(props.get("fieldPath"), row) : path?.[1]
     const { contract, profile = contract } = ((row?.fields ?? fields)[name ?? ""]?.config ?? {}) as RichTextContractConfig
-    if (ai && tag === "RichText" && /^(?:basic|full)$/.test(profile ?? "") && (literal(props.get("as")) === "p" || inParagraph(node.parent)))
+    if (tag === "RichText" && /^(?:basic|full)$/.test(profile ?? "") && (literal(props.get("as")) === "p" || inParagraph(node.parent)))
       return refuse(node, `a ${profile} text in a <p>: it is drawn as a <div>, and the browser ends the <p> before it`)
     if (tag === "KitIcon" && !iconPlaces.has(literal(props.get("place")) ?? ""))
       return refuse(node, "unsupported icon place")
@@ -278,8 +266,8 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
     if (!ts.isJsxElement(node) && !ts.isJsxSelfClosingElement(node)) return refuse(node, "unsupported drawing part")
     const opening = ts.isJsxElement(node) ? node.openingElement : node
     const tag = tagName(opening)
-    if (ai && ((tag && complexDrawing.has(tag)) || opening.attributes.properties.some(prop => ts.isJsxAttribute(prop) &&
-        prop.name.getText(file) !== "className" && /url\s*\(/i.test(prop.initializer?.getText(file) ?? ""))))
+    if ((tag && complexDrawing.has(tag)) || opening.attributes.properties.some(prop => ts.isJsxAttribute(prop) &&
+        prop.name.getText(file) !== "className" && /url\s*\(/i.test(prop.initializer?.getText(file) ?? "")))
       return refuse(node, "a drawing with a gradient, a mask or a reference", "complex-drawing")
     if (root ? tag !== "svg" : !tag || !shapes.has(tag)) return refuse(node, "unsupported drawing part")
     if (!literals(opening, (name, value) =>
@@ -289,7 +277,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
     return each(node.children, child => drawing(child, false))
   }
 
-  // Anchor and button content: the label, static wrappers and drawings, and for AI icon fields. In a row,
+  // Anchor and button content: the label, static wrappers and drawings, and icon fields. In a row,
   // the label is a row field and no list tag wraps it.
   function linkContent(children: ts.NodeArray<ts.JsxChild>, row?: Row): boolean {
     const wrapper = (tag: string | undefined): tag is string =>
@@ -298,7 +286,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
       if (isWhitespaceChild(child)) return true
       if (ts.isJsxSelfClosingElement(child)) {
         const tag = tagName(child)
-        if (tag === "Text" || (ai && tag === "KitIcon")) return kit(child, tag, row, true)
+        if (tag === "Text" || tag === "KitIcon") return kit(child, tag, row, true)
         if (wrapper(tag))
           return literals(child, name => name === "className" || wrapperAttribute.test(name))
       } else if (ts.isJsxElement(child)) {
@@ -313,7 +301,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
   }
 
   // One declared link throughout. A standalone anchor keeps the preview fallback.
-  // In a row, the link is the row's own field and its one label is that link's pair. Only a link of AI holds more texts.
+  // In a row, the link is the row's own field and its one label is that link's pair, beside any other texts.
   function anchor(node: ts.JsxElement, standalone: boolean, row?: Row): string | undefined {
     const props = jsxProps(node.openingElement)
     if (!props || [...props.keys()].some(name => name !== "className" && name !== "href" && !linkKeys.includes(name)) ||
@@ -337,11 +325,11 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
       ts.forEachChild(next, collect)
     }
     node.children.forEach(collect)
-    if ((!ai && texts.length > 1) || (row && texts.filter(text => rowChild(jsxProps(text)?.get("fieldPath"), row) === `${link}Label`).length !== 1)) {
-      refuse(node, `unsupported ${row ? "row " : ""}link label`)
+    if (row && texts.filter(text => rowChild(jsxProps(text)?.get("fieldPath"), row) === `${link}Label`).length !== 1) {
+      refuse(node, "unsupported row link label")
       return
     }
-    if (ai && losesLinkName(node)) {
+    if (losesLinkName(node)) {
       refuse(node, losesNameMessage)
       return
     }
@@ -375,8 +363,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
 
   // The scaffold's guarded map over one declared named list of groups, one `li` row:
   // `Array.isArray(primary.L) && primary.L.map((item0, index0) => (<li key={…} …>…</li>))`.
-  // Buttons and nested lists are never inside a From code row; a link reads the row.
-  // A block of an AI has the same form at every level, with the row and index of that level.
+  // A button is never inside a row; a link reads the row. A list in a row has the same form, with the row and index of its level.
   function listMap(node: ts.Expression, outer?: Row): boolean {
     const depth = outer ? outer.lists.length : 0
     const receiver = receiverOf(outer)
@@ -462,16 +449,16 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
     if (ts.isJsxSelfClosingElement(child)) {
       const tag = tagName(child)
       if (tag && Object.hasOwn(kinds, tag)) return kit(child, tag, row)
-      if (tag === "br" || (ai && tag === "hr")) return strings(child, name => name === "className")
+      if (tag === "br" || tag === "hr") return strings(child, name => name === "className")
     } else if (ts.isJsxElement(child)) {
       const opening = child.openingElement
       const tag = tagName(opening)
       if (tag === "svg") return drawing(child, true)
       if (tag === "a") return anchor(child, true, row) !== undefined
-      if (ai && tag === "details") return openPart(child, row)
-      // A list folded by From code holds exactly its map.
+      if (tag === "details") return openPart(child, row)
+      // An editable list holds exactly its map.
       const [only] = child.children
-      if ((tag === "ul" || tag === "ol") && (ai || !row) && child.children.length === 1 && ts.isJsxExpression(only!) &&
+      if ((tag === "ul" || tag === "ol") && child.children.length === 1 && ts.isJsxExpression(only!) &&
           !only.dotDotDotToken && only.expression && !ts.isStringLiteral(only.expression))
         return strings(child, (name, value) => name === "className" || (name === "role" && value === "list")) &&
           listMap(only.expression, row)
@@ -492,7 +479,7 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
     return inside
   }
 
-  // Neither writer has a comment. Outside string literals, none may hide text.
+  // A checked body has no comment. Outside string literals, none may hide text.
   function commentIn(node: ts.Node): Refusal | undefined {
     let text = ""
     let read = node.pos
@@ -505,21 +492,15 @@ function checkBody(body: string, fields: FromCodeFields, ai: boolean, doubleButt
     }
     blank(node)
     const at = (text + body.slice(read, node.end)).search(/\/[/*]/)
-    return at < 0 ? undefined : { code: "form", what: "the body has a comment", offset: ai ? node.pos + at : -1 }
+    return at < 0 ? undefined : { code: "form", what: "the body has a comment", offset: node.pos + at }
   }
 
   const root = statement.expression
   const props = ts.isJsxElement(root) && tagName(root.openingElement) === "section"
     ? jsxProps(root.openingElement) : undefined
   const className = literal(props?.get("className"))
-  if (!props || !ts.isJsxElement(root) || (ai ? props.has("className") && className === undefined
-    : props.size !== 1 || className?.split(" ").at(-1) !== "contain-paint"))
-    return whole(ai ? "the root is not a section" : "the root is not the converter's section", "form")
-  if (!ai) {
-    if (!root.children.every(child => flow(child))) refused.push(failures[0] ?? { code: "form", what: "unsupported child", offset: -1 })
-    const comment = refused.length ? undefined : commentIn(file)
-    return { refused: comment ? [comment] : refused }
-  }
+  if (!props || !ts.isJsxElement(root) || (props.has("className") && className === undefined))
+    return whole("the root is not a section", "form")
 
   // The root holds everything the block paints, whatever its classes are.
   const loose = className?.split(/\s+/).some(token => /^(?:fixed|absolute)$/.test(ownName(token) ?? ""))

@@ -3,21 +3,13 @@ import { resolve } from "node:path"
 import tailwind from "@tailwindcss/postcss"
 import { describe, expect, it } from "vitest"
 import type { FieldSpec } from "./scaffold"
-import { emitBlock } from "./code/emit"
-import { parseBlockHtml } from "./code/parse-html"
-import { aiClassAllowed, aiRendererResult, fromCodeRendererFailure, fromCodeRowKey } from "./renderer-expression-rule"
+import { convertedBlock } from "@/test-utils/converted-blocks"
+import { aiClassAllowed, aiRendererResult, fromCodeRowKey } from "./renderer-expression-rule"
 
-// Real converter output holding every form it writes: title, text, kept
-// whitespace, a nav label, a sized image, a standalone link with decoration,
-// a button link and a drawing.
-const paste = '<section class="py-8"><h2>Title</h2><p>Intro</p><pre class="x"> <b>a</b> </pre>' +
-  '<nav aria-label="Main"><img src="https://dummyimage.com/600x400" width="600" height="400" alt=""></nav>' +
-  '<a href="/x" class="btn">Go <span aria-hidden="true">→</span></a><button class="b">Open</button>' +
-  '<svg viewBox="0 0 1 1" class="w-4"><path d="M0 0"/></svg></section>'
-const emitted = emitBlock(parseBlockHtml(paste), { label: "Grammar", type: "grammar" })
-if ("reason" in emitted) throw new Error(emitted.reason)
-const body = emitted.rendererBody
-const fields = emitted.spec.primary.fields
+// A block as the converter wrote it: title, text, kept whitespace, a nav label, a sized image, a standalone link
+// with decoration, a link that was a button and a drawing. The rule for Save goes on taking it.
+const { spec: { primary: { fields } }, body } = convertedBlock("everyForm")
+const refusedAtSave = (code: string, of = fields) => aiRendererResult(code, of, true).refused
 const root = '<section className="py-8 contain-paint">'
 const link1 = "blockLinkAttrs(primary.link1, ctx)"
 
@@ -27,9 +19,9 @@ function edit(from: string, to: string, all = false) {
 }
 const child = (markup: string) => edit(root, root + markup)
 
-describe("From code renderer grammar", () => {
-  it("accepts the converter's own output", () => {
-    expect(fromCodeRendererFailure(body, fields)).toBeUndefined()
+describe("the rule for Save", () => {
+  it("accepts a block of the converter", () => {
+    expect(refusedAtSave(body)).toEqual([])
   })
 
   // Case 1: hostile emitted bodies, given to the check directly.
@@ -61,20 +53,12 @@ describe("From code renderer grammar", () => {
     ["visible text as a child", child("Hello")],
   ])("refuses %s", (_case, hostile) => {
     expect(hostile).not.toBe(body)
-    expect(fromCodeRendererFailure(hostile, fields)).toBeTruthy()
+    expect(refusedAtSave(hostile)).not.toEqual([])
   })
 })
 
-// Lists unit 1, correction (a): the grammar admits exactly the list form From code writes.
-describe("From code renderer grammar for generated lists", () => {
-  const listPaste = '<section class="py-8"><h2>Title</h2><ul class="mt-4">' +
-    '<li class="flex"><img src="https://x.test/a.png" alt="A"><h3>One</h3><p>First</p></li>' +
-    '<li class="flex"><img src="https://x.test/b.png" alt="B"><h3>Two</h3><p>Second</p></li></ul>' +
-    "<ol><li>C</li><li>D</li></ol></section>"
-  const listed = emitBlock(parseBlockHtml(listPaste), { label: "Grammar", type: "grammar" })
-  if ("reason" in listed) throw new Error(listed.reason)
-  const rows = listed.rendererBody
-  const listFields = listed.spec.primary.fields
+describe("the rule for Save, for a list", () => {
+  const { spec: { primary: { fields: listFields } }, body: rows } = convertedBlock("lists")
   const guard = "Array.isArray(primary.list1) && primary.list1.map"
   const callback = "(item0, index0) => (<li key={"
   const key = `key={${fromCodeRowKey}}`
@@ -86,10 +70,10 @@ describe("From code renderer grammar for generated lists", () => {
   }
   const inRow = (markup: string) => change(rowEnd, rowEnd.replace("</li>", `${markup}</li>`))
 
-  it("accepts the converter's own list output", () => {
+  it("accepts a list of the converter", () => {
     expect(Object.values(listFields).map(field => field.kind)).toEqual(["richText", "list", "list"])
     expect(rows).toContain(`{${guard}(${callback}`)
-    expect(fromCodeRendererFailure(rows, listFields)).toBeUndefined()
+    expect(refusedAtSave(rows, listFields)).toEqual([])
   })
 
   it.each([
@@ -127,7 +111,7 @@ describe("From code renderer grammar for generated lists", () => {
     ["a literal item beside the map", change('<ul className="mt-4">{', '<ul className="mt-4"><li />{')],
   ])("refuses %s", (_case, hostile) => {
     expect(hostile).not.toBe(rows)
-    expect(fromCodeRendererFailure(hostile, listFields)).toBeTruthy()
+    expect(refusedAtSave(hostile, listFields)).not.toEqual([])
   })
 })
 
@@ -170,7 +154,6 @@ describe("AI renderer grammar", () => {
       kit("RichText", '"primary.note"', 'as="span" className="text-sm"') + kit("KitImage", '"primary.photo"', 'placeholderSize="640x400" className="rounded-lg"') +
       anchor("primary", '"primary.link1Label"') + map("primary", "trips", 0, row))
     expect(aiRendererResult(body, aiFields)).toEqual({ refused: [] })
-    expect(fromCodeRendererFailure(body, aiFields)).toBeTruthy()
 
     const inLink = section(anchor("primary", '"primary.link1Label"', icon('"primary.detailIcon"', 'place="right"')))
     expect(aiRendererResult(inLink, aiFields)).toEqual({ refused: [] })
@@ -184,7 +167,6 @@ describe("AI renderer grammar", () => {
     const shape = ' placeholderClassName="rounded-full bg-neutral-200"'
     for (const body of [alone(placed("pasted")), alone(placed("pasted", shape)), section(`<div className="flex">${placed("pasted")}${kit("Text", '"primary.intro"', 'as="span"')}</div>`)]) {
       expect(aiRendererResult(body, aiFields)).toEqual({ refused: [] })
-      expect(fromCodeRendererFailure(body, aiFields)).toBeTruthy()
     }
     for (const place of ["paste", "Pasted", "center", ""]) expect(codes(alone(placed(place)))).toEqual(["form"])
     expect(codes(alone(placed("pasted", ` placeholderClassName="[background-image:image-set('/x.png')]"`)))).toEqual(["class"])
@@ -210,7 +192,6 @@ describe("AI renderer grammar", () => {
     const group = " name={`fc-g1-${block.id}`}"
     for (const body of [inList(""), inList(" open={index0 === 0}"), inList(` open={true}${group}`), alone(""), alone(` id="more" open={true}${group}`)]) {
       expect(whats(body)).toEqual([])
-      expect(fromCodeRendererFailure(body, aiFields)).toBeTruthy()
     }
     const wrong = (body: string) => { expect(whats(body)).toHaveLength(1); return whats(body)[0] }
     expect(wrong(inList("", question() + question()))).toMatch(/exactly one <summary>/)

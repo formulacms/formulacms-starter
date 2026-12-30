@@ -12,7 +12,7 @@ type DevServerEnvironment = {
 }
 
 const DEFAULT_DEV_ORIGIN = "http://localhost:3000"
-const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"])
+const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1"])
 
 function defaultOrigin(): DevServerOrigin {
   return { hostname: "localhost", origin: DEFAULT_DEV_ORIGIN, port: 3000 }
@@ -82,6 +82,19 @@ export function resolveDevBundler(environment: {
   )
 }
 
+/**
+ * The NODE_OPTIONS of the Next process. Next listens on `localhost` (see
+ * devServerArguments), and each computer sorts its addresses in its own way.
+ */
+export function devServerNodeOptions(config: DevServerOrigin, current?: string): string | undefined {
+  return config.hostname === "127.0.0.1" ? `${current ?? ""} --dns-result-order=ipv4first`.trim() : current
+}
+
+// Next turns 127.0.0.1 into `localhost` in the addresses it makes. With it as
+// its host name, it takes the rewrite of a page in the main language for another
+// site, and the page sends the visitor to itself without end (Next.js #94745).
+// So the host name is always `localhost`.
+//
 // Always names the bundler explicitly so Next never falls back to its own
 // default, and so next.config.ts sees the matching `TURBOPACK` environment.
 export function devServerArguments(
@@ -92,7 +105,7 @@ export function devServerArguments(
     "dev",
     bundler === "turbopack" ? "--turbopack" : "--webpack",
     "--hostname",
-    config.hostname,
+    "localhost",
     "--port",
     String(config.port),
   ]

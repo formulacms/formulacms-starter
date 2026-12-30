@@ -1,5 +1,5 @@
 import ts from "typescript"
-import { fold, isJsx, transparent } from "./parse-tsx"
+import { fold, isJsx, transparent } from "./react-source"
 
 export type Tag = ts.JsxElement | ts.JsxSelfClosingElement
 export type Component = ts.FunctionDeclaration | ts.FunctionExpression | ts.ArrowFunction

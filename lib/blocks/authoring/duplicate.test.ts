@@ -9,6 +9,7 @@ import { existsSync } from "node:fs"
 import { REGISTERED_BLOCK_TYPES } from "@/convex/lib/blocks"
 import { tmpdir } from "node:os"
 import { blockProfile } from "@/test-utils/block-profile"
+import { convertedBlock } from "@/test-utils/converted-blocks"
 import { copyLibraryPaths } from "@/test-utils/fixture-place"
 import { savedEntry } from "@/test-utils/link-blocks"
 import { dirname, join } from "node:path"
@@ -16,8 +17,6 @@ import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import { checkSiteFileImports } from "../../site/import-allowlist"
 import { blockPaths } from "../../site/paths"
 import { adaptPaste } from "./code/adapt-paste"
-import { emitBlockForCreate } from "./code/emit"
-import { parseBlockHtml } from "./code/parse-html"
 import { loadCurrentBlockDefinition } from "./despec"
 import { duplicateBlock, duplicateRevision } from "./duplicate"
 import { parseBlockSpecJson, persistBlockSpec, renameBlockMetadata } from "./persist"
@@ -90,10 +89,8 @@ async function definition(type: string) {
 }
 test("Duplicate rewrites both selectors of a created block with dark twins", async () => {
   await fixture()
-  const tree = parseBlockHtml('<section><p class="bg-white text-black">Learn more</p></section>')
-  const result = await emitBlockForCreate(tree, { type: "photo-card", label: "Portrait" })
-  expect(result.creatable, result.reason).toBe(true)
-  const { spec, rendererBody, asPasted } = result
+  const { spec, body: rendererBody, css } = convertedBlock("darkTwins")
+  const asPasted = css!
   expect(rendererBody).toContain("dark:bg-background dark:text-foreground")
   expect(asPasted).toContain('[data-block="photo-card"]:not(:where(.dark *))')
   await persistBlockSpec(spec, { root, rendererBody, styleSource: asPasted })
@@ -122,12 +119,10 @@ test("Duplicate rewrites the whole CSS file of an AI block", async () => {
 // C2 case 5: Duplicate runs creation admission; a From code paired link keeps its proof.
 test("Duplicate copies a created block whose link has a separately bound label", async () => {
   await fixture()
-  const result = await emitBlockForCreate(parseBlockHtml('<section><a href="/sales">Contact sales</a></section>'),
-    { type: "photo-card", label: "Portrait" })
-  expect(result.creatable, result.reason).toBe(true)
-  const { spec, rendererBody, asPasted } = result
+  const { spec, body: rendererBody } = convertedBlock("link")
+  Object.assign(spec, { type: "photo-card", label: "Portrait" })
   expect(spec.coverage).toEqual([expect.objectContaining({ path: "primary.link1", status: "structural" })])
-  await persistBlockSpec(spec, { root, rendererBody, styleSource: asPasted })
+  await persistBlockSpec(spec, { root, rendererBody })
   expect(await copy("photo-card", "New Portrait")).toEqual({ type: "new-portrait" })
   const renderer = await read(blockPaths("new-portrait", root).renderer)
   expect(renderer).toContain("blockLinkAttrs(primary.link1, ctx)")
@@ -481,12 +476,8 @@ test("Duplicate copies a block of the site whose links stand in a button of the 
   await mkdir(join(root, "site"))
   await write("site/blocks.manifest.json", JSON.stringify({ $format: 1, blocks: [] }))
   await write("site/content-types.manifest.json", JSON.stringify({ $format: 1, contentTypes: [] }))
-  const result = await emitBlockForCreate(parseBlockHtml(
-    '<section><a href="/sales">Contact sales</a><ul><li><a href="/call">Call</a></li><li><a href="/write">Write</a></li></ul></section>'),
-    { type: "photo-card", label: "Portrait" })
-  expect(result.creatable, result.reason).toBe(true)
-  const { spec, rendererBody, asPasted } = result
-  await persistBlockSpec(spec, { root, rendererBody, styleSource: asPasted })
+  const { spec, body: rendererBody } = convertedBlock("linkAndRows")
+  await persistBlockSpec(spec, { root, rendererBody })
   // By hand, as a site owner does: both links go into the button of the site.
   const source = blockPaths("photo-card", root)
   const own = `import { Button } from "@/site/parts/ui/button"\n${(await read(source.renderer))

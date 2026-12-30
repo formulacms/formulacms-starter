@@ -200,7 +200,7 @@ export type PastedTree = {
 export function readContentList(code: string, reached: readonly number[] = []): ContentListResult {
   if (isReactPaste(code)) return { ok: false, refused: { code: "react" } }
   const place = (start: number, end: number): Place => ({ line: code.slice(0, start).split("\n").length, start, end })
-  const tree = parseBlockHtml(code, undefined, "kept")
+  const tree = parseBlockHtml(code, "kept")
   for (const node of flat(tree.roots)) if (node.tag === "button" && reached.includes(node.range.start)) node.clicks = true
 
   // What the tree drops. Its warning stands at the opening tag of the dropped part.

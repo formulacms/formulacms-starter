@@ -82,5 +82,11 @@ export function removedPaths(block: string, before: Definition, after: Definitio
   return removed
 }
 
+/** What `update-model` says after it removed fields: a tool that left one out by mistake can still put it back. */
+export const removedNotice = (block: string, paths: readonly string[]) => {
+  const [field, words, them] = paths.length > 1 ? ["fields", "Their", "fields were"] : ["field", "Its", "field was"]
+  return `This update removed the ${field} ${paths.map((path) => `"${fieldName(path)}" (${path})`).join(", ")} from the block "${humanize(block)}". ${words} words will be deleted, after a backup: on this computer at the next start of pnpm dev, on the live site at the end of pnpm site:prod. To keep them, for example when the ${them} left out of the spec by mistake, put the ${field} back in the spec under the same name and run update-model again before that.`
+}
+
 export const withRemovals = (root: string, block: string, paths: readonly string[]) =>
   `[\n${[...readRemovals(root), ...paths.map((path) => removalOf(block, path))].map((line) => `  ${JSON.stringify(line)}`).join(",\n")}\n]\n`

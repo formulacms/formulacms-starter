@@ -45,6 +45,10 @@ const firstCopies = project.place === "mother" ? null : readRecord(process.cwd()
 const unchanged = firstCopies && unchangedFirstCopies(firstCopies)
 export const formulacmsBlockTypes: readonly BlockType[] = REGISTERED_BLOCK_TYPES.filter((type) => !unchanged || unchanged.includes(type))
 
+/** Blocks that the owner made or changed can have a field that AI cannot fill: they are right, and AI does not offer them. */
+export const withoutOwnerBlocks = <T extends string>(types: readonly T[]): T[] =>
+  types.filter((type) => !(REGISTERED_BLOCK_TYPES as readonly string[]).includes(type) || (formulacmsBlockTypes as readonly string[]).includes(type))
+
 /** Collection-time options keep prerequisites on skipped tasks in Vitest JSON. */
 export function blockProfile(types: readonly string[]) {
   return {

@@ -30,7 +30,7 @@ Quickstart creates it. In your clone, your agent may edit files, install
 dependencies, run `pnpm dev`, builds and checks against its development
 backend, commit and run Git commands.
 
-To upgrade this site to a newer formulacms release, fetch the release tag and follow its upgrade file for your version, if the release declares one, for example `git show <new-tag>:upgrades/<your-tag>-to-<new-tag>.md`. A release that declares no upgrade from your version supports fresh installs only: stop and tell the site owner. Read the upgrade file before any `git pull` or merge of a release. The file lists the steps and when to stop and ask the site owner.
+To update this site to a newer version of formulacms, the site owner runs `pnpm site:update` in a terminal. The command makes a copy of the site, asks the owner and checks the copy; the site changes only after a yes from the owner. Do not answer its questions for the owner. When it stops at a mistake or at a file where the changes of both sides conflict, make the change in the copy whose folder it names, then ask the owner to run it again. Never use `git pull` or a merge of a release instead. A site that was made with 0.5.11 or earlier cannot be updated: stop and tell the site owner. See [Update your site](docs/starter/operations.md#update-your-site).
 
 Deployment and hosted services still need the owner's explicit decision.
 Never deploy the site, connect it to a hosting project, a production Convex
@@ -47,7 +47,7 @@ This policy distinguishes two contexts:
 - **Customer-owned application:** its owner controls the application, such as
   their own clone of the starter, and may evolve it. A formulacms regeneration
   does **not** overwrite that application. If the owner later wants upstream changes, they
-  adopt them through a reviewed merge, not an automatic replacement.
+  run `pnpm site:update`, look at the copy and accept it.
 
 For ordinary site work in a customer-owned application, supported customization
 includes:
@@ -236,7 +236,9 @@ pnpm check:tokens
 pnpm check:public:images
 ```
 
-`pnpm test:run` proves that formulacms itself works in this site. Of the
+`pnpm test:update` is the small list of tests that `pnpm site:update` runs: they
+find mistakes in the owner's blocks, content types and functions. `pnpm test:run`
+runs all tests and proves that formulacms itself works in this site. Of the
 owner's own blocks it checks only a few basic rules, for example that each one
 has an `aiHint`. Check the owner's blocks, parts and words with `pnpm typecheck`,
 `pnpm lint` and `pnpm build`, and look at the site.

@@ -15,17 +15,17 @@ import { finalBlock, finalBlockWithoutPaste, styleOf, withButtonBoxes, withLabel
 import type { ContentList } from "./check-types"
 import { compareBlock, tooManyCells } from "./compare-block"
 import { readContentList } from "./content-list"
-import { checkBlockName, diagnostic, linkReason, pasteRefusals, reasonOf, sizeWarning, syntaxWarning, type Reason } from "./emit"
 import { withInlineTexts } from "./inline-texts"
 import { isReactPaste } from "./is-react-paste"
 import { notCopied, type Lost, type NotCopied } from "./not-copied"
 import { parseBlockHtml } from "./parse-html"
+import { checkBlockName, diagnostic, linkReason, pasteRefusals, reasonOf, sizeWarning, syntaxWarning, type Reason } from "./paste-feedback"
 import { pasteRefusal, undrawnNames } from "./paste-refusal"
 import { differences, type FromReact } from "./react-paste"
 import { readRichText } from "./read-block"
 import { codeFaults, pasteFaults, repairFault, type RepairFault } from "./repair"
+import { sampleFitsPublication, tooLargeToPublish } from "./sample-publication"
 import { reachedButtons } from "./script-reach"
-import { sampleFitsPublication, tooLargeToPublish } from "./server"
 import { withTitleFont } from "./site-styles"
 import { withClasses } from "./tag-styles"
 import { insideBody, preparedPaste, takeOut } from "./take-out"
@@ -48,7 +48,7 @@ const cannotAdapt = (details: string[]) => refused(fromCodeCannotAdapt, { key: "
 const compared = (paste: ContentList, spec: BlockSpec, body: string) =>
   compareBlock(paste, { fields: spec.primary.fields, sample: spec.preview?.primary as Record<string, unknown>, body })
 
-/** One structural row for each link with a label, as the converter writes them. */
+/** One structural row for each link with a label. */
 const linkRows = (fields: AiAnswer["fields"], path: string): NonNullable<BlockSpec["coverage"]> =>
   Object.entries(fields ?? {}).flatMap(([name, field]) =>
     field?.kind === "link" && field.config?.pairsWith ? [{ path: `${path}.${name}`, status: "structural" as const, reason: linkReason }]
@@ -131,7 +131,7 @@ async function finishBlock(
 /** The name for a block, or why no block can have it. */
 function readName(name: string): { ok: true; type: string; label: string } | Refused {
   const identity = checkBlockName(name)
-  if ("reason" in identity) return refused(identity.reason, identity.warnings[0]!.reasonInfo!)
+  if ("reason" in identity) return refused(identity.reason, identity.reasonInfo)
   // The definition says the same, but only after a paid answer.
   if (!identity.label) return thrown("Invalid BlockSpec: label must be a non-empty string")
   if (!/^[a-z]/.test(identity.type)) return thrown("Invalid BlockSpec: type must be kebab-case")
@@ -259,7 +259,7 @@ export async function aiBlockWithoutPaste(
     const named = (typeof answer.label === "string" && answer.label.trim()) || name.trim()
     if (!named) return thrown("Invalid BlockSpec: label must be a non-empty string")
     const identity = checkBlockName(named)
-    if ("reason" in identity) return refused(identity.reason, identity.warnings[0]!.reasonInfo!)
+    if ("reason" in identity) return refused(identity.reason, identity.reasonInfo)
     const { type, label } = identity
     const { description = label, icon = "Layers", group = "misc" } = answer
     const answered = readAnswer(answer, { type, label, description, icon, group })

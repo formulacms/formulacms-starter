@@ -38,11 +38,12 @@ const additionalGenerated = new Set([
   "lib/site/parts.generated.tsx", "app/site-styles.generated.css", "lib/site/chrome.generated.tsx",
   "lib/site/fonts.generated.ts", "lib/site/text.generated.ts", "convex/lib/siteTables.generated.ts",
 ])
-/** Files that tools write in a child: the installer's two records and AGENTS.md. */
+/** Files that tools write in a child: the installer's two records, the record of the updates and AGENTS.md. */
 const toolRewritten = new Set([
   "AGENTS.md",
   ".formulacms/creation-receipt.json",
   ".formulacms/post-create-baseline.json",
+  ".formulacms/update.json",
 ])
 export function registryFor(manifest: UpgradeOwnershipManifest, id: string): SharedRegistry | undefined {
   return manifest.sharedRegistries.find((registry) => registry.id === id)

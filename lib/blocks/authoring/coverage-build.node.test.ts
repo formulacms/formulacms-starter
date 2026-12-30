@@ -1,7 +1,7 @@
 import { createElement, Fragment } from "react"
 import { useQuery } from "convex/react"
 import { makeFunctionReference } from "convex/server"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { group, list, REGISTERED_BLOCK_TYPES, text, richText, type Block } from "@/convex/lib/blocks"
 import { bindBlockFields, RichText, Text } from "@/components/block-kit"
 import type { BlockRenderContext } from "@/lib/blocks/links"
@@ -13,6 +13,14 @@ import {
   checkPresentationCoverage,
   verifyPreviewHosts,
 } from "./verify-coverage"
+
+// This file checks the blocks of the site as they are, also a Hero that the site owner changed.
+vi.unmock("@/site/blocks/hero/descriptor")
+vi.unmock("@/site/blocks/hero/renderer")
+vi.unmock("@/site/blocks/rich-text/descriptor")
+vi.unmock("@/site/blocks/rich-text/renderer")
+vi.unmock("@/site/blocks/contact-form/descriptor")
+vi.unmock("@/site/blocks/contact-form/renderer")
 
 // Synthetic owner block: the build step must hold for blocks an owner writes,
 // so these cases never depend on the shipped example catalog.

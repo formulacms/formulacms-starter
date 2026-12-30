@@ -16,7 +16,13 @@ import * as snapshotReads from "./lib/publishing/snapshots"
 import type { Id } from "./_generated/dataModel"
 
 // The address cases for a type with a path prefix or with no address are in
-// pageAddress.types.test.ts.
+// pageAddress.types.test.ts. Here the site has only Page: a type of the site
+// owner can keep an address such as /events for itself.
+vi.mock("./lib/contentTypes/registry.generated", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/contentTypes/registry.generated")>()
+  return { ...actual, contentTypeDefs: { page: actual.contentTypeDefs.page } }
+})
+vi.mock("./lib/contentTypes/starterSelection.generated", () => ({ STARTER_CONTENT_TYPES: ["page"] }))
 
 const modules = import.meta.glob("./**/*.ts")
 const identity = {

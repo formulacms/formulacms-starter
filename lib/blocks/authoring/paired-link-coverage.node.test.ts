@@ -5,8 +5,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "n
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { emitBlock } from "./code/emit"
-import { parseBlockHtml } from "./code/parse-html"
+import { convertedBlock } from "@/test-utils/converted-blocks"
 import { fieldCoverageInventory } from "./field-coverage"
 import {
   parseBlockSpecJson,
@@ -18,9 +17,9 @@ import { validateRendererBindings } from "./renderer-binding-rule"
 import { scaffoldBlock, specToPrimitive, type BlockSpec, type FieldSpec } from "./scaffold"
 
 const identity = { type: "sales-links", label: "Sales links" }
-// From code output: link1, its label link1Label and the exact destination row.
-const sales = emitBlock(parseBlockHtml("<section><a>Contact sales</a></section>"), identity)
-const body = sales.rendererBody.replace(/<\/section>$/,
+// Written by the converter of From code: link1, its label link1Label and the exact destination row.
+const sales = convertedBlock("link")
+const body = sales.body.replace(/<\/section>$/,
   '<Buttons fields={fields} fieldPath="primary.actions" ctx={ctx} /></section>')
 const withButtons = (): BlockSpec => {
   const spec = structuredClone(sales.spec)
@@ -134,14 +133,14 @@ describe("case 4: every creation entry point refuses, registered and update path
     const message = refusal("primary.actions", "whole button list")
     expect(() => parseProposedBlockSpecJson(JSON.stringify(declaredInline("primary.actions")))).toThrow(message)
     expect(() => parseBlockSpecJson(JSON.stringify(declaredInline("primary.actions")), { newBlock: true })).toThrow(message)
-    await expect(previewBlockSpecPersistence(declaredInline("primary.actions"), { rendererBody: sales.rendererBody }))
+    await expect(previewBlockSpecPersistence(declaredInline("primary.actions"), { rendererBody: sales.body }))
       .rejects.toThrow(message)
   })
 
   it("refuses a whole inline button list declaration in final persistence without writing, then saves the list Buttons renders", async () => {
     const at = await fixture()
     const before = await files(at)
-    await expect(persistBlockSpec(declaredInline("primary.actions"), { root: at, rendererBody: sales.rendererBody }))
+    await expect(persistBlockSpec(declaredInline("primary.actions"), { root: at, rendererBody: sales.body }))
       .rejects.toThrow(refusal("primary.actions", "whole button list"))
     expect(await files(at)).toEqual(before)
     await expect(previewBlockSpecPersistence(withInlineButtons(), { rendererBody: body }))
@@ -164,7 +163,7 @@ describe("case 4: every creation entry point refuses, registered and update path
     await expect(previewBlockSpecPersistence(only)).rejects.toThrow(message)
     // No list host at all: the reference and the inline group are refused alike.
     for (const spec of [withButtons(), withInlineButtons()])
-      await expect(previewBlockSpecPersistence(spec, { rendererBody: sales.rendererBody })).rejects.toThrow(message)
+      await expect(previewBlockSpecPersistence(spec, { rendererBody: sales.body })).rejects.toThrow(message)
     // The registered check keeps its earlier result: no diagnostic, prefixed or not (week 1 fix 2).
     expect(validateRendererBindings(inline, "sales-links", descriptor, false)).toEqual([])
   })
@@ -191,7 +190,7 @@ describe("case 4: every creation entry point refuses, registered and update path
     expect(fieldCoverageInventory(spec.type, descriptor).find(row => row.path === "primary.link1Label")?.status)
       .toBe("structural")
     // The registered check (verify) keeps the sample-gated proof.
-    const label = sales.rendererBody.slice(sales.rendererBody.indexOf("<Text"), sales.rendererBody.indexOf("</a>"))
+    const label = sales.body.slice(sales.body.indexOf("<Text"), sales.body.indexOf("</a>"))
     const { rendererSource } = scaffoldBlock(sales.spec, { customRendererBody: `<section>${label}</section>` })
     const registered = { ...descriptor, primary: specToPrimitive(sales.spec.primary), coverage: sales.spec.coverage }
     expect(validateRendererBindings(rendererSource, "sales-links", registered, false)).toEqual([])
@@ -223,12 +222,12 @@ describe("case 1: a paired link the Block creator cannot prove", () => {
 describe("a link in a button of the site", () => {
   const part = 'import { Button } from "@/site/parts/ui/button"\nimport { Badge } from "@/site/parts/ui/badge"\nimport Link from "next/link"\n'
   const places = {
-    "the section": { html: "<section><div><a>Contact sales</a></div></section>", path: "primary.link1" },
-    "a list row": { html: "<section><ul><li><a>Call</a></li><li><a>Write</a></li></ul></section>", path: "primary.list1[].link1" },
-  }
+    "the section": { block: "linkInTag", path: "primary.link1" },
+    "a list row": { block: "linkInRows", path: "primary.list1[].link1" },
+  } as const
   const message = (path: string) => `${path} needs content unless its label and destination share one canonical link or button`
   const check = (place: keyof typeof places, change: (link: string) => string, { factory = true, address = false, imports = part, target = "site/blocks/sales-links/renderer.tsx" } = {}) => {
-    const { spec, rendererBody } = emitBlock(parseBlockHtml(places[place].html), identity)
+    const { spec, body: rendererBody } = convertedBlock(places[place].block)
     const changed = rendererBody.replace(/<a[\s\S]*<\/a>/, change)
     expect(changed).not.toBe(rendererBody)
     const preview = JSON.parse(JSON.stringify(spec.preview), (_, value) =>

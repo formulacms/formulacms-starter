@@ -6,34 +6,44 @@ import { RELEASE_LOCK_FILE, RELEASE_PROVENANCE_FILE } from "../../scripts/check-
 import { GIT_OID, RECIPE_VERSION, parseCreationReceipt } from "../setup/creation-receipt"
 import { RECORD_PATH, readRecord } from "./record"
 import { shippedKind } from "./shipped-hash"
+import { UPDATE_RECORD_FILE, parseUpdateRecord } from "./update-record"
 import { classifyUpgradePath, type ChildProvenance, type UpgradeOwnershipManifest } from "./upgrade-ownership"
 
 const MANIFEST_FILE = "engine.manifest.json"
 const RECEIPT_FILE = ".formulacms/creation-receipt.json"
+const PACKAGE_FILE = "package.json"
 const STARTER_PACKAGE_NAME = "formulacms-starter"
 /** Folders of tools. They hold no file of the release or of the site owner. */
 const TOOL_FOLDERS = new Set([".git", ".next", ".convex", "node_modules"])
 
 export type ReleaseFacts =
   | { sure: false; reason: string }
+  /** Each file of the site and each shipped path stands in exactly one list. */
   | {
       sure: true
       version: string
       engineSha: string
+      /** The seal of the release. This answer does not prove it: compare it with a copy of the release before you write anything. */
+      digest: string
       /** Engine files, package.json and the lockfile, compared with what the release shipped. */
+      unchanged: string[]
       changed: string[]
       deleted: string[]
       added: string[]
       /** Files of the site owner: `site/` and the block assets that its record names. */
       site: string[]
+      /** Shipped files that the record names as the owner's, and that are gone. */
+      ownerDeleted: string[]
       /** Tools make these files again, so they are not compared. */
       generated: string[]
       /** Named, never followed or compared: a link, a path of ours that is no file, and names that differ only in the case of letters. */
       unsafe: { path: string; why: "link" | "not a file" | "case" }[]
       /** What .gitignore hides; a folder without files of ours is one name with a closing `/`. */
       ignored: string[]
-      /** Not looked at: tool folders, the installer's records and the files that it did not copy. */
+      /** Not compared: tool folders, the records of the installer and of the updates, and the lock that holds the seal. */
       leftOut: string[]
+      /** Files that the installer did not copy. One that the owner brought back is in `added`. */
+      notCopied: string[]
     }
 
 type Lock = { recipeVersion: string; engineSha: string; generatedTreeDigest: string }
@@ -42,7 +52,7 @@ type Provenance = ChildProvenance & { release: { engineSha: string } }
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex")
 const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-class NotSure extends Error {}
+export class NotSure extends Error {}
 
 function read<T>(path: string, reader: () => T): T {
   try {
@@ -53,14 +63,23 @@ function read<T>(path: string, reader: () => T): T {
 }
 
 /** The bytes of a file. A link is never followed. */
-function readBytes(root: string, path: string): Buffer {
+export function readBytes(root: string, path: string): Buffer {
   const kind = shippedKind(root, path)
   if (kind !== "file") throw new NotSure(kind === "absent" ? `${path} is missing.` : `${path} is a link or no file.`)
   return read(path, () => readFileSync(join(root, path)))
 }
 
+export function readJson<T>(root: string, path: string): T {
+  const text = readBytes(root, path).toString("utf8")
+  return read(path, () => {
+    const value: unknown = JSON.parse(text)
+    if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("not an object")
+    return value as T
+  })
+}
+
 /** The shipped fingerprint when only the line ends of a text differ (Git on Windows writes CRLF), else the fingerprint of the bytes. */
-function fingerprint(bytes: Buffer, shipped?: string): string {
+export function fingerprint(bytes: Buffer, shipped?: string): string {
   const raw = sha256(bytes)
   if (raw === shipped || !bytes.includes("\r\n") || bytes.includes(0) || !isUtf8(bytes)) return raw
   const unix = sha256(bytes.toString("utf8").replaceAll("\r\n", "\n"))
@@ -89,7 +108,7 @@ function ignoredBy(text: string): (path: string, directory: boolean) => boolean 
 }
 
 /** A path and each folder above it: `a`, `a/b`, `a/b/c`. */
-const steps = (path: string) => path.split("/").filter(Boolean).map((_, index, parts) => parts.slice(0, index + 1).join("/"))
+export const steps = (path: string) => path.split("/").filter(Boolean).map((_, index, parts) => parts.slice(0, index + 1).join("/"))
 
 /** Everything in the site. It enters no link, no tool folder, no folder with its own repository and no ignored folder without files of ours. */
 function siteFiles(root: string, ours: Set<string>) {
@@ -111,7 +130,7 @@ function siteFiles(root: string, ours: Set<string>) {
 }
 
 /** Tells of a path whether another path has the same name in other letters (macOS and Windows see one file). */
-function twins(paths: Iterable<string>): (path: string) => boolean {
+export function twins(paths: Iterable<string>): (path: string) => boolean {
   const fold = (path: string) => path.normalize("NFC").toLowerCase()
   const names = new Map<string, Set<string>>()
   for (const path of paths) for (const step of steps(path)) names.set(fold(step), (names.get(fold(step)) ?? new Set()).add(step))
@@ -123,13 +142,14 @@ function twins(paths: Iterable<string>): (path: string) => boolean {
  * deleted or added. It reads only the folder: no network, no Git. The seal in
  * the lock covers the list of fingerprints, which names the source commit and
  * the fingerprint of the engine manifest, which names the version. The release
- * is sure when all of these fit; package.json never decides. The seal itself
- * stands in no other file of the site: compare it with a copy of the release.
+ * is sure when all of these fit; package.json never decides. The site itself
+ * cannot prove its seal (only the lock and the creation receipt hold it), so
+ * compare `digest` with a copy of the release.
  */
 export function readReleaseFacts(root: string): ReleaseFacts {
   try {
     const bytes = (path: string) => readBytes(root, path)
-    const json = <T>(path: string) => { const text = bytes(path).toString("utf8"); return read(path, () => JSON.parse(text) as T) }
+    const json = <T>(path: string) => readJson<T>(root, path)
     const lock = json<Lock>(RELEASE_LOCK_FILE)
     const provenance = json<Provenance>(RELEASE_PROVENANCE_FILE)
     const manifest = json<UpgradeOwnershipManifest & { engineVersion: string }>(MANIFEST_FILE)
@@ -150,7 +170,11 @@ export function readReleaseFacts(root: string): ReleaseFacts {
     const assets = [...(record?.items ?? []), ...(record?.deleted ?? [])].flatMap((item) => item.assetPaths ?? [])
     const receipt = shippedKind(root, RECEIPT_FILE) === "file" ? read(RECEIPT_FILE, () => parseCreationReceipt(readFileSync(join(root, RECEIPT_FILE), "utf8"))) : null
     const sameRelease = (["recipeVersion", "engineSha", "generatedTreeDigest"] as const).every((key) => receipt?.blueprint[key] === lock[key])
-    const notCopied = new Set(sameRelease ? receipt!.transforms.flatMap((step) => (step.id === "creation-exclusions" ? step.removedPaths : [])) : [])
+    // After an update the receipt names an older release; then the record of the updates says what this site never got.
+    const update = shippedKind(root, UPDATE_RECORD_FILE) === "file" ? read(UPDATE_RECORD_FILE, () => parseUpdateRecord(readFileSync(join(root, UPDATE_RECORD_FILE), "utf8"))) : null
+    const updated = update?.updates.at(-1)!.to
+    const sameUpdate = updated?.version === lock.recipeVersion && updated.engineSha === lock.engineSha && updated.digest === lock.generatedTreeDigest
+    const notCopied = new Set(sameUpdate ? update!.notCopied : sameRelease ? receipt!.transforms.flatMap((step) => (step.id === "creation-exclusions" ? step.removedPaths : [])) : [])
 
     const found = siteFiles(root, new Set(["site", ...[...shipped.keys()].flatMap(steps)]))
     const unsafe = new Map<string, "link" | "not a file" | "case">()
@@ -158,30 +182,30 @@ export function readReleaseFacts(root: string): ReleaseFacts {
     const twin = twins(["site", ...sealed.keys(), ...inSite, ...found.links])
     for (const path of [...sealed.keys(), ...inSite]) if (twin(path)) unsafe.set(path, "case")
     for (const path of found.links) unsafe.set(path, "link")
-    const facts = { changed: [] as string[], deleted: [] as string[], added: [] as string[], site: [] as string[], generated: [] as string[], ignored: found.ignored.filter((path) => !unsafe.has(path)), leftOut: found.tools }
-    for (const [path, hash] of shipped) {
-      if (unsafe.has(path)) continue
-      const kind = shippedKind(root, path)
-      if (kind === "unsupported") {
-        unsafe.set(path, steps(path).some((step) => unsafe.get(step) === "link") ? "link" : "not a file")
-        continue
-      }
-      let now = kind === "absent" ? null : fingerprint(bytes(path), hash)
-      if (path === "package.json" && now !== null && now !== hash) now = fingerprint(starterPackage(bytes(path), lock.recipeVersion), hash)
-      const { class: owner } = classifyUpgradePath(manifest, path, assets, provenance, { [path]: now })
-      if (owner === "generated") facts.generated.push(path)
-      else if (now === null) (notCopied.has(path) ? facts.leftOut : facts.deleted).push(path)
-      else if (owner !== "owner" && now !== hash) facts.changed.push(path)
-    }
-    for (const path of found.files) {
-      if (unsafe.has(path)) continue
+    const lists = ["unchanged", "changed", "deleted", "added", "site", "ownerDeleted", "generated", "ignored", "leftOut", "notCopied"] as const
+    const facts = Object.fromEntries(lists.map((name) => [name, [] as string[]])) as Record<(typeof lists)[number], string[]>
+    facts.leftOut.push(...found.tools)
+    const hidden = new Set(found.ignored)
+    /** The one list of a path. A path that the installer did not copy counts as never shipped. */
+    const listOf = (path: string, there: boolean): (typeof lists)[number] => {
       const { class: owner } = classifyUpgradePath(manifest, path, assets, provenance, {})
-      if (owner === "owner") facts.site.push(path)
-      else if (sealed.has(path) || path === RELEASE_LOCK_FILE) continue
-      else (owner === "generated" ? facts.generated : owner === "tool-rewritten" ? facts.leftOut : facts.added).push(path)
+      if (owner === "owner") return there ? "site" : "ownerDeleted"
+      if (owner === "generated") return "generated"
+      if (!there) return notCopied.has(path) ? "notCopied" : "deleted"
+      if (path === RELEASE_LOCK_FILE || (owner === "tool-rewritten" && !shipped.has(path))) return "leftOut"
+      const hash = notCopied.has(path) ? undefined : sealed.get(path)
+      if (hash === undefined) return "added"
+      if (fingerprint(bytes(path), hash) === hash) return "unchanged"
+      return path === PACKAGE_FILE && fingerprint(starterPackage(bytes(path), lock.recipeVersion), hash) === hash ? "unchanged" : "changed"
+    }
+    for (const path of new Set([...sealed.keys(), ...inSite])) {
+      if (unsafe.has(path)) continue
+      const kind = sealed.has(path) ? shippedKind(root, path) : "file"
+      if (kind === "unsupported") unsafe.set(path, steps(path).some((step) => unsafe.get(step) === "link") ? "link" : "not a file")
+      else facts[hidden.has(path) ? "ignored" : listOf(path, kind === "file")].push(path)
     }
     for (const list of Object.values(facts)) list.sort(byName)
-    return { sure: true, version: lock.recipeVersion, engineSha: lock.engineSha, ...facts, unsafe: [...unsafe].map(([path, why]) => ({ path, why })).sort((a, b) => byName(a.path, b.path)) }
+    return { sure: true, version: lock.recipeVersion, engineSha: lock.engineSha, digest: lock.generatedTreeDigest, ...facts, unsafe: [...unsafe].map(([path, why]) => ({ path, why })).sort((a, b) => byName(a.path, b.path)) }
   } catch (error) {
     if (error instanceof NotSure) return { sure: false, reason: error.message }
     throw error

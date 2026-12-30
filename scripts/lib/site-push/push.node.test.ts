@@ -244,6 +244,29 @@ describe("site:prod", () => {
     expect((await push()).steps.backend).toBe("passed")
   })
 
+  test("a change of the default language that is not finished stops before the backend and the pages change", async () => {
+    // With one language, and with the Multilingual module.
+    for (const open of ["activeTransitionId", "activeDefaultMigrationId"]) {
+      tables = new Map([["siteLanguageAuthority", new Map([["a", { _id: "a", _creationTime: 1, currentLocale: "en", [open]: "b" }]])]])
+      await expect(push()).rejects.toThrow("The change of the default language is not finished. Finish it in the admin under Languages, then run pnpm site:prod again. Nothing was put online.")
+    }
+    expect(calls.some((call) => call.args[0] === "deploy:backend" || call.args[0] === "deploy")).toBe(false)
+    tables = new Map([["siteLanguageAuthority", new Map([["a", { _id: "a", _creationTime: 1, currentLocale: "fr", lastCommittedTransitionId: "b" }]])]])
+    await push()
+    expect(lines.at(-1)).toMatch(/^Your site is online/)
+  })
+
+  test("the way back is named only when an earlier version with other code was online", async () => {
+    const back = "To go back to the previous code, run pnpm site:rollback."
+    await seed("push", { backend: "passed", pages: "failed" })
+    await push()
+    await push()
+    expect(lines).not.toContain(back)
+    await seed()
+    await push()
+    expect(lines.at(-1)).toBe(back)
+  })
+
   test("a block that is archived in the code does not stop the push", async () => {
     await writeBlockList({ type: "rich-text" }, { type: "hero", archived: true })
     tables = backupOf(livePage("home", "en", "Home", ["hero"]))

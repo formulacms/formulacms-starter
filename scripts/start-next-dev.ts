@@ -5,6 +5,7 @@ import { resolve } from "node:path"
 import nextEnv from "@next/env"
 import {
   devServerArguments,
+  devServerNodeOptions,
   occupiedDevPortMessage,
   resolveDevBundler,
   resolveDevServerOrigin,
@@ -80,7 +81,7 @@ async function main(): Promise<void> {
     process.env.CONVEX_DEPLOYMENT?.trim() ||
     process.env.NEXT_PUBLIC_CONVEX_URL?.trim() ||
     "not configured"
-  console.log(`[formulacms] Frontend: ${config.origin}`)
+  console.log(`[formulacms] Frontend: ${config.origin}`) // pnpm site:update waits for this line.
   console.log(`[formulacms] Convex: ${deployment}`)
   console.log(`[formulacms] Bundler: ${bundler}`)
   // Last, so the owner setup code does not scroll away in the Convex log.
@@ -94,7 +95,10 @@ async function main(): Promise<void> {
   const child = spawn(
     process.execPath,
     [nextBinary, ...devServerArguments(config, bundler)],
-    { env: process.env, stdio: "inherit" }
+    {
+      env: { ...process.env, NODE_OPTIONS: devServerNodeOptions(config, process.env.NODE_OPTIONS) },
+      stdio: "inherit",
+    }
   )
 
   for (const signal of ["SIGINT", "SIGTERM"] as const) {

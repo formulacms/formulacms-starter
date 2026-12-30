@@ -1,4 +1,4 @@
-import { blockProfileAny, blockProfile, formulacmsBlockTypes } from "@/test-utils/block-profile"
+import { blockProfileAny, blockProfile, formulacmsBlockTypes, isBlockTypeInstalled } from "@/test-utils/block-profile"
 import { spawnSync } from "node:child_process"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
@@ -6,6 +6,9 @@ import { describe, expect, test } from "vitest"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
 
 const ourTypes = INSTALLED_BLOCK_TYPES.filter((type) => formulacmsBlockTypes.includes(type))
+const hero = blockProfile(["hero"])
+// The command runs in a process of its own, with the Hero of the site. A Hero that the owner changed is not ours to judge.
+const ourHero = { ...hero, skip: hero.skip || (isBlockTypeInstalled("hero") && !ourTypes.some((type: string) => type === "hero")) }
 
 function runCli(type: string, mutation?: string, bothLocales = false) {
   const cli = resolve("scripts/verify-block.ts")
@@ -83,14 +86,14 @@ describe("RF4d verify-block accessibility consumer", () => {
     }
   )
 
-  test("refuses duplicate IDs through the block verifier", blockProfile(["hero"]), () => {
+  test("refuses duplicate IDs through the block verifier", ourHero, () => {
     const mutation = 'createElement(Fragment, null, rendered, createElement("div", { id: "duplicate" }), createElement("div", { id: "duplicate" }))'
     const result = runCli("hero", mutation)
     expect(result.status, result.stderr).toBe(1)
     expect(result.stderr).toContain("no-dup-id")
   })
 
-  test("accepts responsive image preload links and refuses links without a target", blockProfile(["hero"]), () => {
+  test("accepts responsive image preload links and refuses links without a target", ourHero, () => {
     const preload = 'createElement(Fragment, null, rendered, createElement("link", { rel: "preload", as: "image", imageSrcSet: "/image.webp 1x" }))'
     const valid = runCli("hero", preload)
     expect(valid.status, valid.stderr).toBe(0)
@@ -101,35 +104,35 @@ describe("RF4d verify-block accessibility consumer", () => {
     expect(invalid.stderr).toContain("imagesrcset")
   })
 
-  test("refuses a stylesheet imagesrcset without href", blockProfile(["hero"]), () => {
+  test("refuses a stylesheet imagesrcset without href", ourHero, () => {
     const stylesheet = 'createElement(Fragment, null, rendered, createElement("link", { rel: "stylesheet", imageSrcSet: "/a.webp 1x" }))'
     const invalid = runCli("hero", stylesheet)
     expect(invalid.status, invalid.stderr).toBe(1)
     expect(invalid.stderr).toContain("element-required-attributes")
   })
 
-  test("refuses a preload imagesrcset without as or href", blockProfile(["hero"]), () => {
+  test("refuses a preload imagesrcset without as or href", ourHero, () => {
     const preload = 'createElement(Fragment, null, rendered, createElement("link", { rel: "preload", imageSrcSet: "/a.webp 1x" }))'
     const result = runCli("hero", preload)
     expect(result.status, result.stderr).toBe(1)
     expect(result.stderr).toContain("element-required-attributes")
   })
 
-  test("refuses a script preload imagesrcset without href", blockProfile(["hero"]), () => {
+  test("refuses a script preload imagesrcset without href", ourHero, () => {
     const preload = 'createElement(Fragment, null, rendered, createElement("link", { rel: "preload", as: "script", imageSrcSet: "/a.webp 1x" }))'
     const result = runCli("hero", preload)
     expect(result.status, result.stderr).toBe(1)
     expect(result.stderr).toContain("element-required-attributes")
   })
 
-  test("refuses a javascript form action", blockProfile(["hero"]), () => {
+  test("refuses a javascript form action", ourHero, () => {
     const mutation = 'createElement(Fragment, null, rendered, createElement("form", { action: "javascript:alert(1)" }))'
     const result = runCli("hero", mutation)
     expect(result.status, result.stderr).toBe(1)
     expect(result.stderr).toContain("attribute-allowed-values")
   })
 
-  test("refuses an axe incomplete requiring manual review", blockProfile(["hero"]), () => {
+  test("refuses an axe incomplete requiring manual review", ourHero, () => {
     const mutation = 'createElement(Fragment, null, rendered, createElement("div", { "aria-hidden": "true" }, createElement("button", null, "Focus")))'
     const result = runCli("hero", mutation)
     expect(result.status, result.stderr).toBe(1)
@@ -152,7 +155,7 @@ describe("RF4d verify-block accessibility consumer", () => {
       'createElement(Fragment, null, rendered, createElement("button"))',
       "axe button-name",
     ],
-  ])("RF4d CLI refuses French-only %s", blockProfile(["hero"]), (_label, mutation, diagnostic) => {
+  ])("RF4d CLI refuses French-only %s", ourHero, (_label, mutation, diagnostic) => {
     const result = runCli("hero", mutation)
     expect(result.error).toBeUndefined()
     expect(result.status, result.stderr).toBe(1)
@@ -160,7 +163,7 @@ describe("RF4d verify-block accessibility consumer", () => {
     expect(result.stderr).toContain(diagnostic)
   })
   // The site owner chooses the levels: a second H1 or a skipped level is no finding.
-  test("accepts any heading levels", blockProfile(["hero"]), () => {
+  test("accepts any heading levels", ourHero, () => {
     const result = runCli("hero", 'createElement(Fragment, null, rendered, createElement("h1", null, "Extra"), createElement("h4", null, "Skipped"))', true)
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout + result.stderr).not.toMatch(/heading/i)

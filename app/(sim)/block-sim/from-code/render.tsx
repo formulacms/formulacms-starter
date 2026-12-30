@@ -12,11 +12,10 @@ import { SiteLook } from "../site-look"
 import type { Block } from "@/convex/lib/blocks"
 import { group } from "@/convex/lib/blocks/primitives"
 import { specToPrimitive } from "@/lib/blocks/authoring/scaffold"
-import { aiRendererResult, fromCodeRendererFailure } from "@/lib/blocks/authoring/renderer-expression-rule"
+import { aiRendererResult } from "@/lib/blocks/authoring/renderer-expression-rule"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { deriveOutlineDescriptor, resolvePageOutline } from "@/lib/blocks/page-outline"
 import { heldBlock } from "./held"
-import { current, loadPreview } from "./scratch"
 
 // A deletion can trigger the global CSS scan before the replacement exists.
 // Compile only this admitted paste, using the same theme and variants as the site.
@@ -39,13 +38,11 @@ async function previewUtilities(sourcePath: string, nonce: string) {
 }
 
 export async function renderPreview(nonce: string) {
-  // A held AI answer is drawn as it is. Only the paste of a converter preview is converted again.
   const held = await heldBlock(nonce)
-  const preview = held ? { ...held, rendererBody: held.body } : await loadPreview(nonce)
-  if (!preview) notFound()
-  const utilities = await previewUtilities(preview.sourcePath, nonce)
-  if ((held ? await heldBlock(nonce) : current(nonce))?.body !== preview.rendererBody) notFound()
-  const { spec, rendererBody, styleSource } = preview
+  if (!held) notFound()
+  const { spec, body: rendererBody, styleSource } = held
+  const utilities = await previewUtilities(held.sourcePath, nonce)
+  if ((await heldBlock(nonce))?.body !== rendererBody) notFound()
   const { type } = spec
   const descriptor = {
     type,
@@ -61,11 +58,9 @@ export async function renderPreview(nonce: string) {
     descriptors: { [type]: deriveOutlineDescriptor(descriptor)! },
   })
 
-  // Compile only checked JSX, and only in its own grammar: that of the converter,
-  // or the rules for the code of an AI answer. Field values stay data, passed separately to the same
-  // kit components as a created block.
-  if (held ? aiRendererResult(rendererBody, spec.primary.fields).refused.length
-    : fromCodeRendererFailure(rendererBody, spec.primary.fields)) notFound()
+  // Compile only checked JSX: the rules for the code of an AI answer. Field values stay data, passed
+  // separately to the same kit components as a created block.
+  if (aiRendererResult(rendererBody, spec.primary.fields).refused.length) notFound()
   const { outputText } = ts.transpileModule(`const view = (${rendererBody})`, {
     fileName: "preview.tsx",
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },

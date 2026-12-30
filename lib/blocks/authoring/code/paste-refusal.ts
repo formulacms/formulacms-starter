@@ -4,9 +4,9 @@ import { join } from "node:path"
 import { parse, parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import type { __unstable__loadDesignSystem as LoadDesignSystem } from "tailwindcss"
 import { colourProperties } from "./dark-colours"
-import type { pasteRefusals } from "./emit"
 import type { Lost } from "./not-copied"
 import { classParts } from "./paint-containment"
+import type { pasteRefusals } from "./paste-feedback"
 import { namesOfStyles } from "./tag-styles"
 import { isSyntaxError, type BlockTree } from "./tree"
 
@@ -22,7 +22,7 @@ function* all(node: D.ParentNode): Generator<D.Element> {
   }
 }
 
-// A whole document keeps its own body. Any other paste is read as a part of one, like the converter does.
+// A whole document keeps its own body. Any other paste is read as a part of one.
 const read = (code: string) => /<body[\s>]/i.test(code)
   ? parse(code, { sourceCodeLocationInfo: true }) : parseFragment(code)
 const bodyOf = (page: D.ParentNode) => [...all(page)].find(({ tagName }) => tagName === "body")
@@ -98,7 +98,7 @@ async function withoutTailwind(page: D.ParentNode, body: D.ParentNode) {
  * already lost forms and hidden parts, and only says whether the syntax holds and the paste is mostly a form.
  */
 export async function pasteRefusal(code: string, { warnings }: BlockTree): Promise<keyof typeof pasteRefusals | undefined> {
-  if (warnings.some(warning => isSyntaxError(warning) || warning.code === "paste-over-budget")) return
+  if (warnings.some(warning => isSyntaxError(warning))) return
   const page = read(code)
   const body = bodyOf(page) ?? page
   const roots = elements(body)

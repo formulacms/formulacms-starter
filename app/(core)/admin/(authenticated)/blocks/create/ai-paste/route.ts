@@ -1,5 +1,5 @@
 import { dropAnswer } from "@/app/(sim)/block-sim/from-code/held"
-import { validate } from "@/app/(sim)/block-sim/from-code/scratch"
+import { validate } from "@/app/(sim)/block-sim/from-code/paste-input"
 import { api } from "@/convex/_generated/api"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { isLocalDevelopment } from "@/lib/assert-local-dev"

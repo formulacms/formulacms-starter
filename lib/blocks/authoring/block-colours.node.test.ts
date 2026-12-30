@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { afterEach, expect, it, vi } from "vitest"
 import { blockRows, pickColour, type ColourRow } from "@/app/(sim)/block-sim/[type]/colour-rows"
 import { tweakTargetsForSource } from "@/app/(sim)/block-sim/[type]/tweak-target"
+import { convertedBlock } from "@/test-utils/converted-blocks"
 import { duplicateSaved, saveBlock } from "@/test-utils/link-blocks"
 import { blockPaths } from "../../site/paths"
 import { applyClassOperationFileBatch } from "../visual-tweak/class-operation-files"
@@ -13,20 +14,12 @@ import { ownColours, refusedColour } from "../visual-tweak/own-colours"
 import { COLOUR_AXES, SITE_CORNER } from "../visual-tweak/map-target"
 import { emitScopedSpacingUtility, findExpectedSpacingUtility, operationGroup } from "../visual-tweak/spacing-operation"
 vi.mock("@/config/site-modes", () => ({ SITE_MODES: "both" }))
-import { generateFromCode } from "./code/server"
 import { loadCurrentBlockDefinition } from "./despec"
 import { readBlockModelSourceRevision } from "./model-source-revision"
 import { readManifest } from "./registration"
 import { validateRendererBindings } from "./renderer-binding-rule"
 import { readStoredBlockSpec, updateBlockModel } from "./service"
 import { siteColours } from "./style-values"
-
-const card = (name: string, price: string) => `<li class="rounded-lg border border-gray-200 p-6 hover:bg-gray-50 dark:border-neutral-700 dark:hover:bg-neutral-700"><h3 class="text-lg font-semibold text-gray-900">${name}</h3>
-<p class="mt-2 text-sm text-gray-700">${price}</p>
-<a class="mt-6 inline-block rounded-md bg-indigo-600 px-4 py-2 text-white hover:bg-transparent hover:text-indigo-600" href="#">Choose a plan</a></li>`
-const paste = `<section class="bg-blue-100 py-12 text-[#0e7490] dark:bg-blue-500/20 dark:text-white"><h2 class="text-3xl font-bold text-gray-900">Plans for every team</h2>
-<p class="mt-2">Pay by the month.</p><p class="mt-4">No contract.</p>
-<ul class="mt-8 grid gap-6">${[card("Starter", "12 a month"), card("Team", "29 a month"), card("Company", "79 a month")].join("\n")}</ul></section>`
 
 let root = ""
 afterEach(async () => { if (root) await rm(root, { recursive: true, force: true }); root = "" })
@@ -52,7 +45,7 @@ const operationsOf = (row: ColourRow, name: string, own = false) => pickColour(r
   })
 
 it("saves the names of the site's colours, and a field change, Duplicate and the block check accept them", async () => {
-  const { spec, rendererBody } = await generateFromCode(paste, "html", "Price cards", "as-pasted")
+  const { spec, body: rendererBody } = convertedBlock("colouredPrices")
   root = await saveBlock(spec, rendererBody)
   await cp("app/globals.css", join(root, "app/globals.css"))
   const pasted = await source()
@@ -124,7 +117,7 @@ it("saves the names of the site's colours, and a field change, Duplicate and the
 }, 60_000)
 
 it("saves a colour of the block for one mode, and refuses a colour that no menu offers", async () => {
-  const { spec, rendererBody } = await generateFromCode(paste, "html", "Price cards", "as-pasted")
+  const { spec, body: rendererBody } = convertedBlock("colouredPrices")
   root = await saveBlock(spec, rendererBody)
   await cp("app/globals.css", join(root, "app/globals.css"))
   const pasted = await source()

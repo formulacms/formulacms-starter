@@ -1,4 +1,4 @@
-export const displayClasses = new Set([
+const displayClasses = new Set([
   "block", "inline-block", "inline", "flex", "inline-flex", "grid", "inline-grid", "hidden", "contents",
   "flow-root", "list-item", "table", "inline-table", "table-caption", "table-cell", "table-column",
   "table-column-group", "table-footer-group", "table-header-group", "table-row-group", "table-row",
@@ -53,7 +53,7 @@ export function ownName(token: string): string | undefined {
   return conditions.some(pointsElsewhere) ? undefined : name
 }
 
-// Judge the classes the emitter writes on the root, not the pasted text. A utility behind
+// Judge the classes on the root of the block, not the pasted text. A utility behind
 // a pseudo-element variant (`before:inline`) styles the decoration, not the section.
 export function holdsPaintContainment(className: string) {
   return className.split(/\s+/).filter(Boolean).every(token => {

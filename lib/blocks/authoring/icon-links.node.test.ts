@@ -14,7 +14,7 @@ import { sampleFieldGaps, withUnnamedLinks } from "./factory-policy"
 import { parseBlockSpecJson, previewBlockSpecPersistence, updateBlockType } from "./persist"
 import { readManifest } from "./registration"
 import { validateRendererBindings } from "./renderer-binding-rule"
-import { aiRendererResult, fromCodeRendererFailure } from "./renderer-expression-rule"
+import { aiRendererResult } from "./renderer-expression-rule"
 import type { BlockSpec, FieldSpec } from "./scaffold"
 
 const symbol: FieldSpec = { kind: "icon" }
@@ -59,8 +59,6 @@ describe("case 1: an icon beside the words of a link", () => {
     expect(aiRendererResult(tripBody, tripSpec.primary.fields).refused).toEqual([])
     expect(renderer(tripSpec, tripBody).validate()).toEqual([])
     await expect(previewBlockSpecPersistence(tripSpec, { rendererBody: tripBody })).resolves.toMatchObject({ type: "trip-links", unrenderedFields: [] })
-    // The grammar of From code stays as it is.
-    expect(fromCodeRendererFailure(tripBody, tripSpec.primary.fields)).toBeTruthy()
   })
 
   it("draws each link with its own icon, name and address", () => {
@@ -499,8 +497,6 @@ describe("a link with its label and one more text", () => {
       expect(faults(compare(paste(middle), one, body))).toEqual([])
       await expect(previewBlockSpecPersistence(one, { rendererBody: body })).resolves.toMatchObject({ unrenderedFields: [] })
       expect(drawn(renderer(one, body).render(one.preview!.primary as object, { previewLinklessButtons: true })).map(([name]) => name)).toEqual(["Open12", "Waiting3", "Done148"])
-      // Only an answer of AI may do this.
-      expect(fromCodeRendererFailure(body, one.primary.fields)).toBeTruthy()
     }
   })
 

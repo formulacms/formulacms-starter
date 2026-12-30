@@ -1,8 +1,8 @@
 import { fromCodeCannotAdapt } from "../renderer-expression-rule"
 import type { ContentList } from "./check-types"
-import { pasteRefusals, type Reason } from "./emit"
 import { isReactPaste } from "./is-react-paste"
 import type { Lost } from "./not-copied"
+import { pasteRefusals, type Reason } from "./paste-feedback"
 import { readReactContentList, type ReactReading } from "./react-content-list"
 import { splitUse } from "./react-use"
 

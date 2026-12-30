@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, expect, test } from "vitest"
@@ -68,12 +68,14 @@ function makeSite(): string {
 // Named, but not compared.
 const REST = {
   generated: ["app/list.generated.ts"], unsafe: [], ignored: [".env.local"],
-  leftOut: [".agents/skill.md", ".formulacms/creation-receipt.json", ".formulacms/post-create-baseline.json", ".next", "node_modules"],
+  leftOut: [".formulacms/creation-receipt.json", ".formulacms/post-create-baseline.json", ".next", "node_modules", "starter.release-lock.json"],
+  notCopied: [".agents/skill.md"], ownerDeleted: [],
 }
+const UNCHANGED = [".gitignore", "AGENTS.md", "app/[id]/page.tsx", "app/layout.tsx", "engine.manifest.json", "lib/engine.ts", "package.json", "pnpm-lock.yaml", "public/logo.png", "starter.provenance.json"]
 const SITE = ["site/.formulacms/first-copies.json", "site/blocks/hero.tsx"]
 
 test("a site that the owner did not touch has no changed, deleted or added engine files", () => {
-  expect(readReleaseFacts(makeSite())).toEqual({ sure: true, version: "1.2.3", engineSha: "a".repeat(40), changed: [], deleted: [], added: [], site: SITE, ...REST })
+  expect(readReleaseFacts(makeSite())).toEqual({ sure: true, version: "1.2.3", engineSha: "a".repeat(40), digest: expect.stringMatching(/^[0-9a-f]{64}$/), unchanged: UNCHANGED, changed: [], deleted: [], added: [], site: SITE, ...REST })
 })
 
 test("names each file that the owner changed, deleted and added, without Git and with Windows line ends", () => {
@@ -107,6 +109,7 @@ test("says that it is not sure, and never takes the release from package.json", 
     [(root) => { for (const path of ["starter.release-lock.json", "engine.manifest.json"]) edit(path, (text) => text.replace("1.2.3", "1.2.4"))(root) }, "engine.manifest.json is not the file of the release"],
     [edit("engine.manifest.json", (text) => text.replace('"app/list.generated.ts"', '"app/list.generated.ts", "lib/engine.ts"')), "engine.manifest.json is not the file of the release"],
     [(root) => { put(root, "copy.json", readFileSync(join(root, "starter.release-lock.json"))); rmSync(join(root, "starter.release-lock.json")); symlinkSync("copy.json", join(root, "starter.release-lock.json")) }, "starter.release-lock.json is a link"],
+    ...["null", "[]", "1"].map((text): [(root: string) => void, string] => [(root) => put(root, "starter.release-lock.json", text), "starter.release-lock.json cannot be read"]),
     [(root) => rmSync(join(root, "engine.manifest.json")), "engine.manifest.json is missing"],
     [(root) => put(root, "site/.formulacms/first-copies.json", "{"), "site/.formulacms/first-copies.json cannot be read"],
   ]
@@ -122,6 +125,27 @@ test("a creation receipt of another release hides no deleted file", () => {
   const receipt = ".formulacms/creation-receipt.json"
   put(root, receipt, readFileSync(join(root, receipt), "utf8").replace('"recipeVersion": "1.2.3"', '"recipeVersion": "1.2.2"'))
   expect(readReleaseFacts(root)).toMatchObject({ sure: true, deleted: [".agents/skill.md"] })
+})
+
+test("a missing file that the record names as the owner's is no deleted engine file", () => {
+  for (const record of [
+    { items: [{ kind: "block", name: "card", template: "card", origin: "first-copy", required: false, paths: ["site/blocks/card.tsx"], assetPaths: ["public/logo.png"], original: "site/.formulacms/originals/block--card.json" }], deleted: [] },
+    { items: [], deleted: [{ kind: "block", name: "card", assetPaths: ["public/logo.png"] }] },
+  ]) {
+    const root = makeSite()
+    put(root, "site/.formulacms/first-copies.json", json({ $format: 1, motherVersion: "1.2.3", ...record }))
+    expect(readReleaseFacts(root)).toMatchObject({ sure: true, deleted: [], ownerDeleted: [], site: ["public/logo.png", ...SITE] })
+    rmSync(join(root, "public/logo.png"))
+    expect(readReleaseFacts(root)).toMatchObject({ sure: true, deleted: [], ownerDeleted: ["public/logo.png"] })
+  }
+})
+
+test("a file that the installer left out and the owner brought back is an addition, with any content", () => {
+  for (const text of ["skill\n", "skill of the owner\n"]) {
+    const root = makeSite()
+    put(root, ".agents/skill.md", text)
+    expect(readReleaseFacts(root)).toMatchObject({ sure: true, added: [".agents/skill.md"], changed: [], notCopied: [] })
+  }
 })
 
 test("names each link and follows none", () => {
@@ -165,6 +189,42 @@ test("Windows line ends are no change in a text, but they are one in a binary fi
   put(root, "public/logo.png", Buffer.from(BINARY.toString("latin1").replaceAll("\n", "\r\n"), "latin1"))
   put(root, "app/layout.tsx", "layout\r\n")
   expect(readReleaseFacts(root)).toMatchObject({ sure: true, changed: ["public/logo.png"] })
+})
+
+test("in sites made by chance each file stands in exactly one list", () => {
+  const seen = new Set<string>()
+  for (let seed = 1; seed <= 150; seed++) {
+    let state = seed
+    const dice = (limit: number) => { state = (state * 1103515245 + 12345) % 2147483648; return Math.floor((state / 2147483648) * limit) }
+    const root = makeSite()
+    if (dice(2)) put(root, "site/.formulacms/first-copies.json", json({ $format: 1, motherVersion: "1.2.3", items: [], deleted: [{ kind: "block", name: "card", assetPaths: ["public/logo.png", "public/own.png"] }] }))
+    const paths = [
+      ".agents/skill.md", ".agents/own.md", "AGENTS.md", "app/[id]/page.tsx", "app/layout.tsx", "app/list.generated.ts", "app/own.ts", "convex/_generated/own.ts", "debug.log", "lib/engine.ts",
+      "lib/Engine.ts", "lib/own/a.ts", "pnpm-lock.yaml", "private/a/b.md", "public/logo.png", "public/own.png", "site/blocks/own.tsx", "site/debug.log", "Site/own.ts",
+    ]
+    if (dice(3) === 0) put(root, ".gitignore", `node_modules\n/private/\n*.log\n${["", "lib/\n", "/public/logo.png\n", "site/blocks/\n"][dice(4)]}`)
+    for (const path of paths) {
+      const step = dice(7)
+      if (step > 4 || !existsSync(join(root, path)) && step === 1) continue
+      rmSync(join(root, path), { recursive: true, force: true })
+      if (step === 0) put(root, path, `${path} of the owner\n`)
+      if (step === 2) { mkdirSync(dirname(join(root, path)), { recursive: true }); symlinkSync("elsewhere", join(root, path)) }
+      if (step === 3) put(root, `${path}/inner.ts`, "own\n")
+      if (step === 4 && path in SHIPPED) put(root, path, SHIPPED[path]!)
+    }
+    const { sure, version, engineSha, digest, unsafe, ...lists } = readReleaseFacts(root) as Extract<ReturnType<typeof readReleaseFacts>, { sure: true }>
+    expect([sure, version, engineSha, digest.length]).toEqual([true, "1.2.3", "a".repeat(40), 64])
+    for (const [name, list] of Object.entries(lists)) if (list.length > 0) seen.add(name)
+    const named = [...Object.values(lists).flat(), ...unsafe.map((entry) => entry.path)]
+    expect([seed, named.filter((path, index) => named.indexOf(path) !== index)]).toEqual([seed, []])
+
+    // A name with a closing slash, and a tool folder, stand for everything in them.
+    const closed = [...named.filter((path) => path.endsWith("/")), ".next/", "node_modules/"]
+    const onDisk = (folder: string): string[] => readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? onDisk(`${folder}${entry.name}/`) : [`${folder}${entry.name}`]))
+    const all = new Set([...onDisk(""), ...Object.keys(SHIPPED)].filter((path) => !closed.some((folder) => path.startsWith(folder))))
+    expect([seed, named.filter((path) => !path.endsWith("/") && path !== ".next" && path !== "node_modules").sort()]).toEqual([seed, [...all].sort()])
+  }
+  expect([...seen].sort()).toEqual(["added", "changed", "deleted", "generated", "ignored", "leftOut", "notCopied", "ownerDeleted", "site", "unchanged"])
 })
 
 // The source repository is not a site; its own test reads a new starter instead.

@@ -19,7 +19,11 @@ import {
 import { createTranslator } from "next-intl"
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
+import project from "@/.formulacms/place.json"
 import type { PrePublishChecklistItem } from "./types"
+
+/** The sentence that formulacms wrote. The site owner can write it in another way: a site expects its own sentence. */
+const sentence = (shipped: string, own: string) => project.place === "mother" ? shipped : own
 
 function item(
   partial: Partial<PrePublishChecklistItem> & { code: string }
@@ -103,9 +107,9 @@ describe.each([
       item({ code: "placeholder_icon", locales: [locale], params: { blockType: "steps", blockId: "s", fieldName: "steps[0].icon" } }),
       t, { block: () => "Steps › Icon" }
     )
-    expect(text).toBe(locale === "fr"
+    expect(text).toBe(sentence(locale === "fr"
       ? "Steps › Icon : icône manquante."
-      : "Steps › Icon: missing icon.")
+      : "Steps › Icon: missing icon.", t("placeholderIcon", { label: "Steps › Icon" })))
   })
   it("uses the compatibility message only for an unknown code", () => {
     expect(

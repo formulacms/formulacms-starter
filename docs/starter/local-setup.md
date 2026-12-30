@@ -22,7 +22,7 @@ pnpm exec convex env get FORMULACMS_OWNER_CLAIM
 
 When everything is already set up, `pnpm dev` changes nothing and prints nothing about it.
 
-`pnpm dev` starts Next.js on `http://localhost:3000`. To use another local port, set `NEXT_PUBLIC_SITE_URL` in `.env.local` to a local address, for example `http://localhost:3001`. Any address that is not `localhost`, `127.0.0.1` or `[::1]` keeps port 3000 (`scripts/lib/dev-server-origin.ts`).
+`pnpm dev` starts Next.js on `http://localhost:3000`. You can set the local address of `pnpm dev` in `NEXT_PUBLIC_SITE_URL`, for example `http://localhost:3001` or `http://127.0.0.1:3001`. Put it in `.env.local`. An address that is not local keeps port 3000 (`scripts/lib/dev-server-origin.ts`).
 
 ## When it does not run
 

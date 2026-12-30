@@ -10,118 +10,6 @@ published pages. Keep that operating limit in every client handoff until
 ROUTE-04 replaces the bounded route and sitemap reads and its release evidence
 is green.
 
-## Release and fork-transition policy
-
-### Definitions
-
-| Term                       | Meaning                                                                                                                                                                                |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Release**                | One immutable, annotated SemVer Git tag. It is the sole release identity. Package, engine, schema, and release-recipe versions are component versions, separate from release identity. |
-| **Update**                 | A compatible source-to-target transition that needs no data migration, mandatory configuration change, or administrator action.                                                        |
-| **Guided upgrade**         | A source-to-target transition that requires a data migration, mandatory configuration change, or administrator action.                                                                 |
-| **Breaking upgrade**       | A transition that removes or changes a supported contract, requires owner-code changes, or cannot support code-artifact rollback.                                                      |
-| **Unsupported transition** | A target release has not declared and tested a path from the named source release. Stop; do not infer compatibility from a code diff or schema number.                                 |
-| **Regeneration**           | Creation of a fresh starter artifact. It is never an update mechanism for an existing customer-owned fork.                                                                             |
-| **Migration**              | An ordered data or state change that a declared guided or breaking upgrade requires. A code-artifact rollback never implies data rollback.                                             |
-| **Fork applicability**     | The separate assessment of one owner fork: `clean`, `compatible divergence`, `manual integration`, or `blocked`. It does not change the upstream transition class.                     |
-
-Classify a source-to-target transition with the first matching rule:
-`unsupported` → `breaking upgrade` → `guided upgrade` → `update`. A declared
-path must be verified by release CI; tooling must not infer its class from a
-diff. Patch releases contain updates only, or declare the path unsupported;
-minor releases may contain updates or guided upgrades; major releases may contain breaking upgrades. Before 1.0.0,
-a minor release may also contain a breaking upgrade; its upgrade file then says
-what the backup must hold and how to go back. A release
-may declare no path from an older release. The checker then prints
-"Unsupported transition", and the release's upgrade file in `upgrades/` says
-what to do. Release 0.2.0 declares no path from 0.1.x: it supports fresh
-installs only. Release 0.3.0 declares no path from 0.2.0: it supports fresh
-installs only, and `starter.transitions.json` declares the 0.2.0 to 0.3.0 hop
-`unsupported`, so the checker tells the owner to install 0.3.0 fresh. Owner
-decision, 2026-11-19: 0.3.0 supports fresh installs only; start a new site
-from v0.3.0. Release 0.3.1 declares no path from 0.3.0: it supports fresh
-installs only, and `starter.transitions.json` declares the 0.3.0 to 0.3.1 hop
-`unsupported`; start a new site from v0.3.1. Owner split, 2026-11-22:
-each 0.5.x hop also supports fresh installs only; the breaking window closes
-with the last 0.5 release (strict SemVer from 1.0). Release 0.4.0 declares no path from 0.3.1:
-it supports fresh installs only, and `starter.transitions.json` declares the
-0.3.1 to 0.4.0 hop `unsupported`; start a new site and a new Convex deployment
-from v0.4.0. Release 0.5.1 declares the v0.4.0 to v0.5.1 hop
-`unsupported`; start a new site and a new Convex deployment from v0.5.1.
-Release 0.5.2 also supports fresh installs only: the v0.5.1 to v0.5.2 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.2; do not
-merge or pull it into a 0.5.1 site or reuse that site’s backend.
-Release 0.5.3 also supports fresh installs only: the v0.5.2 to v0.5.3 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.3; do not
-merge or pull it into a 0.5.2 site or reuse that site’s backend.
-Release 0.5.4 also supports fresh installs only: the v0.5.3 to v0.5.4 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.4; do not
-merge or pull it into a 0.5.3 site or reuse that site’s backend.
-Release 0.5.5 also supports fresh installs only: the v0.5.4 to v0.5.5 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.5; do not
-merge or pull it into a 0.5.4 site or reuse that site’s backend.
-Release 0.5.6 also supports fresh installs only: the v0.5.5 to v0.5.6 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.6; do not
-merge or pull it into a 0.5.5 site or reuse that site’s backend.
-Release 0.5.7 also supports fresh installs only: the v0.5.6 to v0.5.7 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.7; do not
-merge or pull it into a 0.5.6 site or reuse that site’s backend.
-Release 0.5.8 also supports fresh installs only: the v0.5.7 to v0.5.8 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.8; do not
-merge or pull it into a 0.5.7 site or reuse that site’s backend.
-Release 0.5.9 also supports fresh installs only: the v0.5.8 to v0.5.9 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.9; do not
-merge or pull it into a 0.5.8 site or reuse that site’s backend.
-Release 0.5.10 also supports fresh installs only: the v0.5.9 to v0.5.10 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.10; do not
-merge or pull it into a 0.5.9 site or reuse that site’s backend.
-Release 0.5.11 also supports fresh installs only: the v0.5.10 to v0.5.11 hop is
-`unsupported`, and the checker refuses it
-with exit 1. Start a new site and a new Convex deployment from v0.5.11; do not
-merge or pull it into a 0.5.10 site or reuse that site’s backend.
-From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
-the major version. Per-hop transitions may be non-composable.
-
-`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9, 0.5.10 and 0.5.11) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
-The separate `starter.transitions.json` is the
-machine-readable authority for exact tagged source-to-target paths. Validate a
-named hop before merging it:
-
-```bash
-node --import tsx scripts/check-release-transition.ts \
-  --source-tag v0.1.0 \
-  --target-tag v0.1.1
-```
-
-Use `node --import tsx`, not `pnpm exec tsx`. Under pnpm 11, `pnpm exec`
-first installs dependencies, which can start an install in the middle of a
-merge.
-
-For your own content types during an upgrade, follow step 4 of the
-[Fork Upgrade Playbook](#fork-upgrade-playbook).
-
-### What is and is not shipped for existing forks
-
-| Surface                                                                    | Current contract                                                                                                                                 |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Fresh starter generation                                                   | Shipped for new projects. It creates a new artifact only.                                                                                        |
-| Engine fixes and compatible dependency changes                             | May be proposed through a reviewed manual fork upgrade after the target release declares its transition. They are never silently applied.        |
-| New presentation, Pages, media, and reference Block Types                  | New-install or optional adoption only. They do not enter existing forks automatically.                                                           |
-| Migrations and required administrator actions                              | Only part of a declared guided or breaking upgrade. Never run on deploy. A declared repeat-safe backfill may start by itself from a cron job or from a save, publish or purge after the deploy; its upgrade file names it. |
-| Owner code, dependencies, integrations, content, assets, and configuration | Owner-controlled. formulacms never silently replaces them.                                                                                       |
-| Release tags and exact transition manifests                                | Shipped for declared Community hops. The manual workflow rehearses a clean fork and records evidence; it never deploys or updates an owner fork. |
-| Compatibility planner, PR generation, and automated integration            | Deferred. Unknown and skipped paths stop explicitly.                                                                                             |
-| Plugin/extension architecture and integration-aware automation             | Deferred. Valid framework divergence and owner integrations are preserved; the merge model remains under design.                                 |
-
 ## Pilot capacity signal
 
 The count-free `cms/pages:getBoundedPilotEnvelope` API reports separate boolean
@@ -391,9 +279,13 @@ before the legacy fallback without changing each setting's blank-value semantics
 | `EMAIL_SMTP_PASSWORD`    | Convex env              | SMTP sign-in password; required for the bundled SMTP adapter.         |
 | `RESEND_API_KEY`         | Convex env              | Enables readiness for the bundled Resend email adapter.               |
 
-A local `NEXT_PUBLIC_SITE_URL` (`localhost`, `127.0.0.1` or `[::1]`) also sets
-the address `pnpm dev` binds, for example `http://localhost:3001`. Any other
-value keeps `http://localhost:3000` (`scripts/lib/dev-server-origin.ts`).
+You can set the local address of `pnpm dev` in `NEXT_PUBLIC_SITE_URL`, for
+example `http://localhost:3001` or `http://127.0.0.1:3001`. An address that is
+not local keeps `http://localhost:3000`. Next itself always starts with
+`--hostname localhost`: with an IP address there, pages in the main language
+redirect to themselves without end (Next.js #94745). For `127.0.0.1`
+the start script tells Node which address of `localhost` to use
+(`scripts/lib/dev-server-origin.ts`).
 
 Production AI reads these Convex values:
 
@@ -670,85 +562,120 @@ cookies are limited to the admin/auth surface.
 Legal copy remains site-owner-owned. Add privacy, terms, cookie, consent, or
 jurisdiction-specific language only for the deployed site's actual practices.
 
-## Fork Upgrade Playbook
+## Update your site
 
-This is the manual procedure for a customer-owned fork. Regeneration creates a
-fresh starter and never updates the fork. Treat paths as engine, starter, or
-client owned before resolving conflicts.
+`pnpm site:update` brings a newer version of formulacms into your site. It does
+not replace the files in your `site/` folder: your blocks, your look and your
+words. It changes your site only after a yes from you, and it saves by itself.
 
-For a specific release, follow its upgrade file in `upgrades/`; it takes precedence over this general playbook.
+0.6.0 is the first version that can be updated. A site that was made with 0.5.11
+or earlier cannot be updated: start a new site, with a new Convex deployment, to
+have 0.6.0.
 
-Before integrating, record the exact source and target annotated SemVer starter
-tags and generated-tree digests for both sides. An untagged checkout is not a
-release transition. Stop if the target release declares the path unsupported
-or does not declare it; do not infer a supported path from a schema number. Read the exact hop from
-`starter.transitions.json` and validate it with:
+1. Run `pnpm dev` in the folder of your site and leave it running until the
+   update is ready to install. The update changes the code only. Your pages are
+   only read, to show them in the preview.
+2. Open a second terminal in the same folder and run:
 
-```bash
-node --import tsx scripts/check-release-transition.ts \
-  --source-tag <source-tag> \
-  --target-tag <target-tag>
-```
+   ```bash
+   pnpm site:update
+   ```
 
-`engine.manifest.json` separately says schema version 7 is the fresh-install
-baseline and supports no upgrade from schema version 6 (release 0.4.0), schema
-version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), while
-schema version 3 or older is unsupported.
+   It makes a copy of your site in a folder beside it and works there. Before
+   that it can ask two things: to save your changes in a commit, and to put a file of
+   formulacms back as it came.
+3. Choose. When your changes and ours conflict in a file, the command shows
+   which lines go and which come if you take ours. Answer "Keep yours", "Take
+   ours" or "Decide later". To use parts of both, decide later: you or your
+   coding agent change the file in the copy. Then run the command again and
+   choose "Keep yours".
+4. Wait for the checks. This can take some minutes. The new version brings a small
+   list of tests that look for mistakes in your blocks, content types and
+   functions. When you changed or deleted a code file of formulacms outside
+   `site/`, all tests run instead: that can take 10 minutes or more, and the command
+   says so. A change of a text such as `README.md`, a picture, `.gitignore` or a
+   file in `.github/` does not count.
+   When a check finds a mistake, the command shows the first one, and names the file
+   when it can tell which one it is. It also names a file with the whole output: more
+   mistakes, and how to correct them, can stand there. Correct them in the copy, then
+   run the command again.
+   When up to ten test files are red, they run once more, without the others. More
+   than ten do not: a slow computer does not explain that. When a test stays red, the
+   fault can also be in formulacms: when nothing that you made or changed is named, do
+   not change your files for it. Run the command again, or give the update up.
+   To stop the checks, press Ctrl+C. Nothing of the update is in your site yet.
+5. Look at your pages in the preview. The command prints its address. Pages,
+   messages and settings that you change there do not reach your site, and are
+   gone when the preview ends. No email is sent. A block that you correct there, in
+   its Block editor, comes into your site with the update. The first opening of a
+   page in the preview can take a minute or more. Each preview can ask you to sign in
+   again.
 
-1. Create an upgrade branch from the fork's main branch:
+   In the copy, the command makes these files itself: `pnpm-lock.yaml`, the files
+   that `pnpm blocks:sync` and `pnpm content-types:sync` write, and, while the
+   preview runs, `.env.local` and `.convex`. Do not change them there. The command
+   makes the lock file and the files of the two sync commands again, so your
+   change can be lost. It deletes `.env.local` and `.convex` when the preview
+   ends. To get another version of a package, change `package.json` in the copy.
+6. When everything is right, answer `y`. If you changed a file in the copy, the
+   command checks the copy and shows it to you again.
+7. The update is ready to install. Go to the terminal where `pnpm dev` is running
+   and press Ctrl+C. Come back and type `y` to install the update, or `n` to
+   install it later. This is about your development environment: your published
+   site stays online as it is until `pnpm site:prod` puts the new version there.
+   If a file changed in the meantime, the command says so and checks the copy
+   again: start `pnpm dev` again then.
+8. Your site has the new version. To work on it, start `pnpm dev` again. To put it
+   online, save your changes in a commit and run `pnpm site:prod`. Before the
+   first time from this folder, follow [the hosting guide](hosting.md).
 
-```bash
-git switch -c upgrade/<version>
-```
+When the preview cannot load your pages, the command asks you to look if
+`pnpm dev` runs and, with a Convex backend in the cloud, if your internet
+connection works. Then it tries again.
 
-2. Read the target release's declared transition class. An **update** needs no
-   migration or mandatory action. A **guided upgrade** requires every named
-   migration, configuration change, and administrator action. A **breaking
-   upgrade** also requires the documented owner-code changes and rollback
-   boundary.
+After a stop, start `pnpm dev` again if it does not run, and run
+`pnpm site:update` again. It goes on, and does again what was not finished. If
+the stop came while your site got the update, the command finishes that first.
+When you changed a file of the update in the meantime, your file is kept in a
+folder beside your site, and the command names that folder. A file of the update
+that you deleted in the meantime comes back. If `pnpm site:update` does not start
+after such a stop, run `pnpm install` first.
 
-3. Merge the upstream `formulacms-starter` release tag. Keep the `starter`
-   remote fetch-only and disable its push URL before rehearsing the merge.
+When your site changes before you accept, the update starts again from your site
+as it is then, and asks for your choices again. Files that you corrected in the
+copy are kept in a folder beside it, and the command names that folder. The
+command also names each file that you deleted in the copy: if the new copy has it
+again, delete it there again. Earlier
+versions of them stay on a branch that the command names, such as
+`formulacms-update-<version>-corrections`; you can delete it when the update is done.
 
-4. Resolve conflicts by ownership:
+To give the update up, run `pnpm site:update drop`. The command names the
+corrections that are deleted with the copy, and asks first.
 
-| Tier                         | Rule                                                                                                  |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Engine paths                 | Prefer upstream. Conflicts here usually mean the release needs a migration note.                      |
-| Starter paths                | Three-way merge deliberately; preserve starter rendering behavior unless release notes say otherwise. |
-| Client paths                 | Preserve the fork. On a conflict, keep yours; review upstream changes that merged without a conflict. |
-| List of content types        | Keep your entries, then run `pnpm content-types:sync`. See below.                                     |
+When the command says "The update cannot start", it gives the reason:
 
-The list of your content types is `site/content-types.manifest.json`. It is
-yours: on a conflict, keep your entries. If you take the list of the starter
-instead, the next step removes your own content types without an error.
-`pnpm content-types:sync` writes six files from the list:
-`convex/lib/contentTypes/registry.generated.ts`,
-`convex/lib/pages/pageTypes.generated.ts`,
-`convex/lib/contentTypes/schemaArms.generated.ts`,
-`convex/lib/contentTypes/inputShapes.generated.ts`,
-`convex/lib/contentTypes/starterSelection.generated.ts` and
-`components/content-types/renderers.generated.ts`. Do not edit them or merge
-them by hand. Run `pnpm content-types:sync`, then
-`pnpm content-types:sync --check` and the checks in step 7. For every other
-engine path, prefer upstream.
+- There is no direct update: nobody tested the way from your version to the new one.
+  The page of the release says what to do.
+- A file of formulacms is missing or cannot be read: get it back from an earlier
+  commit. Then run the command again.
+- A file or folder is a link to another place: put the real file or folder there.
+  Then run the command again.
 
-5. Record fork applicability separately as `clean`, `compatible divergence`,
-   `manual integration`, or `blocked`. A customized fork can require manual
-   integration without changing an upstream update into an upgrade.
+Your site needs a repository of its own: the folder of your site is its top folder. The
+command says so when that is missing.
 
-6. Treat new presentation, Pages, media, and reference Block Types as
-   optional adoption. They never enter an existing fork automatically.
+To go back after the new version is online, see
+[Go back to the earlier code](put-online.md#go-back-to-the-earlier-code).
 
-7. Verify the upgraded fork; do not regenerate it:
+## Checks that you can run yourself
 
-```bash
-pnpm typecheck
-pnpm lint
-pnpm test:run
-pnpm blocks:sync --check
-pnpm check:tokens
-```
+`pnpm site:update` runs `pnpm typecheck`, `pnpm lint` and `pnpm test:update` in
+the copy. You can run them in your site at any time.
+
+`pnpm test:update` is the small list of tests that can find a mistake in your
+blocks, content types and functions. `pnpm test:run` runs all tests, which can
+take 10 minutes or more. The update runs all of them only when you changed or
+deleted a code file of formulacms outside `site/`.
 
 `pnpm test:run` proves that formulacms itself works in your site. Of your own
 blocks it checks only a few basic rules, for example that each one has an `aiHint`.
@@ -768,13 +695,14 @@ access:
 pnpm check:public:routing
 ```
 
-The optional `--hostname 127.0.0.1` mode is a version-scoped diagnostic for
-the loopback-origin behavior of the installed Next version; it is not a
-permanent assertion that every future Next version must fail that bind.
-See [Next.js #94745](https://github.com/vercel/next.js/issues/94745).
+It also starts `pnpm dev` on `http://127.0.0.1` and asks for pages in both
+languages.
 
-8. Open the site and the admin in a browser and look at them before you merge
-   the upgrade branch.
+The optional `--hostname 127.0.0.1` mode is a version-scoped diagnostic: it
+gives Next the IP address itself, which `pnpm dev` never does. It shows how the
+installed Next version acts then; it is not a permanent assertion that every
+future Next version must fail that bind.
+See [Next.js #94745](https://github.com/vercel/next.js/issues/94745).
 
 ## Development performance baseline
 
@@ -941,3 +869,61 @@ environment before restarting; setting it only in Convex does not repair Next.js
 
 After the paired value is loaded on both sides, the Inbox line disappears and a
 test message is accepted.
+
+## For maintainers: release and fork-transition policy
+
+### Definitions
+
+| Term                       | Meaning                                                                                                                                                                                |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Release**                | One immutable, annotated SemVer Git tag. It is the sole release identity. Package, engine, schema, and release-recipe versions are component versions, separate from release identity. |
+| **Update**                 | A compatible source-to-target transition that needs no data migration, mandatory configuration change, or administrator action.                                                        |
+| **Guided upgrade**         | A source-to-target transition that requires a data migration, mandatory configuration change, or administrator action.                                                                 |
+| **Breaking upgrade**       | A transition that removes or changes a supported contract, requires owner-code changes, or cannot support code-artifact rollback.                                                      |
+| **Unsupported transition** | A target release has not declared and tested a path from the named source release. Stop; do not infer compatibility from a code diff or schema number.                                 |
+| **Regeneration**           | Creation of a fresh starter artifact. It is never an update mechanism for an existing customer-owned fork.                                                                             |
+| **Migration**              | An ordered data or state change that a declared guided or breaking upgrade requires. A code-artifact rollback never implies data rollback.                                             |
+| **Fork applicability**     | The separate assessment of one owner fork: `clean`, `compatible divergence`, `manual integration`, or `blocked`. It does not change the upstream transition class.                     |
+
+Classify a source-to-target transition with the first matching rule:
+`unsupported` → `breaking upgrade` → `guided upgrade` → `update`. A declared
+path must be verified by release CI; tooling must not infer its class from a
+diff. Patch releases contain updates only, or declare the path unsupported;
+minor releases may contain updates or guided upgrades; major releases may contain breaking upgrades. Before 1.0.0,
+a minor release may also contain a breaking upgrade; its upgrade file then says
+what the backup must hold and how to go back. A release
+may declare no path from an older release. The checker then prints
+"Unsupported transition", and the release's upgrade file in `upgrades/` says
+what to do. The releases 0.2.0 to 0.6.0 support
+fresh installs only: `starter.transitions.json` declares each step to them
+`unsupported`. From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
+the major version. Per-hop transitions may be non-composable.
+
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11 and 0.6.0) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+The separate `starter.transitions.json` is the
+machine-readable authority for the update from one release to the next. Each
+entry names the exact source and target by annotated SemVer starter tag, and the
+source by its generated-tree digest. `pnpm site:update` reads it and starts only an
+update that is declared there. To read the answer for one pair without starting
+anything, run:
+
+```bash
+node --import tsx scripts/check-release-transition.ts \
+  --source-tag v0.1.0 \
+  --target-tag v0.1.1
+```
+
+An update keeps your own content types. See [Update your site](#update-your-site).
+
+### What is and is not shipped for existing forks
+
+| Surface                                                                    | Current contract                                                                                                                                 |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Fresh starter generation                                                   | Shipped for new projects. It creates a new artifact only.                                                                                        |
+| Engine fixes and compatible dependency changes                             | `pnpm site:update` brings them after the target release declares its transition. They are never silently applied.                                |
+| New presentation, Pages, media, and reference Block Types                  | New-install or optional adoption only. They do not enter existing forks automatically.                                                           |
+| Migrations and required administrator actions                              | Only part of a declared guided or breaking upgrade. Never run on deploy. A declared repeat-safe backfill may start by itself from a cron job or from a save, publish or purge after the deploy; its upgrade file names it. |
+| Owner code, dependencies, integrations, content, assets, and configuration | Owner-controlled. formulacms never silently replaces them.                                                                                       |
+| Release tags and exact transition manifests                                | Shipped for declared Community hops. The manual workflow rehearses a clean fork and records evidence; it never deploys or updates an owner fork. |
+| Updates without the owner, and pull requests for updates                  | Deferred. Unknown and skipped paths stop explicitly.                                                                                             |
+| Plugin/extension architecture and integration-aware automation             | Deferred. Valid framework divergence and owner integrations are preserved; the merge model remains under design.                                 |

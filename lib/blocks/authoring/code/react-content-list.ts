@@ -3,7 +3,7 @@ import type { ContentList, ContentListResult, LeftOut, Place } from "./check-typ
 import { classesOf, flat, hasPlace, hasWords, iconFont, listContents, lookOf, onlyLinks, plain, wordsIn, type PastedSvg } from "./content-list"
 import { drawing } from "./drawing"
 import { shortened, type ReactLost } from "./not-copied"
-import { blocked, decode, fold, hosts, isJsx, literals, transparent, unitless } from "./parse-tsx"
+import { blocked, decode, fold, hosts, isJsx, literals, transparent, unitless } from "./react-source"
 import { behaviourButton, clickName, closedAttrs, closedPart, finishParts, looseControl, removedPart, visibleText, type Flag } from "./parts"
 import { writeHtml } from "./react-html"
 import { besideUse, childrenOf, importsOf, isAssignment, isBinary, isComponent, isEmpty, isRead, isStep, isTag, nameOf as declaredName, openingOf, parsed, parsedUse, repeated, unused, usesOf, valuesAsked, type Component, type Tag } from "./react-use"
@@ -1030,7 +1030,7 @@ function read(code: string, use: string, base: number): ReactReading {
   }
 
   const part = drawnPart()
-  const tree = { roots: part ? draw([part.node], part.names, 1) : [], stylesheets: [], warnings: [] }
+  const tree = { roots: part ? draw([part.node], part.names, 1) : [], warnings: [] }
   const words = plain(tree.roots.map(wordsIn).join(" "))
   // Rows that each hide words of their own: named as one hidden part, or not at all when one of them shows, the answers would be lost.
   const first = new Map(closedWords.toReversed().map(one => [one.at, one.words]))

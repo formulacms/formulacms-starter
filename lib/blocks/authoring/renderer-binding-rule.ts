@@ -741,7 +741,7 @@ function analyzeRendererBindings(
       ),
     ]
   }
-  // Match the complete JSX subtree emitted by emitBlock. No alias inference:
+  // Match the complete JSX subtree of a link, as From code writes it. No alias inference:
   // each navigation expression has to be a direct read of the same pair.
   const navProps = ["href", "target", "rel", "download"]
   const propNames = (host: ts.JsxOpeningLikeElement) =>
@@ -984,7 +984,7 @@ function analyzeRendererBindings(
     }
     if (pairedContent(node.parent as ts.JsxElement, pattern, own, true)) return pattern
   }
-  // Every wrapper through the content section has the emitter's literal
+  // Every wrapper through the content section has one literal
   // shape. A JSX expression (including a guard) interrupts this chain.
   function inSection(child: ts.Node) {
     if (!ts.isJsxElement(child.parent)) return false
@@ -994,7 +994,7 @@ function analyzeRendererBindings(
       const tag = host.tagName.getText(file)
       const props = stringProp(host, "className") ? ["className"] : []
       if (tag === "nav" && stringProp(host, "aria-label") !== undefined) props.push("aria-label")
-      // From code keeps role="list" on a pasted list (emit.ts).
+      // A block made from a pasted section keeps role="list" of a list.
       if ((tag === "ul" || tag === "ol") && stringProp(host, "role") === "list") props.push("role")
       if (!holdsLinks(tag) || propNames(host) !== props.join(" ")) return false
       if (!ts.isJsxElement(root.parent)) break

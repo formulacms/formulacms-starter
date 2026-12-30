@@ -2,6 +2,25 @@
 
 Vercel serves the Next.js app and Convex runs the backend. Start from the folder where `pnpm dev` works on `http://localhost:3000`. Run every command in that folder, in one terminal window.
 
+**Is your site online already, and only this folder is new, for example on a second computer?** Then stop `pnpm dev` with Ctrl+C and do only this, in this order:
+
+1. Do steps 1 and 2 below.
+2. Connect this folder to the Convex project of your live site. Always do this, whatever `.env.local` says:
+
+   ```bash
+   pnpm exec convex dev --configure existing --once
+   ```
+
+   Choose the Convex project of your live site in the list. If you have only one project, Convex asks yes or no.
+
+   From now on, `pnpm dev` uses the development backend of that project. Your live site does not change.
+
+3. Do step 6 below, with the name of the Vercel project of your live site.
+4. Check that this folder uses the right backend. Run `pnpm exec convex dashboard --prod` and open the settings: they show the address of the production backend, `https://<name>.convex.cloud`. In Vercel, open the project of your live site and then "Environment Variables": `NEXT_PUBLIC_CONVEX_URL` for Production must have the same address. If it is different, do not run `pnpm site:prod`. Do point 2 again with the right project.
+5. Run `pnpm site:prod`.
+
+Do not repeat the other steps: step 3 makes a new backend, step 11 replaces the secrets of your live site, and step 12 is only for the first setup.
+
 ## What you need
 
 - A Vercel account and the Vercel CLI 64.6.0 or later: `pnpm i -g vercel`.

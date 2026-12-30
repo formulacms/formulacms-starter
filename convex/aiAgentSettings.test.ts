@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import { archiveBlockTypes } from "@/test-utils/archived-blocks"
+import { withoutOwnerBlocks } from "@/test-utils/block-profile"
 import { convexTestWithAuth as convexTest } from "../test-utils/convexAuthFixtures"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { api } from "./_generated/api"
@@ -161,9 +162,11 @@ describe("Page creator block menu", () => {
     const owner = identity(t, "admin-1")
     const menu = api.agents.contentWriter.pageCreatorOfferedBlockTypes
     // A2 walk J7: with Form off (the default), its block is never offered.
-    const moduleFree = INSTALLED_BLOCK_TYPES.filter((type) => !readBlockDefinition(type).requiresModule)
+    const ours = withoutOwnerBlocks(INSTALLED_BLOCK_TYPES)
+    const offered = async () => withoutOwnerBlocks((await owner.query(menu, {}))!)
+    const moduleFree = ours.filter((type) => !readBlockDefinition(type).requiresModule)
     expect(await owner.query(menu, {})).toEqual(pageCreatorBlockTypes([], {}))
-    expect(await owner.query(menu, {})).toEqual(moduleFree)
+    expect(await offered()).toEqual(moduleFree)
     await t.run(async (ctx) => {
       const state = (await ctx.db.query("cmsModuleState").first())!
       await ctx.db.patch("cmsModuleState", state._id, {
@@ -171,10 +174,11 @@ describe("Page creator block menu", () => {
         enabledModules: ["ai", "email", "inbox", "form"].map((moduleId) => ({ moduleId, configVersion: 1 })),
       })
     })
-    expect(await owner.query(menu, {})).toEqual(INSTALLED_BLOCK_TYPES)
+    expect(await offered()).toEqual(ours)
     const archived = INSTALLED_BLOCK_TYPES[0]!
     archiveBlockTypes(archived)
-    expect(await owner.query(menu, {})).toEqual(INSTALLED_BLOCK_TYPES.filter((type) => type !== archived))
+    expect(await owner.query(menu, {})).not.toContain(archived)
+    expect(await offered()).toEqual(ours.filter((type) => type !== archived))
     await t.run(async (ctx) => {
       const state = (await ctx.db.query("cmsModuleState").first())!
       await ctx.db.patch("cmsModuleState", state._id, {

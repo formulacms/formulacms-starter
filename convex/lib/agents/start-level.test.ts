@@ -20,6 +20,10 @@ async function blocksThatStartAtH4() {
       },
     }
   })
+  // A site keeps these blocks in site/, and vitest.setup.site.ts puts ours in their place. A reset keeps what that mock made first: make it again.
+  const ours = async (path: string) => (await import("@/test-utils/library-blocks")).libraryBlock(path)
+  vi.doMock("@/site/blocks/contact-form/descriptor", () => ours("convex/lib/blocks/contactForm.ts"))
+  vi.doMock("@/site/blocks/rich-text/descriptor", () => ours("convex/lib/blocks/richText.ts"))
   return { ...await import("../blocks/sample"), ...await import("./contentWriterContract") }
 }
 

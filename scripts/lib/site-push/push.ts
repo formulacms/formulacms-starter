@@ -136,6 +136,11 @@ export async function pushSite(options: PushOptions): Promise<PushRecord> {
     // and it must not cost the backups that the owner can go back to.
     await store.retainBackups(keep, [backupPath])
     const tables = await (options.readZip ?? readBackup)(backupPath)
+    // New code must not meet pages that are half moved to another language.
+    const [language] = tables.get("siteLanguageAuthority")?.values() ?? []
+    if (language?.activeTransitionId || language?.activeDefaultMigrationId) {
+      throw new SiteStoppedError("The change of the default language is not finished. Finish it in the admin under Languages, then run pnpm site:prod again. Nothing was put online.")
+    }
     assertBlocksInstalled("push", tables, codeBlocks(readManifestSync(root)))
     const removals = readRemovals(root)
     // Loaded here: the type check above names a broken block file better.
@@ -168,6 +173,7 @@ export async function pushSite(options: PushOptions): Promise<PushRecord> {
     const result = await store.append(record)
     saved = true
     print(`Your site is online: ${address || result.deploymentUrl}. This is the ${versionName(result)}.`)
+    if (records.some((row) => row.kind !== "backup" && row.steps.pages === "passed" && row.commitSha !== commitSha)) print("To go back to the previous code, run pnpm site:rollback.")
     return result
   } catch (error) {
     if (steps[active] !== "passed") steps[active] = "failed"

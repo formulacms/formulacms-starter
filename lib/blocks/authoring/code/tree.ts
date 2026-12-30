@@ -1,9 +1,9 @@
 import { ErrorCodes } from "parse5"
 
 export type Span = { start: number; end: number }
-export type Attribute = { name: string; value: string; range: Span; warning?: "not-yet-supported" }
+export type Attribute = { name: string; value: string; range: Span }
 export type TreeNode =
-  | { kind: "text"; value: string; range: Span; read?: { binding: Span; path: string[] } }
+  | { kind: "text"; value: string; range: Span }
   | { kind: "element"; tag: string; attrs: Attribute[]; children: TreeNode[];
       range: Span; implied: boolean; sourceSize?: { width: string; height: string }
       /** A button that acts on the page (toggle, menu, submit). It never becomes a link. */
@@ -29,10 +29,7 @@ export function imageSourceSize(src: string) {
 
 export type BlockTree = {
   roots: TreeNode[]
-  stylesheets: { css: string; range: Span; contentRange: Span }[]
   warnings: { code: string; range: Span }[]
-  /** JSX children left out of `roots` (expressions, components), apart from attribute diagnostics. */
-  dropped?: Span[]
 }
 
 // Static ancestors emitted around content, including standalone links.
@@ -54,14 +51,11 @@ export function isSyntaxError({ code }: { code: string }) {
     code === "stray-end-tag" || htmlErrors.has(code)
 }
 
-// Delete only parser-confirmed comments before JSX folding or HTML newline handling.
+// Delete only parser-confirmed comments, before the reader handles the lines of the text.
 // Parse at most twice, keeping an original source offset for each surviving character.
-export function parseWithoutComments(source: string, mode: "initial" | undefined,
-  parse: (source: string, mode?: "initial", comments?: Span[]) => BlockTree,
-): BlockTree {
-  if (mode) return parse(source, mode)
+export function parseWithoutComments(source: string, parse: (source: string, comments?: Span[]) => BlockTree): BlockTree {
   const comments: Span[] = []
-  const original = parse(source, mode, comments)
+  const original = parse(source, comments)
   if (!comments.length || original.warnings.some(isSyntaxError)) return original
 
   const removed = new Uint8Array(source.length)
@@ -79,7 +73,7 @@ export function parseWithoutComments(source: string, mode: "initial" | undefined
       const next = nodes[i + 1]
       const { end } = node.range
       node.range = toOriginalSpan(node.range)
-      // Keep contiguous JSX literals contiguous for textRuns.
+      // Text on both sides of a comment stays contiguous.
       if (node.kind === "text" && next?.kind === "text" && next.range.start === end)
         node.range.end = offsets[end]
       if (node.kind === "element") {
@@ -90,11 +84,6 @@ export function parseWithoutComments(source: string, mode: "initial" | undefined
   }
   visit(tree.roots)
   for (const warning of tree.warnings) warning.range = toOriginalSpan(warning.range)
-  tree.dropped = tree.dropped?.map(toOriginalSpan)
-  for (const sheet of tree.stylesheets) {
-    sheet.range = toOriginalSpan(sheet.range)
-    sheet.contentRange = toOriginalSpan(sheet.contentRange)
-  }
   return tree
 }
 

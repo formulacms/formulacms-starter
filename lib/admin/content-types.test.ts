@@ -129,8 +129,10 @@ describe("admin content-type message keys", () => {
     }
   )
 
-  test("a type with no reviewed copy gets no key", () => {
-    const labelled = new Set(labelledTypes.flatMap(([, types]) => types))
+  test("a type with no reviewed copy gets no key", async () => {
+    // The names of the site owner's own types are in the registry of the site, not in messages/admin.
+    const site = await vi.importActual("@/convex/lib/contentTypes/registry.generated")
+    const labelled = new Set([...labelledTypes.flatMap(([, types]) => types), ...Object.keys(site.siteContentTypeLabels ?? {})])
     const unlabelled = [
       "unknown",
       ...REGISTERED_CONTENT_TYPES.filter((type) => !labelled.has(type)),

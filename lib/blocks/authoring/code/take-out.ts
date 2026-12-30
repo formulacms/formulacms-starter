@@ -163,7 +163,7 @@ function pictureOf(tag: D.Element, classes: string, closed: boolean) {
 
 /**
  * The paste without what a block cannot hold: blanks stand in its place, so every line and place stays. AI, the comparison and
- * every later check read this one text. A tag that is empty after such a cut goes too, as `settle` does for the converter.
+ * every later check read this one text. A tag that is empty after such a cut goes too.
  * A map or a video becomes a picture in its place. A block has no script, so everything looks as the page does before any
  * click: a tag whose classes a script sets gets those of that moment, a part that a script shows later gets `hidden`, and a
  * tag that is selected or pressed at the start gets the classes for that look.

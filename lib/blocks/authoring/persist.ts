@@ -1,6 +1,6 @@
 import { blockPaths, assertBlockNotArchived, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
 import { readListSource, SITE_BLOCK_MANIFEST } from "../../site/list-source"
-import { FieldChangeRefusedError, REMOVED_FIELDS_PATH, removedPaths, withRemovals } from "../../site/removed-fields"
+import { FieldChangeRefusedError, REMOVED_FIELDS_PATH, removedNotice, removedPaths, withRemovals } from "../../site/removed-fields"
 import { siteCss } from "../../site/generated-outputs"
 import { RECORD_PATH, readRecord, serializeRecord, withDeletedItem } from "../../site/record"
 import { readPlace } from "../../place"
@@ -47,7 +47,7 @@ import {
   type CanonicalizedClass,
 } from "./canonicalize"
 import { blockTypeToCurrentAdmissionSpec, blockTypeToCurrentSpecs } from "./despec"
-import { aiRendererResult, fromCodeCannotAdapt, fromCodeRendererFailure } from "./renderer-expression-rule"
+import { aiRendererResult, fromCodeCannotAdapt } from "./renderer-expression-rule"
 import { isPageType, type PageType } from "@/convex/lib/pages/types"
 import {
   archivedBlockTypes,
@@ -124,7 +124,7 @@ export type PersistedBlock = {
 
 export type RenamedBlock = PersistedBlock
 
-export type UpdatedBlock = PersistedBlock & { unrenderedFields: string[] }
+export type UpdatedBlock = PersistedBlock & { unrenderedFields: string[]; removed?: string }
 export type UpdatedBlockRenderer = PersistedBlock
 
 export type DeletedBlock = {
@@ -346,23 +346,19 @@ function assertRendererBodyIsSafe(
   }
 }
 
-/** Which rules the body of a pasted section must keep up to the write: those of the converter, or those for
- * the code of an AI answer. Server-set only, never client input. */
-export type BodyRules = "converter" | "ai"
+/** The rules that the body must keep up to the write: those for the code of an AI answer. Server-set only, never client input. */
+export type BodyRules = "ai"
 
-// From code output is refused with the converter's own sentence; the
+// Such a body is refused with the sentence of From code; the
 // technical reason stays in the error cause.
 function assertFromCodeRendererBody(
   body: string | undefined,
-  spec: BlockSpec,
-  rules: BodyRules
+  spec: BlockSpec
 ): asserts body is string {
   const failure =
     body === undefined
       ? "the body is missing"
-      : rules === "ai"
-        ? aiRendererResult(body, spec.primary.fields).refused.map(({ code, what }) => `${code}: ${what}`).join("; ")
-        : fromCodeRendererFailure(body, spec.primary.fields)
+      : aiRendererResult(body, spec.primary.fields).refused.map(({ code, what }) => `${code}: ${what}`).join("; ")
   if (failure) throw new Error(fromCodeCannotAdapt, { cause: failure })
 }
 
@@ -1861,7 +1857,7 @@ async function checkNewBlock(
           spacingRemStep: await siteSpacingRemStep(root),
         })
   const rendererBody = canonical?.body
-  if (options.bodyRules) assertFromCodeRendererBody(rendererBody, spec, options.bodyRules)
+  if (options.bodyRules) assertFromCodeRendererBody(rendererBody, spec)
   if (rendererBody !== undefined) {
     assertRendererBodyIsSafe(rendererBody, spec, true)
   }
@@ -1877,8 +1873,7 @@ async function checkNewBlock(
     spec, scaffold.rendererSource, scaffold.rendererPath
   )
   // An AI answer was already tidied before it was shown: its body must be written as it came in.
-  if (options.bodyRules)
-    assertFromCodeBodyKept(scaffold.rendererSource, options.bodyRules === "ai" ? options.rendererBody! : rendererBody!)
+  if (options.bodyRules) assertFromCodeBodyKept(scaffold.rendererSource, options.rendererBody!)
   return { spec, scaffold, rendererBody, canonicalized: [...(canonical?.changes ?? [])] }
 }
 
@@ -2296,6 +2291,7 @@ export async function updateBlockType(
           ...(writesRemovals ? [REMOVED_FIELDS_PATH] : []),
         ],
         unrenderedFields,
+        ...(writesRemovals ? { removed: removedNotice(blockType, removed) } : {}),
       }
     }
   )

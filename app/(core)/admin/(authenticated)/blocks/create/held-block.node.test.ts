@@ -14,12 +14,10 @@ import PreviewPage from "@/app/(sim)/block-sim/from-code/[nonce]/page"
 import { aiBlockFrom, aiBlockWithoutPaste, type AiAnswer } from "@/lib/blocks/authoring/code/answer-block"
 import { cellsLimit, compareBlock } from "@/lib/blocks/authoring/code/compare-block"
 import { readContentList } from "@/lib/blocks/authoring/code/content-list"
-import { generateFromCode } from "@/lib/blocks/authoring/code/server"
 import { siteStyles } from "@/lib/blocks/authoring/code/site-styles"
 import { createBlockRecoverably } from "@/lib/blocks/authoring/create"
 import { loadCurrentBlockDefinition } from "@/lib/blocks/authoring/despec"
 import { readManifest } from "@/lib/blocks/authoring/registration"
-import { fromCodeRendererFailure } from "@/lib/blocks/authoring/renderer-expression-rule"
 import { specToPrimitive, type FieldSpec } from "@/lib/blocks/authoring/scaffold"
 import { recoverBlockChange } from "@/lib/blocks/authoring/write-lock"
 import { applyClassOperationBatch, hashTweakSource } from "@/lib/blocks/visual-tweak/class-operations"
@@ -38,10 +36,6 @@ vi.mock("next-intl/server", () => ({
 vi.mock("@/lib/owner-server", () => ({ requireInstallationOwner: mocks.owner }))
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidate }))
 vi.mock("../gate", () => ({ runBlockGate: mocks.gate }))
-vi.mock("@/lib/blocks/authoring/code/server", async importOriginal => {
-  const actual = await importOriginal<typeof import("@/lib/blocks/authoring/code/server")>()
-  return { ...actual, generateFromCode: vi.fn(actual.generateFromCode) }
-})
 vi.mock("@/lib/blocks/authoring/create", async importOriginal => {
   const actual = await importOriginal<typeof import("@/lib/blocks/authoring/create")>()
   return { ...actual, createBlockRecoverably: vi.fn(actual.createBlockRecoverably) }
@@ -160,7 +154,6 @@ test("saves exactly the held block, and then its file is gone", async () => {
   expect(held.body).toContain("min-h-40")
   expect(json(held.spec.preview)).toMatchObject({ primary: { copy: doc(
     { type: "text", text: "Read " }, { type: "text", text: "our story", marks: [{ type: "link", attrs: { href: "" } }] }, { type: "text", text: " today." }) } })
-  expect(fromCodeRendererFailure(held.body, held.spec.primary.fields)).toBeTruthy()
 
   expect(await createHeldBlockAction(id)).toMatchObject({ type: "crew", label: "Crew", canonicalized: [], unrenderedFields: [] })
   const { renderer, css } = written("crew")
@@ -175,7 +168,6 @@ test("saves exactly the held block, and then its file is gone", async () => {
   expect(held.spec.coverage).toMatchObject([{ path: "primary.link1", unnamed: ["primary.link1"] }])
 
   expect(createBlockRecoverably).toHaveBeenCalledExactlyOnceWith(held.spec, expect.objectContaining({ bodyRules: "ai" }))
-  expect(generateFromCode).not.toHaveBeenCalled()
   expect(mocks.gate).toHaveBeenCalledOnce()
   expect(mocks.revalidate).toHaveBeenCalledWith("/admin/blocks/crew")
   expect(existsSync(heldFile(id))).toBe(false)
@@ -323,13 +315,12 @@ test("refuses a held body that the tidy step of Save would still change", async 
   expect(files()).toEqual(before)
 })
 
-test("Save applies the rules that the server names: those for AI code, or those of the converter", async () => {
+test("Save refuses a body outside the rules for AI code, and writes nothing", async () => {
   const { spec, body } = heldAnswer(await hold("Our crew"))!, before = files()
-  const save = (rendererBody: string, bodyRules: "ai" | "converter") => createBlockRecoverably(spec, { rendererBody, bodyRules })
-  await expect(save(body, "converter")).rejects.toThrow(en.blocks.create.code.cannotAdapt)
-  await expect(save(body.replace("</section>", "<b>{String(process.env.HOME)}</b></section>"), "ai")).rejects.toThrow(en.blocks.create.code.cannotAdapt)
+  const save = (rendererBody: string) => createBlockRecoverably(spec, { rendererBody, bodyRules: "ai" })
+  await expect(save(body.replace("</section>", "<b>{String(process.env.HOME)}</b></section>"))).rejects.toThrow(en.blocks.create.code.cannotAdapt)
   expect(files()).toEqual(before)
-  await expect(save(body, "ai")).resolves.toMatchObject({ type: "crew" })
+  await expect(save(body)).resolves.toMatchObject({ type: "crew" })
 })
 
 // Real case: the backend goes away between Preview and Create.

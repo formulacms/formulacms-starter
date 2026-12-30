@@ -553,6 +553,11 @@ describe("local tool spawn sites", () => {
     const otherSites = [
       "lib/blocks/authoring/gate.ts",
       "lib/site/git-history.ts",
+      "lib/site/update-command.ts",
+      "lib/site/update-look.ts",
+      "lib/site/update-sites.testFixtures.ts",
+      "lib/site/check-update.ts",
+      "lib/site/write-update.ts",
       "lib/site/real-runners.ts",
       "lib/site/shipped-hash.ts",
       "scripts/lib/empirical-runner.ts",

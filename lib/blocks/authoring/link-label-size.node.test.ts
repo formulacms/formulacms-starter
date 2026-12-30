@@ -4,11 +4,11 @@ import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { afterEach, expect, it } from "vitest"
 import { tweakTargetsForSource } from "@/app/(sim)/block-sim/[type]/tweak-target"
+import { convertedBlock } from "@/test-utils/converted-blocks"
 import { duplicateSaved, renderer, saveBlock } from "@/test-utils/link-blocks"
 import { blockPaths } from "../../site/paths"
 import { applyClassOperationFileBatch } from "../visual-tweak/class-operation-files"
 import { hashTweakSource, type ClassTweakOperation } from "../visual-tweak/class-operations"
-import { generateFromCode } from "./code/server"
 import { loadCurrentBlockDefinition } from "./despec"
 import { readBlockModelSourceRevision } from "./model-source-revision"
 import { readManifest } from "./registration"
@@ -16,13 +16,6 @@ import { validateRendererBindings } from "./renderer-binding-rule"
 import { readStoredBlockSpec, updateBlockModel } from "./service"
 
 // Price cards of a real form: each card has a name, a price and a link; one more link stands below the cards.
-const card = (name: string, price: string) => `<li class="rounded-lg border p-6"><h3 class="text-lg font-semibold">${name}</h3>
-<p class="mt-2 text-sm">${price}</p>
-<a class="mt-6 inline-block rounded-md px-4 py-2" href="#">Choose a plan</a></li>`
-const paste = `<section class="py-12"><h2 class="text-3xl font-bold">Plans for every team</h2>
-<ul class="mt-8 grid gap-6">${[card("Starter", "12 a month"), card("Team", "29 a month"), card("Company", "79 a month")].join("\n")}</ul>
-<a class="mt-8 inline-block underline" href="#">Compare all plans</a></section>`
-
 let root = ""
 afterEach(async () => { if (root) await rm(root, { recursive: true, force: true }); root = "" })
 
@@ -37,7 +30,7 @@ it.each([
   // The editor takes its classes away and leaves an empty className.
   ["a larger font that is saved, undone and saved again", 'fieldPath="primary.link1Label"', true],
 ])("%s: a field change, Duplicate and the block check accept it", async (_case, label, undone) => {
-  const { spec, rendererBody } = await generateFromCode(paste, "html", "Price cards", "as-pasted")
+  const { spec, body: rendererBody } = convertedBlock("prices")
   // No address in the sample, as in every pasted section.
   expect(JSON.stringify(spec.preview)).not.toMatch(/"type":"(?:external|internal)"/)
   root = await saveBlock(spec, rendererBody)
@@ -84,7 +77,7 @@ it.each([
 }, 60_000)
 
 it("refuses every other class on the words of a link", async () => {
-  const { spec, rendererBody } = await generateFromCode(paste, "html", "Price cards", "as-pasted")
+  const { spec, body: rendererBody } = convertedBlock("prices")
   const validate = (attribute: string) => renderer(spec, rendererBody, text =>
     text.replace('fieldPath="primary.link1Label"', `$& ${attribute}`)).validate()
   expect(validate('className="lg:[&&&]:text-[24px]"')).toEqual([])

@@ -1,9 +1,5 @@
-// The one way in for a paste (react-paste.ts), the old converter and the reader of HTML
-// all ask this one function, so they can never disagree about a paste.
-
-/** The refusal of the old converter for a React paste: it converts HTML only. */
-export const REACT_PASTE_REFUSAL = { status: "refused", reason: "react", key: "code.reactNotSupported" } as const
-export type ReactPasteRefusal = typeof REACT_PASTE_REFUSAL
+// The one way in for a paste (react-paste.ts) and the reader of HTML ask this one function, so they can never disagree
+// about a paste.
 
 const voids = new Set("area base br col embed hr img input link meta source track wbr".split(" "))
 const tagName = /[A-Za-z][^\s/>]*/y

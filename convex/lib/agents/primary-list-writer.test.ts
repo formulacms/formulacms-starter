@@ -3,6 +3,7 @@ import { v } from "convex/values"
 import { validate } from "convex-helpers/validators"
 import { installedBlockDefs, installedBlockValidator, blockDefs, activeBlockTypes, readInstalledBlockDefinition, INSTALLED_BLOCK_TYPES, type InstalledBlockType, type Primitive } from "../blocks"
 import { fixtureFormType as FORM, fixtureHeroType as HERO, fixtureOfferType as OFFER, fixtureProseType as PROSE } from "@/test-utils/fixture-blocks"
+import { withoutOwnerBlocks } from "@/test-utils/block-profile"
 import { blockFieldGaps, blockOutputShape } from "../blocks/requiredFields"
 import { writeUnitResult } from "../../cms/aiJobs"
 import { button } from "../blocks/fields"
@@ -552,10 +553,11 @@ describe("Page creator offers only blocks its writer can complete", () => {
   })
 
   test("every installed type is offered; archived ones are not", () => {
-    expect(pageCreatorBlockTypes([], { form: true })).toEqual(INSTALLED_BLOCK_TYPES)
+    const ours = withoutOwnerBlocks(INSTALLED_BLOCK_TYPES)
+    expect(withoutOwnerBlocks(pageCreatorBlockTypes([], { form: true }))).toEqual(ours)
     expect(pageCreatorBlockTypes([], { form: true })).toEqual(expect.arrayContaining([HERO, PROSE]))
     expect(pageCreatorBlockTypes([HERO], { form: true })).not.toContain(HERO)
-    expect(pageCreatorBlockTypes([HERO], { form: true })).toEqual(INSTALLED_BLOCK_TYPES.filter((type) => type !== HERO))
+    expect(withoutOwnerBlocks(pageCreatorBlockTypes([HERO], { form: true }))).toEqual(ours.filter((type) => type !== HERO))
   })
 
   // F2: the synthetic answer passes the assembler's validator step for every

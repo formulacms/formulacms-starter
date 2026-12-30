@@ -17,8 +17,6 @@ import {
 } from "@/lib/blocks/authoring/design-width"
 import { runBlockGate } from "../gate"
 import { BLOCK_INPUT_CAPS } from "@/lib/blocks/authoring/contracts"
-import { isReactPaste, REACT_PASTE_REFUSAL, type ReactPasteRefusal } from "@/lib/blocks/authoring/code/is-react-paste"
-import { exceedsServerActionBody } from "@/lib/server-action-body-limit"
 
 // Deferred on purpose (see the note in ../actions.ts): dev-only authoring code
 // stays in a lazy chunk behind the gate. No `turbopackIgnore` — it would leave
@@ -109,19 +107,6 @@ export async function persistGeneratedBlock(
   })
 }
 
-export async function createBlockFromCodeAction(...input: [code: string, name: string]) {
-  return saveBlock<ReactPasteRefusal>(async () => {
-    const [code, name] = input
-    if (input.length !== 2 || typeof code !== "string" || typeof name !== "string") throw new Error("Invalid block input.")
-    // From code converts HTML only; an oversized paste keeps the size refusal.
-    if (!exceedsServerActionBody([code]) && isReactPaste(code)) return REACT_PASTE_REFUSAL
-    const { generateFromCode } = await import("@/lib/blocks/authoring/code/server")
-    const paste = [code, name.trim(), "as-pasted"] as const
-    const generated = await generateFromCode(code, "html", paste[1], paste[2])
-    return { ...generated, design: null, paste }
-  })
-}
-
 /** Saves the block that the server holds and the preview shows. The browser sends its id only.
  * Every refusal is an answer: a call that throws was broken on its way, and its text is not for the site owner. */
 export async function createHeldBlockAction(...input: [id: string]): Promise<PersistedBlock | AdmissionRefusal | BlockNameRefusal | HeldBlockRefusal> {
@@ -164,12 +149,11 @@ async function saveHeldBlock(...input: [id: string]) {
  * `own`: the product refuses, with its sentence. `failed`: the reason is in the log of the server. */
 type HeldBlockRefusal = { status: "refused"; reason: "held" | "failed" } | { status: "refused"; reason: "own"; message: string }
 
-async function saveBlock<Refusal extends ReactPasteRefusal | HeldBlockRefusal = never>(prepare: () => Promise<{
+async function saveBlock<Refusal extends HeldBlockRefusal = never>(prepare: () => Promise<{
   spec: BlockSpec
   rendererBody?: string | null
   styleSource?: string
   design: ReturnType<typeof readSourceReference>
-  paste?: readonly string[]
   held?: string
 } | Refusal>): Promise<PersistedBlock | AdmissionRefusal | BlockNameRefusal | Refusal> {
   await requireAuth("Sign in to create blocks.")
@@ -184,7 +168,7 @@ async function saveBlock<Refusal extends ReactPasteRefusal | HeldBlockRefusal = 
     const prepared = await prepare()
     // Refused before persistence: nothing is written.
     if ("status" in prepared) return prepared
-    const { spec, rendererBody, styleSource, design, paste, held } = prepared
+    const { spec, rendererBody, styleSource, design, held } = prepared
     const [{ createBlockRecoverably }, { persistBlockReference }] = await Promise.all([
       loadRecoverableBlockCreation(), loadBlockReferences(),
     ])
@@ -194,8 +178,8 @@ async function saveBlock<Refusal extends ReactPasteRefusal | HeldBlockRefusal = 
           fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type })),
         rendererBody: rendererBody ?? undefined,
         styleSource,
-        // Only the server names the rules: a paste that it converted, or an answer that it holds.
-        ...(held ? { bodyRules: "ai" as const } : paste ? { bodyRules: "converter" as const } : {}),
+        // Only the server names the rules: those of an answer that it holds.
+        ...(held ? { bodyRules: "ai" as const } : {}),
         finalizers: [
           {
             async run() {
@@ -241,7 +225,6 @@ async function saveBlock<Refusal extends ReactPasteRefusal | HeldBlockRefusal = 
       revalidatePath(`/block-references/${result.type}`)
     }
 
-    if (paste) await clearMatchingPreview(paste)
     if (held) await clearHeldAnswer(held)
     return result
   })
@@ -253,23 +236,5 @@ async function clearHeldAnswer(id: string) {
     dropAnswer(id)
   } catch {
     // The block is saved. The file goes with a later answer, once it is an hour old.
-  }
-}
-
-// Scratch exposes nonce-based deletion only. Recover the nonce from its header,
-// then let scratch validate the file and check ownership before removing it.
-async function clearMatchingPreview(paste: readonly string[]) {
-  try {
-    const [{ readFileSync }, { rootFile }, { current, clearPreview }] = await Promise.all([
-      import("node:fs"), import("@/lib/blocks/authoring/paths"),
-      import("@/app/(sim)/block-sim/from-code/scratch"),
-    ])
-    const path = rootFile(process.cwd(), "app/(sim)/block-sim/from-code/preview.jsx")
-    const header = readFileSync(path, "utf8").split("\n", 1)[0].slice(3)
-    const [nonce] = JSON.parse(Buffer.from(header, "base64url").toString())
-    const saved = current(nonce)
-    if (saved && saved.input.every((value, i) => value === paste[i])) clearPreview(nonce)
-  } catch {
-    // Missing or unavailable scratch must never turn a committed write into a retry.
   }
 }

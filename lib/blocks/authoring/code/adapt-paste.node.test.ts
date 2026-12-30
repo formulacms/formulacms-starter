@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import type { FieldSpec } from "../scaffold"
-import { aiRendererResult, fromCodeRendererFailure } from "../renderer-expression-rule"
+import { aiRendererResult } from "../renderer-expression-rule"
 import { adaptationFaults, adaptPaste, finalBlock } from "./adapt-paste"
 import type { ContentList } from "./check-types"
 import { compareBlock } from "./compare-block"
@@ -152,7 +152,7 @@ describe("the final text of an AI block", () => {
     expect(compareBlock(listOf(paste), { fields, sample, body: two.replace("mt-4", "") }).faults).toMatchObject([{ check: "class-lost", expected: "mt-4" }])
   })
 
-  it("a link that was a button stands alone: the button of the converter beside it is refused, and stays in the code of the converter", () => {
+  it("a link that was a button stands alone: the button that the converter wrote beside it is refused in an answer, and stays in a saved block", () => {
     const attrs = "blockLinkAttrs(primary.link1, ctx)"
     const label = text("link1Label", "", "span")
     const only = (classes: string) => `<section className="p-4${classes}><a className="mt-auto rounded" href={${attrs}?.href ?? (ctx.previewLinklessButtons ? "#" : void 0)} ${["target", "rel", "download"].map(key => `${key}={${attrs}?.${key}}`).join(" ")}>${label}</a></section>`
@@ -162,8 +162,7 @@ describe("the final text of an AI block", () => {
     const body = double.replace("p-4", "p-4 contain-paint")
     expect(finished(card, only('"')).body).toBe(only(' contain-paint"'))
     expect(finish(card, double)).toEqual({ ok: false, body, faults: [], refused: [{ code: "form", what: "a link, or else a <button>: only the link may stand there", offset: body.indexOf("{blockLinkAttrs") }] })
-    expect(fromCodeRendererFailure(body, fields)).toBeUndefined()
-    // The rule for Save reads code of any writer.
+    // The rule for Save goes on taking a block that the converter wrote.
     expect(aiRendererResult(body, fields, true)).toEqual({ refused: [] })
   })
 

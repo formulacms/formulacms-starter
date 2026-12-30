@@ -18,6 +18,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises"
 import { createServer } from "node:net"
@@ -34,6 +35,10 @@ assert(
       ["localhost", "127.0.0.1"].includes(args[1])),
   "Usage: node scripts/check-public-routing-production.mjs [--hostname localhost|127.0.0.1]"
 )
+//
+// Last, `pnpm dev` starts on http://127.0.0.1 through its own start script. That
+// is the address of the copy that `pnpm site:update` opens.
+//
 // localhost is intentional. With Next 16.4.6, --hostname 127.0.0.1 makes
 // NextURL's localhost-normalized rewrite differ from the router's origin.
 // https://github.com/vercel/next.js/issues/94745
@@ -61,9 +66,9 @@ const SITES = [
   { defaultLocale: "fr", enabledLocales: ["fr", "en"], disabled: "es" },
 ]
 
-function start(commandArgs, extraEnv = {}) {
+function start(commandArgs, extraEnv = {}, program = [next]) {
   output = ""
-  child = spawn(process.execPath, [next, ...commandArgs], {
+  child = spawn(process.execPath, [...program, ...commandArgs], {
     cwd: fixture,
     env: { ...env, ...extraEnv },
     stdio: ["ignore", "pipe", "pipe"],
@@ -100,18 +105,19 @@ function request(url, init = {}) {
   })
 }
 
-async function checkSite(site) {
+async function freePort(host) {
   const socket = createServer()
-  socket.listen(0, hostname)
+  socket.listen(0, host)
   await once(socket, "listening")
   const { port } = socket.address()
   await new Promise((resolve, reject) =>
     socket.close((error) => (error ? reject(error) : resolve()))
   )
-  start(["start", "--hostname", hostname, "--port", String(port)], {
-    ROUTING_FIXTURE_SITE: JSON.stringify(site),
-  })
-  const origin = `http://${hostname}:${port}`
+  return port
+}
+
+/** The first answer of a page. A page of `next dev` can need some seconds. */
+async function firstAnswer(url) {
   for (let attempt = 0; ; attempt++) {
     controller.signal.throwIfAborted()
     assert.equal(
@@ -120,13 +126,49 @@ async function checkSite(site) {
       `Next stopped before readiness: ${output}`
     )
     try {
-      await (await request(`${origin}/`)).text()
-      break
+      const response = await request(url)
+      return { status: response.status, body: await response.text() }
     } catch (error) {
       if (attempt >= 100) throw error
       await delay(100, undefined, { signal: controller.signal })
     }
   }
+}
+
+async function checkDevelopmentOnAddress(site) {
+  const origin = `http://127.0.0.1:${await freePort("127.0.0.1")}`
+  await symlink("../node_modules", join(fixture, "node_modules"), "junction")
+  start(
+    [join(root, "scripts/start-next-dev.ts")],
+    {
+      NEXT_PUBLIC_SITE_URL: origin,
+      ROUTING_FIXTURE_SITE: JSON.stringify(site),
+      TSX_TSCONFIG_PATH: join(root, "tsconfig.json"),
+    },
+    ["--import", "tsx"]
+  )
+  const results = []
+  for (const path of ["/", "/contact", "/fr", "/fr/contact"]) {
+    const { status, body } = await firstAnswer(origin + path)
+    // A redirect here is the page that sends the visitor to itself without end.
+    assert.equal(status, 200, `pnpm dev on ${origin}, ${path}: ${status}`)
+    const [locale, page] = path.startsWith("/fr") ? ["fr", path.slice(4)] : ["en", path.slice(1)]
+    assert(
+      body.replace(/<!--[\s\S]*?-->/g, "").includes(`<main>${locale}:${page || "home"}</main>`),
+      `pnpm dev on ${origin}, ${path}: wrong rendered page`
+    )
+    results.push({ path, status })
+  }
+  return results
+}
+
+async function checkSite(site) {
+  const port = await freePort(hostname)
+  start(["start", "--hostname", hostname, "--port", String(port)], {
+    ROUTING_FIXTURE_SITE: JSON.stringify(site),
+  })
+  const origin = `http://${hostname}:${port}`
+  await firstAnswer(`${origin}/`)
 
   const label = `default ${site.defaultLocale}`
   const stripComments = (body) => body.replace(/<!--[\s\S]*?-->/g, "")
@@ -280,9 +322,11 @@ export default {
   for (const name of [
     "proxy.ts",
     "config/block-simulator.ts",
+    "config/site-modes.ts",
     "lib/navigation/safe-href.ts",
     "lib/pages/home-aliases.ts",
     "lib/i18n/config.ts",
+    "lib/site-mode.ts",
   ]) {
     await mkdir(dirname(join(fixture, name)), { recursive: true })
     await copyFile(join(root, name), join(fixture, name))
@@ -299,8 +343,9 @@ export default {
     results.push({ site, checks: await checkSite(site) })
     await stop()
   }
+  const development = await checkDevelopmentOnAddress(SITES[0])
   console.log(
-    JSON.stringify({ hostname, nextVersion, proxySha256, results }, null, 2)
+    JSON.stringify({ hostname, nextVersion, proxySha256, results, development }, null, 2)
   )
 } finally {
   clearTimeout(deadline)

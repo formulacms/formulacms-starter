@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest"
 import {
   devServerArguments,
+  devServerNodeOptions,
   resolveDevBundler,
   resolveDevServerOrigin,
 } from "./dev-server-origin"
@@ -38,6 +39,33 @@ describe("development server origin", () => {
       origin: "http://localhost:3000",
       port: 3000,
     })
+  })
+})
+
+// Real case: an owner has http://127.0.0.1:3000 as the site address, or looks
+// at the copy that `pnpm site:update` opens. The real Next start is in
+// `pnpm check:public:routing`.
+describe("a site address that is a number", () => {
+  test("127.0.0.1: Next listens on localhost, sorted ipv4first, and the address stays", () => {
+    const config = resolveDevServerOrigin({ NEXT_PUBLIC_SITE_URL: "http://127.0.0.1:3100" })
+    expect(config.origin).toBe("http://127.0.0.1:3100")
+    expect(devServerArguments(config, "turbopack").slice(2)).toEqual(["--hostname", "localhost", "--port", "3100"])
+    expect(devServerNodeOptions(config)).toBe("--dns-result-order=ipv4first")
+    expect(devServerNodeOptions(config, "--max-old-space-size=4096")).toBe("--max-old-space-size=4096 --dns-result-order=ipv4first")
+  })
+
+  test("[::1] is no address of pnpm dev: it leaves the default", () => {
+    const config = resolveDevServerOrigin({ NEXT_PUBLIC_SITE_URL: "http://[::1]:3100" })
+    expect(config.origin).toBe("http://localhost:3000")
+    expect(devServerNodeOptions(config)).toBeUndefined()
+  })
+
+  test("localhost, or no address, leaves the order of the computer", () => {
+    for (const address of ["http://localhost:3001", undefined]) {
+      const config = resolveDevServerOrigin({ NEXT_PUBLIC_SITE_URL: address })
+      expect(devServerNodeOptions(config)).toBeUndefined()
+      expect(devServerNodeOptions(config, "--inspect")).toBe("--inspect")
+    }
   })
 })
 

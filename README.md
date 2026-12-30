@@ -130,19 +130,15 @@ With Claude Code or Codex, you need no key: do step 1, then choose Claude Code o
 
 Only the Block creator's key goes in `.env.local`; the Convex key, `RESEND_API_KEY` and the `EMAIL_SMTP_*` values never do.
 
-## Releases and upgrades
+## Update your site
 
-A published formulacms release is identified only by its immutable, annotated SemVer Git tag. Package, engine, schema and release-recipe versions are component versions, separate from release identity.
+Run `pnpm dev` in the folder of your site and leave it running. Then run `pnpm site:update` in a second terminal. The command makes a copy of your site, puts the new version of formulacms into the copy and checks it. You look at your own pages in the copy, then you accept or not. Your site changes only after a yes from you, and the files in your `site/` folder are not replaced. When your changes and ours conflict, you choose. Then put the site online with `pnpm site:prod`. The steps are in [Update your site](./docs/starter/operations.md#update-your-site).
 
-formulacms is before version 1.0. Until then, any release, for example 0.3.0 to 0.3.1 or 0.3 to 0.4, may bring breaking changes and may have no upgrade path. When a release has no upgrade path, start a fresh site with it. The release notes and `starter.transitions.json` say whether you can upgrade to a release. From 1.0 on, a breaking change or a release without an upgrade path comes only with a new major version.
+0.6.0 is the first version that can be updated. A site that was made with 0.5.11 or earlier cannot be updated: start a new site to have 0.6.0.
 
-This starter becomes your own fork. Regeneration creates a fresh starter for a new project; it never updates or overwrites an existing fork. To adopt a compatible release, use the [manual fork-upgrade playbook](./docs/starter/operations.md#fork-upgrade-playbook) and review every change in your own upgrade branch. Read the upgrade file for your version, if the release declares one, before any `git pull` or merge of a release, for example `git show <new-tag>:upgrades/<your-tag>-to-<new-tag>.md`. The releases 0.2.0 to 0.5.11 cannot update an older site: each one is for new sites only. Before you merge, validate the exact declared pair in `starter.transitions.json`:
+formulacms is before version 1.0. Until then, a release may bring breaking changes and may have no update from your version. The command then says so. From 1.0 on, a breaking change or a release without an update comes only with a new major version.
 
-```bash
-node --import tsx scripts/check-release-transition.ts \
-  --source-tag <source-tag> \
-  --target-tag <target-tag>
-```
+This starter becomes your own fork. Regeneration creates a fresh starter for a new project; it never updates or overwrites an existing fork.
 
 ## Page limit
 
@@ -178,7 +174,7 @@ If you forget your password, or wrong guesses lock your account, run `pnpm owner
 
 ## Development
 
-The main commands are `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm test:run`, `pnpm blocks:sync --check`, `pnpm check:tokens`, `pnpm check:public:images` and `pnpm check:preflight`. `pnpm test:run` proves that formulacms itself works in your site. Of your own blocks it checks only a few basic rules, for example that each one has an `aiHint`. Check your blocks, parts and words with `pnpm typecheck`, `pnpm lint` and `pnpm build`, and look at the site. `pnpm lint` also shows warnings in the code of formulacms: look at the errors, and at the files in `site/`. `pnpm dev` runs one Convex watcher and starts Next.js after Convex is ready. `pnpm dev:dashboard` opens the Convex dashboard.
+The main commands are `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm test:run`, `pnpm blocks:sync --check`, `pnpm check:tokens`, `pnpm check:public:images` and `pnpm check:preflight`. `pnpm test:update` runs the small list of tests that finds mistakes in your blocks, content types and functions; `pnpm site:update` runs it too. `pnpm test:run` proves that formulacms itself works in your site. Of your own blocks it checks only a few basic rules, for example that each one has an `aiHint`. Check your blocks, parts and words with `pnpm typecheck`, `pnpm lint` and `pnpm build`, and look at the site. `pnpm lint` also shows warnings in the code of formulacms: look at the errors, and at the files in `site/`. `pnpm dev` runs one Convex watcher and starts Next.js after Convex is ready. `pnpm dev:dashboard` opens the Convex dashboard.
 
 Three commands work on your live site: `pnpm site:prod` deploys your code, `pnpm site:rollback` brings the earlier code back and keeps today's content, and `pnpm site:restore` brings back the code and the content of an earlier version. See [`docs/starter/put-online.md`](docs/starter/put-online.md).
 

@@ -34,6 +34,50 @@ export type CreationReceipt = {
   postCreateBaselineDigest: string
 }
 
+const EXCLUDED_EXACT = new Set([
+  ".git",
+  ".next",
+  ".turbo",
+  ".vercel",
+  ".fallow",
+  ".codex",
+  ".claude",
+  ".agents",
+  "node_modules",
+  "coverage",
+  ".env",
+  ".env.local",
+  "packages/create-formulacms-app",
+  "showcases",
+  "plans",
+])
+
+/**
+ * The creation-exclusions transform (version 1). A path is excluded when it,
+ * or any directory above it, matches: the copier stops descending at the first
+ * excluded directory, so every file under it is dropped too.
+ */
+export function isCreationExcluded(relative: string): boolean {
+  const segments = relative.split("/")
+  for (let index = 1; index <= segments.length; index += 1) {
+    if (
+      isExcludedEntry(segments.slice(0, index).join("/"), segments[index - 1]!)
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+/** The single-entry rule the copier applies while walking. */
+function isExcludedEntry(relative: string, basename: string): boolean {
+  if (EXCLUDED_EXACT.has(relative) || EXCLUDED_EXACT.has(basename)) return true
+  if (relative.startsWith(".convex/local")) return true
+  if (relative.startsWith(".convex/_backup-")) return true
+  if (relative.endsWith(".tsbuildinfo")) return true
+  return false
+}
+
 export function assertProjectName(projectName: string): void {
   if (
     projectName.length > MAX_PROJECT_NAME ||

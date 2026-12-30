@@ -1,6 +1,6 @@
 {
   "name": "formulacms-starter",
-  "version": "0.5.11",
+  "version": "0.6.0",
   "type": "module",
   "private": true,
   "repository": {
@@ -17,7 +17,6 @@
     "pnpm": "11.x"
   },
   "scripts": {
-    "prebuild": "tsx scripts/clean-from-code-preview.ts",
     "build": "pnpm check:factories && pnpm check:blocks:coverage && next build .",
     "start": "pnpm start:local",
     "dev": "pnpm site:first-copies && convex dev --start \"pnpm dev:frontend\"",
@@ -27,6 +26,7 @@
     "stop:all": "lsof -ti:3210 -ti:3000 -ti:3333 | xargs kill -9 2>/dev/null",
     "test": "vitest",
     "test:run": "vitest run",
+    "test:update": "vitest run convex/destructiveRefusals.test.ts convex/lib/agents/pageCreatorOutput.test.ts convex/lib/blocks/aiHint.test.ts convex/lib/blocks/occurrenceUsage-writers.node.test.ts convex/lib/blocks/publishGate-writers.node.test.ts convex/lib/contentTypes/perLanguageFields.test.ts convex/lib/contentTypes/publicValidator.test.ts convex/lib/contentTypes/routing.test.ts convex/lib/contentTypes/schemaShapes.test.ts convex/pageAddressWriterInventory.node.test.ts convex/pageHeadingWriterInventory.node.test.ts convex/pageLocaleStateSummaryWriterInventory.node.test.ts convex/publishGate.test.ts convex/strictBlockProfile.test.ts convex/unit3PublicationAuth.test.ts lib/blocks/builder.test.ts lib/blocks/sample.test.ts scripts/check-client-bundle-imports.node.test.ts",
     "lint": "eslint . --ignore-pattern \"convex/_generated/**\"",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit -p tsconfig.build.json",
@@ -66,6 +66,7 @@
     "site:prod": "tsx scripts/site-push.ts",
     "site:rollback": "tsx scripts/site-rollback.ts",
     "site:restore": "tsx scripts/site-restore.ts",
+    "site:update": "tsx scripts/site-update.ts",
     "check:preflight": "tsx scripts/check-starter-preflight.ts",
     "check:preflight:strict": "tsx scripts/check-starter-preflight.ts --strict",
     "check:app-creation:routes": "tsx scripts/verify-app-creation.ts",

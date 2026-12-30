@@ -294,6 +294,15 @@ export type ConvexRunner = (
 
 const RUN_TIMEOUT_MS = 60_000
 
+/** The program of the Convex CLI that is installed in this folder. */
+export function convexEntry(projectRoot: string): string {
+  const packageRoot = join(projectRoot, "node_modules", "convex")
+  const { bin } = JSON.parse(
+    readFileSync(join(packageRoot, "package.json"), "utf8")
+  ) as { bin: string | Record<string, string> }
+  return join(packageRoot, typeof bin === "string" ? bin : bin.convex)
+}
+
 /**
  * Runs the installed Convex CLI with Node itself: no shell, so the same code
  * works on Windows. A value only ever travels on stdin.
@@ -303,11 +312,7 @@ export function createConvexRunner(
   baseEnv: NodeJS.ProcessEnv = process.env,
   limit: { timeout: number; killSignal?: NodeJS.Signals } = { timeout: RUN_TIMEOUT_MS }
 ): ConvexRunner {
-  const packageRoot = join(projectRoot, "node_modules", "convex")
-  const { bin } = JSON.parse(
-    readFileSync(join(packageRoot, "package.json"), "utf8")
-  ) as { bin: string | Record<string, string> }
-  const entry = join(packageRoot, typeof bin === "string" ? bin : bin.convex)
+  const entry = convexEntry(projectRoot)
 
   return (args, { stdin, convexDeployment }) =>
     new Promise((resolve) => {
@@ -357,7 +362,7 @@ function parseOwnerEstablished(result: ConvexRunResult): boolean | null {
 }
 
 /** The address `pnpm dev` binds (scripts/lib/dev-server-origin.ts). */
-function devOrigin(processEnv: Env, envLocalText: string | null): string {
+export function devOrigin(processEnv: Env, envLocalText: string | null): string {
   const fromFile = parseEnvText(envLocalText ?? "").get("NEXT_PUBLIC_SITE_URL")
   try {
     return resolveDevServerOrigin({

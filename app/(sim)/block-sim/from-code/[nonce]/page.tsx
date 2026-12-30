@@ -9,11 +9,7 @@ export default async function PreviewPage({ params, searchParams }: {
   if (!isLocalDevelopment()) notFound()
   await previewOwnerOrNotFound()
   const { theme = "light" } = await searchParams
-  if (theme !== "light" && theme !== "dark") {
-    const { current } = await import("../scratch")
-    current()
-    notFound()
-  }
+  if (theme !== "light" && theme !== "dark") notFound()
   const { renderPreview } = await import("../render")
   return renderPreview((await params).nonce)
 }

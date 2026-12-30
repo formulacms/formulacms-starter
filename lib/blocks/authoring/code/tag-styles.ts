@@ -201,7 +201,7 @@ const plain = String.raw`${comment}|${quoted}|[^{}"'\`/]|\/(?![/*])|"(?![^"\n]*"
 const braces = String.raw`\{(?:${plain}|\{(?:${plain}|\{(?:${plain})*\})*\})*\}`
 const reactTag = new RegExp(String.raw`<[A-Za-z][\w.]*(?:(?:\s|${comment})+(?:[\w:-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|${braces}))?|${braces}))+`, "g")
 const commentOrText = new RegExp(`${comment}|${quoted}`, "g")
-// Round a value, what changes nothing in it, as `transparent` in parse-tsx.ts: parentheses, `!`, `as` and `satisfies`.
+// Round a value, what changes nothing in it, as `transparent` in react-source.ts: parentheses, `!`, `as` and `satisfies`.
 const before = String.raw`[\s(]*`, close = String.raw`[\s!]|\)(?!\s*[.[(])`
 const after = String.raw`(?:${close})*(?:(?:as|satisfies)\s(?:[\w$<>,[\]]|(?<=[\w$])\.|&(?!&)|\|(?!\|)|"[^"\n]*"|'[^'\n]*'|\{[^{}]*\}|${close})*)?`
 const reactClass = new RegExp(String.raw`(\sclassName\s*=\s*(?:\{${before})?(["'\`]))((?:(?!\2)[^{}\\])*)\2`)
