@@ -3,6 +3,7 @@ import type { ContentList, ContentListResult, LeftOut, Place } from "./check-typ
 import { classesOf, flat, hasPlace, hasWords, iconFont, listContents, lookOf, onlyLinks, plain, wordsIn, type PastedSvg } from "./content-list"
 import { drawing } from "./drawing"
 import { shortened, type ReactLost } from "./not-copied"
+import { isChanged, pastedIcon, sizeOf } from "./pasted-icon"
 import { blocked, decode, fold, hosts, isJsx, literals, transparent, unitless } from "./react-source"
 import { behaviourButton, clickName, closedAttrs, closedPart, finishParts, looseControl, removedPart, visibleText, type Flag } from "./parts"
 import { writeHtml } from "./react-html"
@@ -87,9 +88,6 @@ const oddOne = (values: Value[]) => {
 /** The line breaks in the data as tags, for a tag whose class shows them. */
 const withBreaks = (nodes: TreeNode[]): TreeNode[] => nodes.flatMap((node): TreeNode[] => node.kind === "element" ? [{ ...node, children: withBreaks(node.children) }]
   : node.value.split("\n").flatMap((value, i): TreeNode[] => [...(i ? [{ kind: "element" as const, tag: "br", attrs: [], children: [], range: node.range, implied: false }] : []), { ...node, value }]))
-const shapesIn = ({ children }: Shape): number =>
-  children.reduce((sum, child) => sum + (/^(?:title|desc|metadata)$/.test(child.tag) ? 0 : shapesIn(child)), 1)
-
 /**
  * What a visitor sees at the start of a pasted React section, as `readContentList`
  * gives it for HTML. The paste is parsed and never run. A form that cannot be read is
@@ -576,7 +574,11 @@ function read(code: string, use: string, base: number): ReactReading {
       if (!/^[\w:-]+$/.test(written)) refuse(span(one.prop), /^[\w-]*/.exec(written)![0])
       const name = { className: "class", htmlFor: "for" }[written] ?? written.toLowerCase()
       const read = attributeValue(one)
-      if ((shape ? !/^(?:style|hidden|popover|role|title|aria-.*|.*href)$/.test(name) : picture && name === "src") && read.is === unreadable && !read.lacks) continue
+      if ((shape ? !/^(?:style|hidden|popover|role|title|aria-.*|.*href)$/.test(name) : picture && name === "src") && read.is === unreadable && !read.lacks) {
+        // No value of ours: only its name tells that the drawing in the paste is another one.
+        if (shape) found.set(`unread-${name}`, { name: `unread-${name}`, value: "", range: span(one.prop) })
+        continue
+      }
       const value = name === "style" ? styleOf(read) : read.is
       if (!isPlain(value)) return unread(read.node)
       const spoken = /^(?:aria|data)-/.test(name)
@@ -881,7 +883,7 @@ function read(code: string, use: string, base: number): ReactReading {
     // HTML writes this one name with a capital.
     for (const attr of shape.attrs) if (attr.name === "viewbox") attr.name = "viewBox"
     const drawn = icon ? [] : drawing<Shape>(shape, part => part, () => {})
-    svgs.set(shape.range, { attrs: closed ? closedAttrs(shape.attrs, { name: "class", value: "", range: shape.range }) : shape.attrs, ...(!icon && { size: shapesIn(shape) }),
+    svgs.set(shape.range, { attrs: closed ? closedAttrs(shape.attrs, { name: "class", value: "", range: shape.range }) : shape.attrs, ...(!icon && { size: sizeOf(shape), changed: isChanged(shape), icon: pastedIcon(shape) }),
       tag: tag.node, look: drawn[0]?.kind === "element" ? lookOf(drawn[0]) : icon && valueOf(openingOf(tag.node).tagName, tag.names).node.getText(file) })
     // A drawing of which nothing can be kept stays as an empty one, as from HTML.
     return drawn.length ? drawn : [{ kind: "element", tag: "svg", attrs: [], children: [], range: shape.range, implied: false }]

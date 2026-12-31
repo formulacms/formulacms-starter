@@ -9,8 +9,8 @@ import type {
   ToolbarSpacingAxis as SideAxis,
   ToolbarStatus,
 } from "./block-tweak-toolbar-types"
-import { SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
-export type ToolbarSpacingAxis = SideAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis
+import { SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type PictureAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+export type ToolbarSpacingAxis = SideAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis | PictureAxis
 import {
   emitScopedSpacingUtility,
   operationGroup,
@@ -43,6 +43,7 @@ export type PendingTweakTarget = {
   originalSourceClassTokens?: string[]
   conditionalClassTokens?: string[]
   component?: "link" | "part"
+  background?: "can" | "holder" | "picture"
   editable: boolean
   templateWide: boolean
   label: string
@@ -1011,7 +1012,7 @@ export function reducer(state: State, action: Action): State {
       })
     }
     case "reconcileSave": {
-      const next = { ...state, failures: { ...state.failures }, group: null }
+      let next = { ...state, failures: { ...state.failures }, group: null }
       const freshSnapshot = action.targets?.length
         ? action.targets
         : state.targetSnapshot
@@ -1096,6 +1097,13 @@ export function reducer(state: State, action: Action): State {
           )
           delete next.failures[id]
         }
+      }
+      // The picture is a tag of the block now. An older step would ask for a second one, so the steps start anew.
+      if (action.rows.some((row) => row.axis === "picture" && row.status === "applied")) {
+        const written = (values: AppearanceValues): AppearanceValues => ({ ...values, desktop: Object.fromEntries(Object.entries(values.desktop)
+          .map(([loc, axes]) => [loc, Object.fromEntries(Object.entries(axes).filter(([axis]) => axis !== "picture"))])) })
+        next = { ...next, appearance: written(next.appearance), savedAppearance: written(next.savedAppearance),
+          initialAppearance: written(next.initialAppearance), past: [], future: [] }
       }
       if (
         action.sourceHash &&

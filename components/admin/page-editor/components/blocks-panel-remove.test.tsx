@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   },
 }))
 vi.mock("convex/react", () => ({
+  useAction: () => vi.fn(),
   useQuery: vi.fn(() => []),
   useQuery_experimental: () => mocks.archived,
 }))

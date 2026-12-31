@@ -523,7 +523,8 @@ terminal.
 
 Open **Settings**, **Blocks** and select a block. The Block editor opens at
 `/admin/blocks/<type>`. There you change how it looks and compare it with the
-original design. You change its fields in the code, in `site/blocks/<type>/`; see
+original design. The background picture below is the one field that the Block editor adds. You
+change all other fields in the code, in `site/blocks/<type>/`; see
 "Change the fields of a block" in `docs/starter/site-folder.md`. To rename,
 archive or delete a block, use the menu of that block in the list.
 
@@ -539,6 +540,34 @@ Archive and delete refuse a block that a draft or a published page still
 uses, in any language: remove the block from these pages first. You can delete a
 block without archiving it before. An archived block cannot be changed until you
 restore it.
+
+### A background picture
+
+In the Block editor, select a part of the block, for example the section. Under
+**Colours**, open **Background** and select **Picture**. A grey picture shows
+behind the words. **Strength** makes it weaker, so that the background colour of
+the part comes through and the words stay easy to read: a black background with
+a strength of 50% looks like a photo under a dark layer. Select **Save**.
+
+Save adds the field "Background picture" to the block. It checks the whole block
+and brings it to Convex, so it takes longer than Save of a colour. Then choose
+the photo of each page in the page editor. A page without a photo shows the
+background colour, as before, and you can publish it.
+
+A block has one background picture. The menu does not offer **Picture** on a
+button, a link, the rows of a list, or in a block that was pasted with CSS of its
+own. A rule that you add to the `custom.css` of the block closes the parts that it
+reaches, and a rule that FormulaCMS cannot read safely closes the block. While no
+page has a photo in it, **Undo saved appearance changes** takes the picture back.
+Undo does not look at the live site. When a page there has a photo in it,
+`pnpm site:prod` prints `The block "…" has no field "Background" now` with the
+names of the pages, before it builds them. To keep the photos on the live site,
+press Ctrl+C while the pages are built, then add the picture to the block again.
+An older version of a page that you restore after Undo keeps its words and does
+not show its photo until the block has the picture again.
+
+Later, remove the field `background` as "Change the fields of a block" in
+`docs/starter/site-folder.md` says: this deletes its photos on all pages.
 
 ### From the command line
 

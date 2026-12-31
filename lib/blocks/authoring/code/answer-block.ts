@@ -13,7 +13,7 @@ import type { BlockSpec, FieldSpec } from "../scaffold"
 import { assertBlockWritesReady } from "../write-lock"
 import { withFrames, withoutFrames } from "./css-pictures"
 import { finalBlock, finalBlockWithoutPaste, hasPastedCss, styleOf, withButtonBoxes, withCaptionsInFigures, withLabelSpans, type FinalBlock } from "./adapt-paste"
-import type { ContentList } from "./check-types"
+import type { CompareResult, ContentList } from "./check-types"
 import { compareBlock, tooManyCells } from "./compare-block"
 import { readContentList } from "./content-list"
 import { withInlineTexts } from "./inline-texts"
@@ -49,6 +49,18 @@ const cannotAdapt = (details: string[]) => refused(fromCodeCannotAdapt, { key: "
 
 const compared = (paste: ContentList, spec: BlockSpec, body: string) =>
   compareBlock(paste, { fields: spec.primary.fields, sample: spec.preview?.primary as Record<string, unknown>, body })
+
+/** The sample with each drawing of the paste in the icon field that shows it (`compareBlock`): AI never sees or writes one. */
+function withPastedIcons(spec: BlockSpec, icons: CompareResult["icons"] = []): BlockSpec {
+  if (!icons.length) return spec
+  const preview = structuredClone(spec.preview)
+  for (const { path, drawn } of icons) {
+    const names = path.split(/[.[\]]+/).filter(Boolean), last = names.pop()!
+    const host = names.reduce<unknown>((value, name) => (value as Record<string, unknown> | undefined)?.[name], preview) as Record<string, unknown> | undefined
+    if (host?.[last] === "") host[last] = drawn
+  }
+  return { ...spec, preview }
+}
 
 /** One structural row for each link with a label. */
 const linkRows = (fields: AiAnswer["fields"], path: string): NonNullable<BlockSpec["coverage"]> =>
@@ -189,7 +201,8 @@ export async function readPaste(
     if ((await readManifest(root)).some(entry => entry.type === type)) return thrown(`Block "${type}" is already registered.`)
     // The check of the finished block says the same, but only after a paid answer.
     assertBlockWritesReady(root)
-    return await takenName(type, root) ?? { ...identity, code, lost: [...react?.lost ?? [], ...lost, ...(css ? [] : await undrawnNames(paste, asWritten)).map(one => ({ ...one, at: styled.at(one.at) }))], list: read.list }
+    const drawings = read.list.items.flatMap(({ kind, drawn, place }): Lost[] => drawn === "not-kept" ? [{ key: kind === "icon" ? "icon-drawing" : "background-drawing", at: place.start }] : [])
+    return await takenName(type, root) ?? { ...identity, code, lost: [...react?.lost ?? [], ...lost, ...drawings, ...(css ? [] : await undrawnNames(paste, asWritten)).map(one => ({ ...one, at: styled.at(one.at) }))], list: read.list }
   } catch (error) {
     return thrown(error)
   }
@@ -223,9 +236,9 @@ export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, 
     // Nothing was compared, so nothing may pass as right.
     if (result?.notCompared.some(({ what }) => what === tooManyCells)) return final(cannotAdapt([`the paste: ${tooManyCells}`]))
     // The product writes this itself, so AI never has to know it. The first tag stands before every link in it.
-    const made = withButtonBoxes(body, result?.buttons)
+    const made = withButtonBoxes(body, result?.buttons, result?.ownRatios)
     // Before any check of the sample: a link that had no name in the paste may have none here.
-    const spec = answered.spec && withUnnamedLinks(answered.spec, result?.unnamed ?? [])
+    const spec = answered.spec && withPastedIcons(withUnnamedLinks(answered.spec, result?.unnamed ?? []), result?.icons)
     const finish = (body: string, again: boolean) => finalBlock({
       type, paste: list, body, firstTag: again && spec ? compared(list, spec, body).firstTag : result?.firstTag, fields, spacingRemStep,
     })

@@ -32,6 +32,9 @@ import {
 import { rootFile } from "../authoring/paths"
 import { siteCss } from "../../site/generated-outputs"
 import { refusedColour } from "./own-colours"
+import { backgroundPlaces, defineBackground, drawBackground, type BackgroundBatch } from "./background-picture"
+import { readBackgroundFiles } from "./background-files"
+import { enumerateTweakLocations } from "./tweak-loc-core.cjs"
 import { asBlockWriteRefusal } from "../../place"
 
 type Rename = (from: string, to: string) => Promise<void>
@@ -70,6 +73,8 @@ type Checkpoint = {
   createdAt: number
   pictures?: Record<string, string | null>
   capturedPictures?: Record<string, string | null>
+  /** This Save added the background picture, so its Undo takes a field away. */
+  background?: true
   definition?: {
     file: string
     beforeSource: string
@@ -195,6 +200,7 @@ export async function readOriginalClassSource(root: string, type: string, source
   return current
 }
 
+/** With `background` the block gets a field, so only `saveBackground` calls it with one: Convex has to take it too. */
 export async function applyClassOperationFileBatch(
   {
     root,
@@ -202,12 +208,14 @@ export async function applyClassOperationFileBatch(
     operations,
     samples,
     screenSizes,
+    background,
   }: {
     root: string
     type: string
     operations: ClassTweakOperation[]
     screenSizes?: SpacingScreenSizes | (() => Promise<SpacingScreenSizes>)
     samples?: SampleValueBatch
+    background?: BackgroundBatch
   },
   dependencies: { rename?: Rename } = {}
 ): Promise<ApplyClassOperationFileResult> {
@@ -277,6 +285,23 @@ export async function applyClassOperationFileBatch(
             }
           }
         }
+        let index = -1
+        let files: Awaited<ReturnType<typeof readBackgroundFiles>> | undefined
+        if (background) {
+          files = await readBackgroundFiles(root, type)
+          index = enumerateTweakLocations(source, file).findIndex(({ loc }) => loc === background.target)
+          const descriptor = definitionSource ?? files.definition
+          definitionSource = defineBackground(descriptor)
+          if (hashTweakSource(source) !== background.sourceHash ||
+              backgroundPlaces(source, file, files)[index] !== "can" || definitionSource === undefined)
+            return { ok: false, code: "hash-mismatch", error: "This part cannot take a background picture." }
+          definition = {
+            file: sampleDefinitionFile(type, root),
+            beforeSource: files.definition,
+            beforeHash: hashTweakSource(files.definition),
+            afterHash: hashTweakSource(definitionSource),
+          }
+        }
         const screens = typeof screenSizes === "function" ? await screenSizes() : screenSizes
         const candidate = operations.length
           ? applyClassOperationBatch({ source, file, operations, screenSizes: screens })
@@ -287,6 +312,13 @@ export async function applyClassOperationFileBatch(
               diffs: [] as ClassTweakDiff[],
             }
         if (!candidate.ok) return candidate
+        if (background) {
+          // A class edit moves no tag, so the part keeps its number in the list. The CSS of the block can reach its new classes.
+          const drawn = drawBackground(candidate.source, file, index, background.strength, files)
+          if (drawn === undefined)
+            return { ok: false, code: "hash-mismatch", error: "This part cannot take a background picture." }
+          candidate.source = drawn
+        }
         if (
           candidate.source === source &&
           (!definition || definition.afterHash === definition.beforeHash)
@@ -318,6 +350,7 @@ export async function applyClassOperationFileBatch(
           createdAt: Date.now(),
           pictures: await readPictures(root, type),
           ...(definition ? { definition } : {}),
+          ...(background ? { background: true } : {}),
         }
 
         try {
@@ -363,7 +396,7 @@ export async function applyClassOperationFileBatch(
 
         return {
           ok: true,
-          applied: candidate.applied + (samples?.edits.length ?? 0),
+          applied: candidate.applied + (samples?.edits.length ?? 0) + (background ? 1 : 0),
           file,
           checkpointId: id,
           sourceHash: afterHash,
@@ -402,6 +435,16 @@ function isCheckpoint(value: unknown): value is Checkpoint {
         typeof record.definition.beforeHash === "string" &&
         typeof record.definition.afterHash === "string"))
   )
+}
+
+/** Whether the Save of this receipt added the background picture. An unreadable receipt says no: Undo then refuses it. */
+export async function addedBackground(root: string, type: string, checkpointId: string): Promise<boolean> {
+  try {
+    const record: unknown = JSON.parse(await readFile(/* turbopackIgnore: true */ checkpointPath(root, type, checkpointId), "utf8"))
+    return isCheckpoint(record) && record.background === true
+  } catch {
+    return false
+  }
 }
 
 export async function undoClassOperationCheckpoint(

@@ -78,7 +78,7 @@ export function hashTweakSource(source: string): string {
 }
 
 function operationAxis(group: string): StyleAxis | null {
-  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES, ...RICH_TEXT_AXES, ...COLOUR_AXES, ...LINE_AXES].find((axis) => operationGroup(axis) === group) ?? null
+  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES, ...RICH_TEXT_AXES, ...COLOUR_AXES, ...LINE_AXES, "opacity" as const].find((axis) => operationGroup(axis) === group) ?? null
 }
 
 function scopedAxisToken(token: string, scope: TweakScope, axis: StyleAxis): boolean {
@@ -97,6 +97,7 @@ function validateOperation(
     // the exact imported, allowlisted kit host at this location.
     !/^(?:[a-z][a-z0-9-]*|[A-Z_$][\w$]*)$/.test(operation.tag) ||
     (isRich(axis) && operation.tag !== "RichText") ||
+    (axis === "opacity" && operation.tag !== "KitImage") ||
     (operation.kind === "class.replace" &&
       !scopedAxisToken(operation.next, operation.scope, axis)) ||
     (operation.kind === "class.remove" &&

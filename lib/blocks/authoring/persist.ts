@@ -24,6 +24,7 @@ import { visitProseMirrorNodes } from "../links"
 import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
 import { validateStrict } from "../../../convex/lib/richtext/strict"
 import { atTitleLevel, storedTitleLevel } from "../../../convex/lib/richtext/shape"
+import { pastedIconFile } from "@/convex/lib/blocks/pastedIcon"
 import { localizedSamplePath } from "@/convex/lib/blocks/sample"
 import { readFile, stat, unlink } from "node:fs/promises"
 import { validate } from "convex-helpers/validators"
@@ -109,6 +110,7 @@ import {
   STARTER_SHIP_LIST_PATH,
 } from "@/lib/blocks/starter-ship"
 import { isButtonDefinition } from "./field-coverage"
+import { BACKGROUND_FIELD, eraseBackground } from "../visual-tweak/background-picture"
 import { rendererWithScript, type ScriptFiles } from "./script-files"
 
 type JsonRecord = Record<string, unknown>
@@ -1247,7 +1249,8 @@ function settleProposedValue(field: FieldSpec, value: unknown): unknown {
     return typeof value === "string" && field.config.options.includes(value)
       ? value : field.config.default
   } else if (field.kind === "icon") {
-    return settlePreviewValue(field, value)
+    // Only the product puts the drawing of a paste into its field, after the answer.
+    return settlePreviewValue(field, pastedIconFile(value) === undefined ? value : "")
   } else if (field.kind === "ref") {
     // The shared button embeds a link, two selects and an optional icon.
     const sample: JsonRecord = { ...button.default }
@@ -1521,7 +1524,7 @@ function registeredBlockTypes(source: string): Set<string> {
 
 /** Shared preflight/final admission: CLI dry-run, creation and the retained
  * admin action all pass through these persistence entry points. */
-function assertGeneratedFieldCoverage(spec: BlockSpec, source: string, rendererPath: string): string {
+function assertGeneratedFieldCoverage(spec: BlockSpec, source: string, rendererPath: string, original?: BlockSpec): string {
   const descriptor = {
     primary: specToPrimitive(spec.primary),
     preview: spec.preview?.primary === undefined ? resolveBlockSpecPreview(spec) : spec.preview,
@@ -1542,7 +1545,7 @@ function assertGeneratedFieldCoverage(spec: BlockSpec, source: string, rendererP
     normalized, spec.type, descriptor, true, rendererPath
   )
   if (failures.length) throw new Error(failures.join("\n"))
-  assertCompleteSample(spec)
+  assertCompleteSample(spec, original)
   return normalized
 }
 
@@ -1839,7 +1842,8 @@ export function blockCreationPersistencePaths(spec: BlockSpec, root = projectRoo
   ]
 }
 
-type CreationCopy = { descriptorSource: string; rendererSource: string; check: () => Promise<void> }
+/** `original`: the block that is copied. A copy is no new design, so it may have what its original has. */
+type CreationCopy = { descriptorSource: string; rendererSource: string; original: BlockSpec; check: () => Promise<void> }
 
 /** Everything Save does to a new block before it looks at the disk: each check, in this order, and each
  * change of the text. Save and its dry run share it, and the dry run is what a held AI answer goes through,
@@ -1855,7 +1859,7 @@ async function checkNewBlock(
   admitBlockSpec(spec)
   assertBlockSpecHasValidDefaults(spec)
   assertBlockSpecPreview(spec)
-  assertEditorialContent(spec)
+  assertEditorialContent(spec, copy?.original)
   // Canonicalize BEFORE the safety assert and the gate: a bracket value with an
   // exact standard-utility equivalent is a legal intent in an illegal dialect,
   // and rejecting it would discard an otherwise-good generation over spelling.
@@ -1879,7 +1883,7 @@ async function checkNewBlock(
     scaffold.rendererSource = copy.rendererSource
   }
   scaffold.rendererSource = assertGeneratedFieldCoverage(
-    spec, scaffold.rendererSource, scaffold.rendererPath
+    spec, scaffold.rendererSource, scaffold.rendererPath, copy?.original
   )
   // An AI answer was already tidied before it was shown: its body must be written as it came in.
   if (options.bodyRules) assertFromCodeBodyKept(scaffold.rendererSource, options.rendererBody!)
@@ -2311,7 +2315,12 @@ export async function updateBlockType(
 
       if (writesRemovals) await writeExistingSource(root, REMOVED_FIELDS_PATH, withRemovals(root, blockType, removed))
 
-      const rendererSource = await readSource(root, rendererPath)
+      const drawnSource = await readSource(root, rendererPath)
+      // FormulaCMS drew this picture itself, so it goes with its field.
+      const rendererSource = previousSpec.primary.fields[BACKGROUND_FIELD] && !spec.primary.fields[BACKGROUND_FIELD]
+        ? eraseBackground(drawnSource, rendererPath) : drawnSource
+      const isErased = rendererSource !== drawnSource
+      if (isErased) await writeExistingSource(root, rendererPath, rendererSource)
       const topLevelAdded = addedTopLevelFields(previousSpec, spec)
       const unrenderedFields = unrenderedTopLevelFields(
         topLevelAdded,
@@ -2323,6 +2332,7 @@ export async function updateBlockType(
         label: spec.label,
         files: [
           descriptorPath,
+          ...(isErased ? [rendererPath] : []),
           ...(manifestChanged ? [readListSource(root).blocks] : []),
           ...synced.files,
           ...(writesRemovals ? [REMOVED_FIELDS_PATH] : []),

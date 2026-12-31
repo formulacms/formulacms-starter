@@ -244,8 +244,10 @@ export function sampleFieldGaps(def: Parameters<typeof blockFieldGaps>[0] & {
   })
 }
 
-export function assertCompleteSample(spec: BlockSpec): void {
-  const [missing] = emptySampleFields(spec)
+/** `original`: the block that is copied. What it leaves empty can stay empty in the copy. */
+export function assertCompleteSample(spec: BlockSpec, original?: BlockSpec): void {
+  const known = new Set(original && emptySampleFields(original))
+  const missing = emptySampleFields(spec).find((reason) => !known.has(reason))
   if (missing) throw new Error(missing)
 }
 

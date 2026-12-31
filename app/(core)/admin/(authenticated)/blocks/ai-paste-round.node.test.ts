@@ -112,7 +112,7 @@ afterAll(() => rmSync(root, { recursive: true }))
 
 const paste = `
 <section class="bg-slate-50 p-4">
-  <svg class="size-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 4h9"/></svg>
+  <svg class="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 4h9"/></svg>
   <p class="text-slate-900">Our crew</p>
   <p id="hours" class="text-sm">Open daily</p>
 </section>
@@ -137,6 +137,8 @@ const again = (round: PasteRound, signal = new AbortController().signal) => {
 }
 const prompt = (call: number) => (mocks.generate.mock.calls[call]![0] as { input: { messages: { content: { text: string }[] }[] } }).input.messages[0]!.content[0]!.text
 const heldFiles = () => existsSync(join(root, "held")) ? readdirSync(join(root, "held")) : []
+/** The product puts the drawing of an icon into its field: AI gets the svg as that of a package icon, on the same lines. */
+const withoutShapes = (code: string) => code.replace(/(<svg[^>]*>)([^]*?)(?=<\/svg>)/g, (_, open: string, shapes: string) => `${open}<path d="M0 0"></path>${shapes.replace(/[^\n]/g, "")}`)
 /** The spending record: what was admitted, and how each attempt ended. */
 const record = () => mocks.mutation.mock.calls.map(([reference, { request, outcome }]) => request ? "admitted" : `${getFunctionName(reference).split(":")[1]} ${outcome}`)
 const noAnswer = { status: "refused", reason: "AI did not answer. Try again.", reasonInfo: { key: "code.noAnswer" } }
@@ -150,7 +152,8 @@ it("holds the block of a right answer", async () => {
   if (round.status !== "held") return
   expect(heldAnswer(round.nonce)).toMatchObject({ paste, name: "Crew", look: "as-pasted", spec: { type: "crew" } })
   expect(mocks.generate.mock.calls[0]![0]).toMatchObject({ instructions: "Answer the request." })
-  expect(prompt(0)).toContain(`<code>\n${paste.trim()}\n</code>`)
+  expect(paste).toContain("<path")
+  expect(prompt(0)).toContain(`<code>\n${withoutShapes(paste.trim())}\n</code>`)
   expect(record()).toEqual(["admitted", "settleLocalAttempt completed"])
 }, 20_000)
 
@@ -409,7 +412,7 @@ export function CrewSlice({ heading, copy }: { heading: string; copy: string }) 
   const [sent, setSent] = useState(false)
   return (
     <section className="bg-slate-50 p-4" onClick={() => setSent(true)}>
-      <svg className="size-5" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 4h9" /></svg>
+      <svg className="size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 4h9" /></svg>
       <p className="text-slate-900">{heading}</p>
       <form className="p-2"><input name="mail" /></form>
       {sent && <p className="text-sm">Thank you</p>}
@@ -429,7 +432,7 @@ export function CrewSlice({ heading, copy }: { heading: string; copy: string }) 
     const { paste: html } = heldAnswer(round.nonce)!
     expect(html).toMatch(/<p class="text-slate-900"\s*>Our crew<\/p>/)
     expect(html).not.toMatch(/className|import|CrewSlice|form/)
-    for (const call of [0, 1]) expect(prompt(call)).toContain(`<code>\n${html.trim()}\n</code>`)
+    for (const call of [0, 1]) expect(prompt(call)).toContain(`<code>\n${withoutShapes(html.trim())}\n</code>`)
     mocks.generate.mockResolvedValueOnce(says('{ "1": "dark:bg-slate-900", "3": "dark:text-white" }'))
     expect(await runDarkRound({ dark: round.nonce, again: false }, new AbortController().signal)).toMatchObject({ status: "held", notCopied: left })
     expect(mocks.generate).toHaveBeenCalledTimes(3)

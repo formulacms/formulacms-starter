@@ -52,13 +52,18 @@ const MENU_ALIAS_ICONS = {
  * A legacy/pending/no result or an unsafe value always leaves the original image.
  */
 export { iconMaskStyle } from "@/lib/media/icon-mask"
+import { textColourMask } from "@/lib/media/icon-mask"
+import { pastedIconFile } from "@/convex/lib/blocks/pastedIcon"
 
 /**
  * Render a system icon by stored name: first the 311 system names, then the 6
  * menu alias names. An empty or unknown value (a hand-edited name, a kebab-case
  * name, "constructor") renders nothing and never throws. Server-renderable:
  * the icons are static imports, there is no "use client". System icons use
- * `currentColor`, so they follow the surrounding text colour.
+ * `currentColor`, so they follow the surrounding text colour. A file with
+ * `textColour` does too: its shape is a mask over that colour. A browser prints
+ * no backgrounds, so paper gets the file as an image, and with forced colours
+ * the shape has the text colour of the system.
  */
 export function BlockIcon({
   name,
@@ -67,8 +72,16 @@ export function BlockIcon({
   name: unknown
   className?: string
 }) {
-  if (isUploadedIconValue(name)) {
-    return typeof name.url === "string" && name.url ? <img alt="" src={name.url} width={24} height={24} className={cn("object-contain", className)} /> : null
+  if (isUploadedIconValue(name) || pastedIconFile(name) !== undefined) {
+    const { url } = name as { url?: unknown }
+    const mask = textColourMask(name)
+    if (mask) return (
+      <span aria-hidden className={cn("block size-6", className)}>
+        <span className="block size-full bg-current forced-color-adjust-none forced-colors:bg-[CanvasText] print:hidden" style={mask} />
+        <img alt="" src={url as string} width={24} height={24} className="hidden size-full object-contain print:block" />
+      </span>
+    )
+    return typeof url === "string" && url ? <img alt="" src={url} width={24} height={24} className={cn("object-contain", className)} /> : null
   }
   if (typeof name !== "string") return null
   const Icon = isSystemIconName(name)
@@ -352,7 +365,7 @@ export function BlockButtons({
               rendered: label,
             })
           : label
-        const renderedIcon = typeof icon === "string" && isSystemIconName(icon)
+        const renderedIcon = (typeof icon === "string" && isSystemIconName(icon)) || textColourMask(icon)
           ? <BlockIcon name={icon} className="size-[1em] shrink-0" />
           : icon && typeof icon === "object"
             ? <BlockImage image={icon} className="size-4 shrink-0 object-contain" decorative />

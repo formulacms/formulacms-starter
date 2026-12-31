@@ -88,6 +88,7 @@ import type * as lib_blocks_keptFields from "../lib/blocks/keptFields.js";
 import type * as lib_blocks_listPlaces from "../lib/blocks/listPlaces.js";
 import type * as lib_blocks_listSettings from "../lib/blocks/listSettings.js";
 import type * as lib_blocks_occurrencePresentation from "../lib/blocks/occurrencePresentation.js";
+import type * as lib_blocks_pastedIcon from "../lib/blocks/pastedIcon.js";
 import type * as lib_blocks_permissions from "../lib/blocks/permissions.js";
 import type * as lib_blocks_presentationMutations from "../lib/blocks/presentationMutations.js";
 import type * as lib_blocks_presentationRendererInventory from "../lib/blocks/presentationRendererInventory.js";
@@ -313,6 +314,7 @@ declare const fullApi: ApiFromModules<{
   "lib/blocks/listPlaces": typeof lib_blocks_listPlaces;
   "lib/blocks/listSettings": typeof lib_blocks_listSettings;
   "lib/blocks/occurrencePresentation": typeof lib_blocks_occurrencePresentation;
+  "lib/blocks/pastedIcon": typeof lib_blocks_pastedIcon;
   "lib/blocks/permissions": typeof lib_blocks_permissions;
   "lib/blocks/presentationMutations": typeof lib_blocks_presentationMutations;
   "lib/blocks/presentationRendererInventory": typeof lib_blocks_presentationRendererInventory;

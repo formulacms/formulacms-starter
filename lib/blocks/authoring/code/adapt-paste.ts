@@ -12,7 +12,7 @@ const names = ["className", "placeholderClassName"] as const
 type Name = (typeof names)[number]
 /** One opening tag of the code. `fallback`: the button that stands for its link; it has the classes of that link. */
 type Tag = {
-  start: number; nameEnd: number; root: boolean; first: boolean; fallback: boolean
+  start: number; nameEnd: number; root: boolean; first: boolean; fallback: boolean; closed?: true
   classes: Partial<Record<Name, { tokens: string[]; start: number; end: number }>>
 }
 
@@ -35,6 +35,8 @@ function readTags(body: string, firstTag?: number): { tags: Tag[]; rest: string 
       for (const prop of node.attributes.properties) {
         const name = names.find(name => prop.name?.getText(file) === name)
         const value = ts.isJsxAttribute(prop) ? prop.initializer : undefined
+        // On an icon another form is a fault of the answer, so nothing is written beside it.
+        if (name === "className" && value && node.tagName.getText(file) === "KitIcon" && !ts.isStringLiteral(value)) tag.closed = true
         if (!name || tag.classes[name] || !value || !ts.isStringLiteral(value)) continue
         tag.classes[name] = { tokens: value.text.split(/\s+/).filter(Boolean), start: value.getStart(file) + 1, end: value.end - 1 }
         rest += body.slice(read, prop.pos)
@@ -114,13 +116,22 @@ export function withCaptionsInFigures(body: string) {
   return places.sort((a, b) => b - a).reduce((code, at) => `${code.slice(0, at)}div${code.slice(at + "figcaption".length)}`, body)
 }
 
-/** The code in which each link has the box that it had in the paste: that of a button, or of a child of a flex box. `buttons` comes from `compareBlock`. */
-export function withButtonBoxes(body: string, buttons: CompareResult["buttons"] = []) {
+/** The code in which each link has the box that it had in the paste: that of a button, or of a child of a flex box. An icon
+ * without the size of its svg gets it, and one of `ownRatios` the sign that each row has the ratio of its own drawing. All come from `compareBlock`. */
+export function withButtonBoxes(body: string, buttons: CompareResult["buttons"] = [], ownRatios: CompareResult["ownRatios"] = []) {
   let next = body
-  for (const { start, nameEnd, classes: { className: had } } of buttons.length ? readTags(body)?.tags.reverse() ?? [] : []) {
-    const box = buttons.find(({ offset }) => offset === start)?.classes
-    if (box) next = had ? next.slice(0, had.start) + [...had.tokens, ...box].join(" ") + next.slice(had.end)
-      : `${next.slice(0, nameEnd)} className="${box.join(" ")}"${next.slice(nameEnd)}`
+  for (const { start, nameEnd, closed, classes: { className: had } } of buttons.length || ownRatios.length ? readTags(body)?.tags.reverse() ?? [] : []) {
+    if (closed) continue
+    const [box, own] = [buttons, ownRatios].map(all => all.find(({ offset }) => offset === start)) as [typeof buttons[number]?, typeof ownRatios[number]?]
+    // A side that gets a size is no longer `auto`.
+    let tokens = [...had?.tokens.filter(name => !/^[wh]-auto$/.test(name) || !box?.classes.some(one => one.startsWith(name.slice(0, 2)))) ?? [], ...box?.classes ?? []]
+    // Without the side that stays, the ratio would make the icon as wide as its row.
+    const isOwn = own && (!own.same || tokens.some(name => name.startsWith(`${own.same}-`) || name.startsWith("size-")))
+    if (isOwn && own.same) tokens = [...tokens.flatMap(name => name.startsWith("size-") ? [name.replace("size", own.same!)]
+      : /^(?:[wh]|aspect)-/.test(name) && !name.startsWith(`${own.same}-`) ? [] : [name]), `aspect-[${own.first!.join("/")}]`]
+    if (box || (isOwn && own.same)) next = had ? next.slice(0, had.start) + tokens.join(" ") + next.slice(had.end)
+      : `${next.slice(0, nameEnd)} className="${tokens.join(" ")}"${next.slice(nameEnd)}`
+    if (isOwn) next = `${next.slice(0, nameEnd)} ratio="own"${next.slice(nameEnd)}`
   }
   return next
 }

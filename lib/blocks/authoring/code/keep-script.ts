@@ -124,8 +124,9 @@ export function keepScript(paste: string, ownCss?: { fonts: readonly string[] })
   const lost: Lost[] = []
   if (!/<script|\son[a-z]+\s*=/i.test(paste)) return { paste, lost }
   const page = /<body[\s>]/i.test(paste) ? parse(paste, { sourceCodeLocationInfo: true }) : parseFragment(paste, { sourceCodeLocationInfo: true })
-  const tags = all(page).filter(tag => tag.sourceCodeLocation)
   const within = (tag: Tag, names: RegExp): boolean => isTag(tag.parentNode) && (names.test(tag.parentNode.tagName) || within(tag.parentNode, names))
+  // A script in a drawing belongs to its file, which no block has.
+  const tags = all(page).filter(tag => tag.sourceCodeLocation && !(tag.tagName === "script" && within(tag, /^svg$/)))
   const edits: Edit[] = []
   const takeAway = (tag: Tag) => { const { startOffset: start, endOffset: end } = tag.sourceCodeLocation!; edits.push({ start, end, by: "" }) }
 

@@ -5,7 +5,7 @@ const unit = "px|rem|em|vh|vw|vmin|vmax|[sld]v[hw]|ch|ex|pt|cm|mm|in"
 const amount = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`
 const dimension = new RegExp(`^[+-]?${amount}(${unit}|%|deg)?$`)
 
-// More than one plain value, or a function: each form is read whole, and nothing else passes.
+// The corners of the part around it, more than one plain value, or a function: each form is read whole, and nothing else passes.
 const size = `${amount}(?:${unit}|%)`
 // No unit of the screen: the shadow of the root paints outside the block, over the blocks beside it.
 const length = `(?:0|${amount}(?:px|rem|em))`
@@ -16,6 +16,7 @@ const colour = new RegExp(`^${tint}$`)
 const shadow = `-?${length}_-?${length}(?:_${length}(?:_-?${length})?)?(?:_${tint})?`
 const forms: [name: RegExp, value: RegExp][] = [
   [/^grid-(?:cols|rows)$/, new RegExp(`^${track}(?:_${track})*$`)],
+  [/^rounded$/, /^inherit$/],
   [/^shadow$/, new RegExp(`^${shadow}$`)],
   [/^(?:(?:min-|max-)?[wh]|p[xytrblse]?|gap(?:-[xy])?)$/, new RegExp(`^calc\\(${size}(?:(?:_[+-]_|[+-])${size})+\\)$`)],
 ]

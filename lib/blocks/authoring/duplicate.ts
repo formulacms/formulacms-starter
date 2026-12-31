@@ -381,6 +381,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
       const def = await loadCurrentBlockDefinition(root, current.entry)
       if (def.requiresModule || !def.preview?.primary) refuse("source")
       const spec = blockDefinitionToSpec(from, def, current.entry, true)
+      const original = structuredClone({ ...spec, preview: def.preview })
       const { heading, body } = spec.primary.fields
       const requireHeading = heading?.kind === "richText" && heading.optional === true
         && heading.config.contract === "title" && heading.config.heading?.role === "blockTitle"
@@ -404,7 +405,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
         await checks.afterStage?.(stage)
         if (stage === "cleanup" && !(await checks.unused(type))) refuse("taken")
       } },
-        { descriptorSource, rendererSource, check })
+        { descriptorSource, rendererSource, original, check })
       return { type }
     })
   } catch (error) {

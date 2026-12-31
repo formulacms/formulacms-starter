@@ -1,3 +1,4 @@
+import type { PastedIconValue } from "@/convex/lib/blocks/pastedIcon"
 import type { FieldSpec } from "../scaffold"
 
 // The answers of the checks for a block that AI writes. All of it is plain JSON.
@@ -26,13 +27,14 @@ export type ContentItem = {
   width?: number; height?: number                                  // image: as written on the picture; each alone is possible
   naturalWidth?: number; naturalHeight?: number                    // image: from a known placeholder address; apart from width and height
   look?: string                                                    // icon, drawing: short hash of its shapes; never the shapes
+  drawn?: PastedIconValue | "not-kept"                              // icon whose drawing is in the paste: the value of its field, or why its field stays empty; drawing: "not-kept" when it is gone or lost a part
   linkForm?: "plain" | "in-sentence" | "card"                      // link: inside a text; around several contents or one picture
   cover?: "around" | "stretched" | "title" | "empty"               // link: read as a transparent link, because no block can hold the pasted one; where that one stood
   sentence?: string                                                // link inside a text: id of that text. Places cannot tell it, the rows of a React list share them
   name?: string                                                    // link, button without words in sight: its aria-label or else its title; in a text, its hidden words
   unsure?: "role" | "drawing"
 }
-export type ContentElement = { id: string; tag: string; classes: string[]; attrs: { name: string; value: string }[]; place: Place; parent?: string; holds: string[]; first?: true; viewBox?: [number, number]; part?: OpenPart; clicks?: true; after?: number; amid?: string } // after: how many items start before it; amid: id of the text that has words on both sides of it; attrs: style, id, role, aria-*, data-*; clicks: a button with a click of its own, or one that a script of the paste reaches; holds: item ids; first: the one outer tag of the paste; viewBox: its width and height, on an svg that takes one side from it
+export type ContentElement = { id: string; tag: string; classes: string[]; attrs: { name: string; value: string }[]; place: Place; parent?: string; holds: string[]; first?: true; size?: [number, number]; viewBox?: [number, number]; drawing?: { width?: string; height?: string; ratio?: [number, number] }; part?: OpenPart; clicks?: true; after?: number; amid?: string } // after: how many items start before it; amid: id of the text that has words on both sides of it; attrs: style, id, role, aria-*, data-*; clicks: a button with a click of its own, or one that a script of the paste reaches; holds: item ids; first: the one outer tag of the paste; viewBox: its width and height, on an svg that takes one side from it
 /** A native part that opens and closes (`details`): open at the start, and the name that its group shares. */
 export type OpenPart = { open: boolean; group?: string }
 export type RowDifference = { kind: "class" | "decoration" | "hidden-words" | "content"; detail: string; rows: { row: number; element?: string; has: boolean }[] } // rows: every row of the group; element: its element there; detail: the one class, the tag and classes of the decoration, or the item id
@@ -79,6 +81,8 @@ export type CompareResult = {
   waiting: { images: number; icons: number; links: number }        // empty fields, each path once
   groups: { id: string; answer: "list" | "separate" }[]            // so that three runs can be compared
   firstTag?: number                                                // where the tag stands in the body that is the one outer tag of the paste
-  buttons?: { offset: number; classes: string[] }[]                // links that were a button, that the row of a list took out of a flex or grid box, or that were the row itself, where they stand in the body, with what each lacks of its box and corners; for withButtonBoxes
+  buttons?: { offset: number; classes: string[] }[]                // links that were a button, that the row of a list took out of a flex or grid box, or that were the row itself, where they stand in the body, with what each lacks of its box and corners, and icons with the size that they lack and what keeps them in their cell; for withButtonBoxes
+  ownRatios?: { offset: number; same?: "w" | "h"; first?: readonly [number, number] }[] // icons of a list whose drawings have different ratios, for withButtonBoxes; `same`: the only side that keeps its size
   unnamed?: string[]                                               // links that show only an icon and have no name in the paste, by path; for withUnnamedLinks
+  icons?: { path: string; drawn: PastedIconValue }[]               // the drawing of the paste for each icon field, by path; for withPastedIcons
 }

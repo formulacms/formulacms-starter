@@ -35,6 +35,9 @@ import { resolveFieldContract } from "../richtext/contracts"
 export const EMPTY_PM_DOC = '{"type":"doc","content":[]}'
 export const PLACEHOLDER_IMAGE_URL = "/block-placeholders/placeholder.png"
 
+/** The optional photo field that the Block editor adds for a background picture. */
+export const BACKGROUND_PATH = "primary.background"
+
 /** A storage-backed image takes precedence over the neutral placeholder URL. */
 export function isPlaceholderImage(value: unknown): boolean {
   if (!value || typeof value !== "object") return true
@@ -131,6 +134,8 @@ export function isPrimitiveValueEmpty(def: Primitive, value: unknown): boolean {
     case "icon":
       if (def.config.acceptLegacyImages === true && value && typeof value === "object" &&
         "url" in value && typeof value.url === "string" && value.url.trim()) return false
+      // A pasted drawing in a sample. `pastedIcon.ts` checks it where it is stored and where it is drawn.
+      if (value && typeof value === "object" && "url" in value && typeof value.url === "string" && value.url.startsWith("data:image/svg+xml;")) return false
       return !isUploadedIconValue(value) &&
         (typeof value !== "string" || value.trim().length === 0)
     case "richText": {
@@ -286,6 +291,12 @@ const imageValueValidator = v.object({
   ),
 })
 
+/** `textColour`: every shape of the file takes the colour of the text around it, as a system icon does. */
+const iconValueValidator = v.object({
+  ...imageValueValidator.fields,
+  textColour: v.optional(v.literal(true)),
+})
+
 export function image() {
   return makePrimitive("image", {}, imageValueValidator, {
     url: PLACEHOLDER_IMAGE_URL,
@@ -355,8 +366,8 @@ export function select<const T extends string>(config: {
 }
 
 /** An uploaded icon uses the image value shape and requires a stored file. */
-export type UploadedIconValue = Infer<typeof imageValueValidator> & {
-  storageId: NonNullable<Infer<typeof imageValueValidator>["storageId"]>
+export type UploadedIconValue = Infer<typeof iconValueValidator> & {
+  storageId: NonNullable<Infer<typeof iconValueValidator>["storageId"]>
 }
 
 export function isUploadedIconValue(value: unknown): value is UploadedIconValue {
@@ -382,7 +393,7 @@ export function icon(config: {
    *  and its publishing rules. */
   showsPlaceholder?: boolean
 } = {}) {
-  return makePrimitive("icon", config, v.union(v.string(), imageValueValidator), "")
+  return makePrimitive("icon", config, v.union(v.string(), iconValueValidator), "")
 }
 
 export function number(config: {

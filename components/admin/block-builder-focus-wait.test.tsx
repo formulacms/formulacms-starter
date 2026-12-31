@@ -28,6 +28,7 @@ const gate = { release: () => {}, opened: Promise.resolve() }
 const SUCCESS_EMPTY = vi.hoisted(() => ({ status: "success" as const, data: [] }))
 const catalogData = { installedTypes: INSTALLED_BLOCK_TYPES }
 vi.mock("convex/react", () => ({
+  useAction: () => vi.fn(),
   useQuery: vi.fn(() => []),
   useQuery_experimental: vi.fn(({ query }) => getFunctionName(query) === "cms/blocks:getPresentationCatalog" ? { status: "success", data: catalogData } : SUCCESS_EMPTY),
 }))

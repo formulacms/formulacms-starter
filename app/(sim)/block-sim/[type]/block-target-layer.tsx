@@ -386,6 +386,9 @@ export function BlockTargetLayer({
     }
 
     function resolveLoc(hit: Element | null): Part | null {
+      // The background picture covers its part and is no part itself.
+      const picture = hit?.closest<HTMLElement>("[data-tweak-loc]")
+      if (picture && targetFor(picture.dataset.tweakLoc!)?.background === "picture") return resolveLoc(picture.parentElement)
       const el = locElement(hit)
       const loc = el?.dataset.tweakLoc
       const target = loc ? targetFor(loc) : undefined
@@ -473,7 +476,7 @@ export function BlockTargetLayer({
     const isIcon = ({ el, target, content }: Part) => !content && (el.localName === "svg" || target.tag === "KitIcon" || !!fieldPath(el))
     function isListed(part: Part) {
       const { el, target, content, words } = part
-      if (content || words || el === outer() || el.matches("a,button") || hasOwnWords(el)) return true
+      if (content || words || target.background === "holder" || el === outer() || el.matches("a,button") || hasOwnWords(el)) return true
       if (target.tag === "Buttons" && !target.component) return true
       return !isIcon(part) && (isPainted(el) || !!itemOf(el) || !!listOf(el)) && contentsOf(el).length !== 1
     }

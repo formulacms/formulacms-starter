@@ -779,7 +779,7 @@ export async function withConfirmedBlockWrite<T>(
  * The earlier content of each kept file goes to `kept/` in the local state folder first. */
 export async function recoverBlockChange(
   root = process.cwd(),
-  afterKept?: () => Promise<unknown>
+  afterKept?: (block: string) => Promise<unknown>
 ): Promise<BlockRecoveryResult | null> {
   readPlace(root)
   const releaseUse = markLocalStateInUse(root)
@@ -801,7 +801,7 @@ export async function recoverBlockChange(
         const { block, startedAt } = result
         const record: BlockChangeRecord = { format: 1, block, startedAt, source: "blocks:recover", files: [] }
         const active: Context = { root: realpathSync(root), state, record, open: true, recovering: true }
-        await context.run(active, afterKept).finally(() => { active.open = false })
+        await context.run(active, () => afterKept(block)).finally(() => { active.open = false })
       }
       removeRecord(root, state)
       return result

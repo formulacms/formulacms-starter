@@ -1,13 +1,15 @@
 import { createHash } from "node:crypto"
 import { parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
+import type { PastedIconValue } from "@/convex/lib/blocks/pastedIcon"
 import { cn } from "@/lib/utils"
 import { isMargin } from "./allowed-losses"
 import { withCardLinks } from "./card-links"
-import type { ContentElement, ContentGroup, ContentItem, ContentListResult, LeftOut, Mark, Place, RowDifference } from "./check-types"
+import type { ContentElement, ContentGroup, ContentItem, ContentList, ContentListResult, LeftOut, Mark, Place, RowDifference } from "./check-types"
 import { isReactPaste } from "./is-react-paste"
 import { classParts, ownName } from "./paint-containment"
 import { parseBlockHtml } from "./parse-html"
 import { closedAttrs, closedPart, looseControl } from "./parts"
+import { isChanged, packageSign, pastedIcon, sizeOf, type Drawn } from "./pasted-icon"
 import { display, hidesWords, isSyntaxError, type TreeNode } from "./tree"
 
 /** One tag and the tag around it. */
@@ -118,6 +120,18 @@ export function lookOf(svg: Shape): string {
   return createHash("sha256").update(write(svg)).digest("hex").slice(0, 12)
 }
 
+/** The size in pixels that the attributes of an svg give it, when no class sizes it. A class such as `max-w-full` only limits it, and the
+ * side with `h-auto` or `w-auto` follows the other one by the viewBox. */
+function attributeSize(classes: readonly string[], attrs: PastedSvg["attrs"]): ContentElement["size"] {
+  const value = (side: string) => attrs.find(({ name }) => name === side)?.value ?? ""
+  const [width, height] = ["width", "height"].map(side => Number(/^\s*([\d.]+)(?:px)?\s*$/.exec(value(side))?.[1])) as [number, number]
+  const isAuto = (side: string) => classes.includes(`${side}-auto`)
+  if (!(width > 0 && height > 0) || (isAuto("w") && isAuto("h")) || classes.some(name => name === "tag-svg" || (/(?:^|:)(?:[wh]|size|aspect)-/.test(name) && !/^[wh]-auto$/.test(name)))) return
+  const [, , wide, high] = value("viewBox").trim().split(/[\s,]+/).map(Number), ratio = wide! > 0 && high! > 0 ? wide! / high! : width / height
+  const round = (side: number) => Math.round(side * 100) / 100
+  return isAuto("h") ? [width, round(width / ratio)] : isAuto("w") ? [round(height * ratio), height] : [width, height]
+}
+
 /** The width and the height of a viewBox, when the classes of its svg size one side and nothing sizes the other: then the drawing gives it that side. */
 function viewBoxOf(classes: readonly string[], attrs: PastedSvg["attrs"]): ContentElement["viewBox"] {
   // `keepCss` has written it as CSS.
@@ -130,6 +144,16 @@ function viewBoxOf(classes: readonly string[], attrs: PastedSvg["attrs"]): Conte
   })
   const [, , width = 0, height = 0] = (value("viewBox") ?? "").trim().split(/[\s,]+/).map(Number)
   if (width > 0 && height > 0 && sides.includes("class") && !sides.every(Boolean) && !classes.some(name => name.startsWith("aspect-"))) return [width, height]
+}
+
+/** What the attributes of an svg say about its size, as classes would, and the ratio of its drawing. */
+function drawingOf(attrs: PastedSvg["attrs"]): NonNullable<ContentElement["drawing"]> {
+  const value = (name: string) => attrs.find(attr => attr.name === name)?.value ?? ""
+  const [width, height] = ["width", "height"].map(name => /^\s*(\d*\.?\d+)(px|r?em|%)?\s*$/.exec(value(name))).map(found =>
+    !found || !Number(found[1]) ? undefined : `${found[1]}${found[2]}` === "100%" ? "full" : `[${Number(found[1])}${found[2] ?? "px"}]`)
+  const [, , wide = 0, high = 0] = value("viewBox").trim().split(/[\s,]+/).map(Number), sides = [value("width"), value("height")].map(side => Number(side.replace(/px\s*$/, "")))
+  const ratio = wide > 0 && high > 0 ? [wide, high] : sides.every(side => side > 0) ? sides : undefined
+  return { ...(width && { width }), ...(height && { height }), ...(ratio && { ratio: ratio as [number, number] }) }
 }
 
 type Element = Extract<TreeNode, { kind: "element" }>
@@ -151,8 +175,10 @@ export const hasWords = (node: TreeNode) => /\S/.test(wordsIn(node))
 const isWord = (text: string) => /[\p{L}\p{N}]/u.test(text)
 const wordsInSight = (node: TreeNode): string => node.kind === "text" ? node.value : hidesWords(classesOf(node)) ? "" : node.children.map(wordsInSight).join("")
 export const flat = (nodes: TreeNode[]): Element[] => nodes.flatMap(node => node.kind === "text" ? [] : [node, ...flat(node.children)])
-const sourceSize = (node: D.Element): number => node.childNodes.reduce((sum, child) =>
-  sum + ("tagName" in child && !/^(?:title|desc|metadata)$/.test(child.tagName) ? sourceSize(child) : 0), 1)
+/** An svg as the paste has it, with every tag and attribute. */
+const drawnOf = (node: D.Element): Drawn => ({ tag: node.tagName, attrs: node.attrs.map(({ prefix, name, value }) => ({ name: prefix ? `${prefix}:${name}` : name, value })),
+  children: node.childNodes.flatMap(child => "tagName" in child ? [drawnOf(child)] : []) })
+const attrsAround = ({ parentNode: host }: D.Element): D.Element["attrs"][] => host && "tagName" in host ? [host.attrs, ...attrsAround(host)] : []
 const pixels = (value = "") => /^\s*[1-9]\d*(?:px)?\s*$/.test(value) ? Number.parseInt(value, 10) : undefined
 const inlineTags = words("a abbr b bdi bdo button cite code data del dfn em i ins kbd mark q s samp small span strong sub sup time u var")
 const weight = /^font-(?:semibold|bold|extrabold|black)$/
@@ -189,8 +215,9 @@ function isSentence(nodes: TreeNode[], { tag, classes }: Box) {
 const sentenceEnd = /[\p{Sentence_Terminal}:：…]\s*\p{Quotation_Mark}*$/u
 const kept = /^(?:style|id|role|aria-.+|data-.+)$/
 
-/** What the paste says about one svg: all its attributes, and how many shapes stand in it. No `size`: an icon of a package, its shapes are not in the paste. */
-export type PastedSvg = { attrs: readonly { name: string; value: string }[]; size?: number }
+/** What the paste says about one svg: all its attributes, how many shapes stand in it, and what an icon field can have of it (`pastedIcon`).
+ * `changed`: a shape lost its paint or its form (`isChanged`). No `size`: an icon of a package, its shapes are not in the paste. */
+export type PastedSvg = { attrs: readonly { name: string; value: string }[]; size?: number; changed?: boolean; icon?: PastedIconValue | "not-kept" }
 export type PastedTree = {
   roots: TreeNode[]; leftOut: LeftOut[]; hasForm: boolean
   place: (start: number, end: number) => Place
@@ -198,6 +225,11 @@ export type PastedTree = {
   /** Told before the rows in a tag are compared, with the number of comparisons. It may throw. */
   spend?: (amount: number, at: Place) => void
 }
+
+/** The paste as AI gets it. It leaves the drawing of each icon to the product, so the sign of a package icon stands for the shapes; every line keeps its number. */
+export const withoutIconShapes = (code: string, { items }: ContentList) => items.filter(({ kind, drawn }) => kind === "icon" && drawn).toReversed().reduce((text, { place }) =>
+  text.slice(0, place.start) + text.slice(place.start, place.end).replace(/^(<svg(?:"[^"]*"|'[^']*'|[^"'>])*>)([^]*)(<\/svg\s*>)$/i, (_, open: string, shapes: string, end: string) =>
+    `${open}${packageSign}${shapes.replace(/[^\n]+/g, "")}${end}`) + text.slice(place.end), code)
 
 /** The contents of a paste, its tags and its repeated rows. It gives codes, never a text for a site owner. `reached`: where each button starts that a script reaches. */
 export function readContentList(code: string, reached: readonly number[] = []): ContentListResult {
@@ -225,7 +257,8 @@ export function readContentList(code: string, reached: readonly number[] = []): 
       if (tag === "form" || looseControl(tag, flag)) hasForm = true
       let inside = out
       if (!out && tag === "svg") {
-        svgs.set(start, { attrs: closedPart(tag, flag) ? closedAttrs(node.attrs, { name: "class", value: "" }) : node.attrs, size: sourceSize(node), end: node.sourceCodeLocation?.endOffset ?? start })
+        const svg = drawnOf(node)
+        svgs.set(start, { attrs: closedPart(tag, flag) ? closedAttrs(node.attrs, { name: "class", value: "" }) : node.attrs, size: sizeOf(svg), changed: isChanged(svg), icon: pastedIcon(svg, attrsAround(node)), end: node.sourceCodeLocation?.endOffset ?? start })
         inside = true
       } else if (!out && (dropped.has(start) || tag === "style")) {
         const why = dropped.get(start)
@@ -287,12 +320,12 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = ()
   function enter(node: Element, parent: Node): Node {
     const attrs = svgOf(node)?.attrs ?? node.attrs
     const classes = split(attrs.find(attr => attr.name === "class")?.value)
-    const viewBox = node.tag === "svg" && viewBoxOf(classes, attrs)
+    const [viewBox, size] = node.tag === "svg" ? [viewBoxOf(classes, attrs), attributeSize(classes, attrs)] : []
     const [open, group] = ["open", "name"].map(name => attrs.find(attr => attr.name === name)?.value)
     const element: ContentElement = {
       id: nextId("element"), tag: node.tag, classes, place: place(node.range.start, node.range.end), holds: [], after: items.length,
       attrs: attrs.filter(attr => kept.test(attr.name)).map(({ name, value }) => ({ name, value })),
-      ...(parent.element.id && { parent: parent.element.id }), ...(single && !elements.length && { first: true as const }), ...(viewBox && { viewBox }),
+      ...(parent.element.id && { parent: parent.element.id }), ...(single && !elements.length && { first: true as const }), ...(viewBox && { viewBox }), ...(size && { size }), ...(node.tag === "svg" && { drawing: drawingOf(attrs) }),
       ...(node.clicks && { clicks: true as const }),
       ...(node.tag === "details" && { part: { open: open !== undefined, ...(group && { group }) } }),
     }
@@ -305,14 +338,19 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = ()
   function readIcon(node: Element, me: Node, around: Around, wrap: string[], fonts: string[]) {
     const source = svgOf(node)
     if (source && source.size === undefined) return void add("icon", me.element.place, me, around)
-    const lost = node.tag === "svg" && !node.children.length
+    const empty = node.tag === "svg" && !node.children.length
     const lifted = wrap.some(name => /^(?:absolute|fixed)$/.test(name))
     const behind = lifted && wrap.some(name => /^(?:-z-|z-\[-)/.test(name))
-    const drawing = node.tag === "svg" && (lost || behind || wrap.some(name => /^blur(?!-none$)(?:-.+)?$/.test(name)))
-    const unsure = lost || (drawing && source && source.size !== flat([node]).length) ? "drawing" : lifted && !drawing ? "role" : undefined
+    const blurred = wrap.some(name => /^blur(?!-none$)(?:-.+)?$/.test(name))
+    // An svg between the contents is an icon, also when no shape of it can be kept: the site owner chooses one in its field.
+    const lost = empty && (!source || source.size! < 2 || lifted || blurred)
+    const drawing = node.tag === "svg" && (lost || behind || blurred)
+    const isPart = drawing && source && (source.size !== flat([node]).length || source.changed)
+    const unsure = lost || isPart ? "drawing" : lifted && !drawing ? "role" : undefined
     const shape = node.tag === "svg" ? node : { tag: "font", children: [],
       attrs: fonts.length ? fonts.map(value => ({ name: "class", value })) : node.attrs }
-    add(drawing ? "drawing" : "icon", me.element.place, me, around, { ...(unsure && { unsure }), ...(!lost && { look: lookOf(shape) }) })
+    add(drawing ? "drawing" : "icon", me.element.place, me, around, { ...(unsure && { unsure }), ...(!empty && { look: lookOf(shape) }),
+      ...(isPart ? { drawn: "not-kept" } : source?.icon && !drawing && { drawn: source.icon }) })
   }
 
   function visit(node: Element, parent: Node, around: Around) {

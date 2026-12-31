@@ -13,6 +13,7 @@ import {
   text,
 } from "@/convex/lib/blocks/primitives"
 import type { BlockRenderContext } from "@/lib/blocks/links"
+import { pastedIconValue } from "@/convex/lib/blocks/pastedIcon"
 import { bindBlockFields, KitIcon, KitImage, RichText, Text } from "./index"
 import { Accordion, type AccordionRow } from "./accordion"
 
@@ -201,6 +202,16 @@ describe("KitImage keeps a required image's grey box on the public page", () => 
 
   it("an optional placeholder image still shows nothing publicly", () => {
     expect(html({ photo: { url: "/real.png" }, extra: {} }, "primary.extra")).toBe("")
+    // A page from before the block got the field.
+    expect(html({ photo: { url: "/real.png" } }, "primary.extra")).toBe("")
+  })
+
+  it("the Block editor draws the grey picture that the sample gives an optional image, as the saved background picture", () => {
+    const inEditor = (extra: object) => renderToStaticMarkup(
+      <KitImage fields={bindBlockFields(descriptor, { primary: { extra } })} fieldPath="primary.extra" altFallback=""
+        className="absolute inset-0 -z-10 opacity-75" ctx={{ ...publicCtx, previewKitBlock: (rendered) => rendered, previewLinklessButtons: true }} />)
+    expect(inEditor({ url: PLACEHOLDER_IMAGE_URL })).toMatch(/data-placeholder-image="true"[^>]*opacity-75/)
+    expect(inEditor({})).toBe("")
   })
 
   it("a required image inside an unused optional part shows nothing", () => {
@@ -325,6 +336,25 @@ describe("KitIcon draws a system icon field", () => {
     expect(draw({ badge: { storageId: "storage-1" } }, publicCtx)).toBe("")
   })
 
+  it("a pasted icon that had the colour of its text has it in the sample and on the page, and one with own colours is an image", () => {
+    const file = (paint: string) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" ${paint}><path d="M12 2 3 9l9 7z"/></svg>`
+    const cap = pastedIconValue(file('fill="currentColor"'))!
+    for (const value of [cap, { ...cap, storageId: "s", url: "https://cms.example.com/api/storage/2f-1" }]) {
+      const html = step(value)
+      expect(html).toContain("bg-current")
+      expect(html).toContain(`mask-image:url(&quot;${value.url}&quot;)`)
+      // Paper gets no backgrounds, so it gets the file.
+      expect(html).toMatch(/<img alt="" src="[^"]+" width="24" height="24" class="hidden [^"]*print:block"\/>/)
+    }
+    expect(step(pastedIconValue(file('fill="#0af"')))).toMatch(/><img alt="" src="data:image\/svg\+xml;base64,[^"]+" width="24" height="24" class="object-contain size-full"\/><\/span>$/)
+  })
+
+  it("draws nothing of an address that is no checked drawing", () => {
+    const run = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><script>alert(1)</script><path d="M0 0h9v9z"/></svg>`
+    for (const url of [`data:image/svg+xml;base64,${btoa(run)}`, `data:image/svg+xml,${encodeURIComponent(run)}`, "javascript:alert(1)", "https://other.example/x.svg"])
+      expect(step({ url, width: 24, height: 24, textColour: true }), url).not.toMatch(/<img|mask/)
+  })
+
   // Empty icons (0.5.5, step 4.1): the D3 circle, w-5 h-5 in a coloured disc.
   const steps = {
     primary: group({
@@ -369,6 +399,16 @@ describe("KitIcon draws a system icon field", () => {
       expect(host("", classes)).toBe(drawn)
       expect(host("Mail", classes)).toBe(drawn)
     }
+  })
+
+  it("gives each row of a list the ratio of its own drawing only where the block says so", () => {
+    const host = (value: unknown, ratio?: "own") => /<span data-icon-place="pasted"[^>]*>/.exec(renderToStaticMarkup(
+      <KitIcon fields={bindBlockFields(steps, { primary: { steps: [{ icon: value }] } })} fieldPath="primary.steps[0].icon" place="pasted" className="h-8 aspect-[285/40]" ratio={ratio} ctx={{ ...publicCtx, isPreview: true }} />))![0]
+    const wide = { storageId: "s", url: "/i.svg", width: 120, height: 40 }
+    expect(host(wide, "own")).toContain('style="aspect-ratio:120 / 40"')
+    expect(host("Mail", "own")).toContain('style="aspect-ratio:1 / 1"')
+    // An empty place has the box of the class, and a block that exists has no style.
+    for (const html of [host("", "own"), host(wide), host("Mail")]) expect(html).not.toContain("style=")
   })
 
   it("draws the grey of the empty picture when the block names no other grey", () => {

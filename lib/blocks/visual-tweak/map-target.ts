@@ -115,7 +115,13 @@ export const COLOUR_AXES = Object.keys(COLOUR_PREFIX) as ColourAxis[]
 const LINE_CONDITIONS = ["", "sm:", "md:", "lg:", "xl:", "2xl:", "hover:", "focus:", "focus-visible:", "group-hover:", "dark:", "dark:hover:"] as const
 export type LineAxis = "border-width" | `${(typeof LINE_CONDITIONS)[number]}border-style`
 export const LINE_AXES: readonly LineAxis[] = ["border-width", ...LINE_CONDITIONS.map((condition) => `${condition}border-style` as const)]
-export type StyleAxis = SpacingAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis
+/** How strong the background picture is drawn, in percent. 100 has no class. */
+export const PICTURE_STRENGTHS = ["100", "75", "50", "25"] as const
+/** `picture`: a part gets the background picture at the next Save, with this strength; no class of the part says it.
+ *  `opacity`: the strength of a picture that the block has. */
+export const PICTURE_AXES = ["picture", "opacity"] as const
+export type PictureAxis = (typeof PICTURE_AXES)[number]
+export type StyleAxis = SpacingAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis | PictureAxis
 
 export type SpacingAxis = (typeof SPACING_AXES)[number]
 

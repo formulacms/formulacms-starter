@@ -1,5 +1,5 @@
 import { iconMediaByStorageId, publicMediaUrls } from "../lib/mediaReferences"
-import { ConvexError, v } from "convex/values"
+import { ConvexError, v, type Infer } from "convex/values"
 import { getActor } from "../lib/access/actor"
 import { paginationOptsValidator } from "convex/server"
 import {
@@ -19,6 +19,7 @@ import { ensureTagsForLabels } from "./tags"
 import { assertIdBatchSize } from "../lib/pages/types"
 import { iconColourValidator, mediaDocValidator, mediaKindValidator } from "../schema"
 import { namedFields } from "../lib/namedFields"
+import { readPastedIcon } from "../lib/blocks/pastedIcon"
 import { classifyIconColour, ICON_COLOUR_MAX_BYTES, type IconColour } from "../lib/iconColour"
 import {
   assertMediaSoftDeleteAllowed,
@@ -744,6 +745,58 @@ export const create = mutation({
       })
     }
     return mediaId
+  },
+})
+
+const pastedIconFields = { width: v.number(), height: v.number(), textColour: v.optional(v.literal(true)) }
+const savedIconValidator = v.object({ storageId: v.id("_storage"), url: v.string(), ...pastedIconFields })
+
+/** One drawing is one file: a live icon with the same contents takes its place. The file and its row are one transaction,
+ * so no file is left without a row. A mutation stores ten files at most, hence one drawing each. */
+export const keepPastedIcon = internalMutation({
+  args: { filename: v.string(), file: v.string() },
+  returns: savedIconValidator,
+  handler: async (ctx, { filename, file }) => {
+    const auth = await requireOperationAccess(ctx)
+    const icon = readPastedIcon(file)
+    if (!icon) throw notAnIcon()
+    const blob = new Blob([file], { type: "image/svg+xml" })
+    // The name holds a part of the hash, so few rows share it. Contents decide, and a mutation reads ten files at most.
+    const named = await ctx.db.query("media").withIndex("by_filename", (q) => q.eq("filename", filename)).take(20)
+    for (const row of named) {
+      if (row.deletedAt !== undefined || row.kind !== "icon" || row.size !== blob.size || row.textColour !== icon.textColour) continue
+      if (await (await ctx.storage.get(row.storageId))?.text() !== file) continue
+      return { storageId: row.storageId, url: row.url, ...icon }
+    }
+    const storageId = await ctx.storage.store(blob)
+    const url = await ctx.storage.getUrl(storageId)
+    if (!url) throw new ConvexError("Failed to get storage URL")
+    const mediaId = await ctx.db.insert("media", {
+      filename, kind: "icon", storageId, url, ...icon,
+      size: blob.size, mimeType: blob.type,
+      uploadedAt: Date.now(), uploadedBy: auth.tokenIdentifier,
+    })
+    await ctx.scheduler.runAfter(0, internal.cms.media.classifyStoredIcon, { mediaId, storageId })
+    return { storageId, url, ...icon }
+  },
+})
+const notAnIcon = () => new ConvexError({ code: "MEDIA_NOT_IMAGE", message: "This is not the drawing of an icon" })
+
+/** Each drawing of a pasted icon as an icon file of the Media library, in the same order. A page holds files, never a drawing. */
+export const savePastedIcons = action({
+  args: { files: v.array(v.string()) },
+  returns: v.array(savedIconValidator),
+  handler: async (ctx, { files }): Promise<Infer<typeof savedIconValidator>[]> => {
+    await ctx.runMutation(internal.cms.media.assertCanUpload, {})
+    if (!files.every(readPastedIcon)) throw notAnIcon()
+    const saved: Infer<typeof savedIconValidator>[] = []
+    // One after the other: when one fails, none is still on its way.
+    for (const file of files) {
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(file)))
+      const name = Array.from(hash.slice(0, 4), (byte) => byte.toString(16).padStart(2, "0")).join("")
+      saved.push(await ctx.runMutation(internal.cms.media.keepPastedIcon, { filename: `Pasted icon ${name}.svg`, file }))
+    }
+    return saved
   },
 })
 

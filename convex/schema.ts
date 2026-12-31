@@ -415,6 +415,8 @@ export const mediaFields = {
   kind: v.optional(v.union(v.literal("image"), v.literal("icon"))),
   // Derived from stored bytes only. Missing includes legacy/pending/failed.
   iconColour: v.optional(iconColourValidator),
+  // The drawing of a pasted icon whose every shape has the colour of the text.
+  textColour: v.optional(v.literal(true)),
   storageId: v.id("_storage"),
   url: v.string(),
   // Legacy only. Accessible alt text belongs on page/block image fields,

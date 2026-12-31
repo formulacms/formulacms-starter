@@ -5,7 +5,7 @@ import { readBlock, blockTypeOf } from "@/convex/lib/blocks/identity"
 
 import { adminBlockFieldLabel, adminBlockMetadata } from "@/lib/i18n/admin-metadata"
 
-import { useState } from "react"
+import { useState, type ComponentProps } from "react"
 import { validate } from "convex-helpers/validators"
 import { button, list } from "@/convex/lib/blocks"
 import { useLocale, useTranslations } from "next-intl"
@@ -28,6 +28,7 @@ import {
 import { ButtonsEditor } from "./fields/buttons-editor"
 import { ListChoice } from "./fields/list-choice"
 import { ListFillContext } from "./fields/list-fill-context"
+import { useSavedFields } from "./blocks/saved-fields"
 import { useConfirm, usePrompt } from "@/components/providers/confirm-provider"
 import { mergeBlockText, blockHasContent } from "./block-editor-text"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
@@ -158,7 +159,7 @@ export function BlockEditor({
           ),
         }}
       >
-      <GroupFields
+      <PrimaryFields
         def={def.primary}
         value={readBlock(block).primary}
         onChange={(primary) =>
@@ -205,6 +206,10 @@ export function BlockEditor({
       </ListFillContext>
     </div>
   )
+}
+
+function PrimaryFields({ def, blockType, ...props }: ComponentProps<typeof GroupFields> & { blockType: string }) {
+  return <GroupFields {...props} def={useSavedFields(blockType, def)} blockType={blockType} />
 }
 
 /**

@@ -19,6 +19,7 @@ import {
   type Primitive,
 } from "@/convex/lib/blocks/primitives"
 import { button } from "@/convex/lib/blocks/fields"
+import { pastedIconFile } from "@/convex/lib/blocks/pastedIcon"
 import {
   iconNameOrSample,
   isSystemIconName,
@@ -708,7 +709,7 @@ export function settlePreviewValue(
     }
     case "icon":
       if (isSystemIconName(value)) return value
-      if (field.config?.showsPlaceholder) return isUploadedIconValue(value) ? value : ""
+      if (field.config?.showsPlaceholder) return isUploadedIconValue(value) || pastedIconFile(value) !== undefined ? value : ""
       if (field.optional && (value === undefined || value === "")) return value
       return iconNameOrSample(value)
     case "group": {

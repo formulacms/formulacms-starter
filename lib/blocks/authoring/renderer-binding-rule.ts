@@ -1168,7 +1168,7 @@ function analyzeRendererBindings(
       "priority",
       "sizes",
     ],
-    KitIcon: ["fields", "fieldPath", "ctx", "place", "placeholderClassName"],
+    KitIcon: ["fields", "fieldPath", "ctx", "place", "placeholderClassName", "ratio"],
     Buttons: ["fields", "fieldPath", "ctx", "onBrand", "buttonClassName"],
     Accordion: ["rows", "label"],
     Link: [],

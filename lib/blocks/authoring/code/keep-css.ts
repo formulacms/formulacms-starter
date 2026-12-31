@@ -1,10 +1,12 @@
 import { parse, parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import { siteCss } from "../../../site/generated-outputs"
-import { withIconFields, withPhotoClasses, withPhotoFields } from "./css-pictures"
+import { lookIn, winner, withIconFields, withPhotoClasses, withPhotoFields } from "./css-pictures"
 import { canBeBuilt, cssString, filesIn, readCss, withoutFiles, type CssAtRule, type CssDeclaration, type CssNode, type CssRoot, type CssRule } from "./css-tools"
 import { iconFont } from "./content-list"
+import { paintOfClass } from "./drawing"
 import { packageAt } from "./keep-script"
 import type { Lost } from "./not-copied"
+import { changedSign } from "./pasted-icon"
 import { hasOwnCss, siteDesign } from "./paste-refusal"
 
 /** The CSS of a paste as the block keeps it: the text of `pasted.css` beside the renderer, and the addresses of its web fonts.
@@ -43,6 +45,9 @@ const textBox = 'span:not([class]), [class*="[&_a]"], .ProseMirror'
 const onLine = /^(?:0(?:px|%|r?em)?|baseline|initial|unset|revert)$/
 const drawing = /^(?:g|path|circle|ellipse|line|polyline|polygon|rect|text|tspan|use|defs|stop|lineargradient|radialgradient|clippath|mask|symbol)$/i
 
+const paints = ["fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "fill-opacity", "fill-rule", "opacity", "display", "visibility"]
+const ofSight = /^(?:opacity|display|visibility)$/
+
 const title = (size: string, space: string) => `display: block; margin: ${space} 0; font-size: ${size}; font-weight: bold;`
 const list = (sign: string) => `display: block; margin: 1em 0; padding-left: 40px; list-style: ${sign};`
 /** What a browser gives a tag without any CSS. A block may draw another tag for it, so the look goes with the mark. */
@@ -80,7 +85,7 @@ function read(selector: string): Token[] {
 }
 export type Part = { join: string; tokens: Token[] }
 /** The parts of a selector, each with the sign before it. */
-function partsOf(selector: string): Part[] {
+export function selectorParts(selector: string): Part[] {
   const parts: Part[] = [{ join: "", tokens: [] }]
   for (const token of read(selector)) {
     if (token.kind === "comb" && !token.deep) parts.push({ join: token.text.trim() ? ` ${token.text.trim()} ` : " ", tokens: [] })
@@ -108,13 +113,15 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
   const within = (tag: Tag, names: RegExp): boolean => isTag(tag.parentNode) && (names.test(tag.parentNode.tagName) || within(tag.parentNode, names))
   const pageTags = every.filter(({ tagName }) => /^(?:html|body)$/.test(tagName)), host = pageTags.find(({ tagName }) => tagName === "body")
   // A block draws a picture without its <picture>. One that has a look is a box around it, and becomes a <span>, which a browser draws alike.
-  const styles = every.filter(({ tagName }) => tagName === "style").map(textOf).join("\n"), namesPicture = /(?<![\w.#-])picture(?![\w-])/i.test(styles.replace(/\/\*[^]*?\*\//g, ""))
+  // What stands in a drawing belongs to its file.
+  const inDrawing = (tag: Tag) => within(tag, /^svg$/)
+  const styles = every.filter(tag => tag.tagName === "style" && !inDrawing(tag)).map(textOf).join("\n"), namesPicture = /(?<![\w.#-])picture(?![\w-])/i.test(styles.replace(/\/\*[^]*?\*\//g, ""))
   const isBox = (tag: Tag) => tag.tagName === "picture" && !!tag.sourceCodeLocation?.endTag && (namesPicture || ["class", "id", "style"].some(name => value(tag, name)))
   const body = every.filter(tag => tag.sourceCodeLocation && !inert.test(tag.tagName) && (isBox(tag) || !noMark.test(tag.tagName)) && !cut.test(tag.tagName) &&
     !within(tag, /^(?:head|script|style|template|noscript|form|table|iframe|video|audio|select|object|svg)$/))
   const edits: { start: number; end: number; by: string }[] = []
   const takeAway = (tag: Tag) => { const at = tag.sourceCodeLocation; if (at) edits.push({ start: at.startOffset, end: at.endOffset, by: "" }) }
-  const scripts = every.filter(({ tagName }) => tagName === "script")
+  const scripts = every.filter(tag => tag.tagName === "script" && !inDrawing(tag))
   const script = [...scripts.map(textOf), ...every.flatMap(({ attrs }) => attrs.filter(({ name }) => /^on[a-z]+$/.test(name)).map(({ value }) => value))].join("\n")
   const scriptNames = new Map<string, boolean>()
   const inScript = (name: string) => { if (!scriptNames.has(name)) scriptNames.set(name, new RegExp(`(?<![\\w-])${escaped(name)}(?![\\w-])`).test(script)); return scriptNames.get(name)! }
@@ -132,7 +139,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
       else lost.push({ key: "style-file", value: fileOf(address), at })
       takeAway(tag)
     }
-    if (tag.tagName !== "style") continue
+    if (tag.tagName !== "style" || inDrawing(tag)) continue
     takeAway(tag)
     const media = value(tag, "media")?.trim(), text = textOf(tag).replace(/<!--|-->/g, "")
     try { sheet.append(readCss(media && media !== "all" ? `@media ${media} {\n${text}\n}` : text)); sheets.push(tag) } catch {
@@ -174,7 +181,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     if (found) return found
     const i = tokens.indexOf(token)
     const inner = tokens.slice(i + 2, tokens.findIndex((other, at) => at > i && other.text === ")" && !other.deep))
-    const read = { inner, those: isChoice.test(token.text) ? (readCss(`${inner.map(({ text }) => text).join("")} {}`).nodes[0] as CssRule).selectors.map(partsOf) : [] }
+    const read = { inner, those: isChoice.test(token.text) ? (readCss(`${inner.map(({ text }) => text).join("")} {}`).nodes[0] as CssRule).selectors.map(selectorParts) : [] }
     functions.set(token, read)
     return read
   }
@@ -221,7 +228,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
   sheet.walkDecls(one => {
     if (rules.get(one.parent)?.ones.push(one)) return
     const hosts = above(one), rule = hosts.find(host => host.type === "rule")
-    if (rule && !inSteps(rule) && !hosts.some(host => host.type === "atrule" && /^(?:only\s+)?print\b/i.test(host.params))) rules.set(one.parent, { ones: [one], those: whole(rule).map((text, i) => ({ text, parts: partsOf(text), own: rule.selectors[i]! })), isAlways: hosts.every(host => host.type === "rule" || /^layer$/i.test(host.name)) })
+    if (rule && !inSteps(rule) && !hosts.some(host => host.type === "atrule" && /^(?:only\s+)?print\b/i.test(host.params))) rules.set(one.parent, { ones: [one], those: whole(rule).map((text, i) => ({ text, parts: selectorParts(text), own: rule.selectors[i]! })), isAlways: hosts.every(host => host.type === "rule" || /^layer$/i.test(host.name)) })
   })
   const inStyle = (style: string): Said[] => { try { return readCss(style).nodes.flatMap(one => one.type === "decl" ? [{ ...says(one), from: undefined, isSure: true }] : []) } catch { return [] } }
   const saidOf = new Map<Tag, Said[]>()
@@ -235,6 +242,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     return found
   }
   const readPage = { paste, sheet, styles: sheets, rules, body, every, bodyTag, page, script, reaches, said }
+  const { about } = lookIn(readPage)
   // Icons first: a small picture that covers its place is no photo.
   const withPhotos = withIconFields(readPage, tag => inSentence(tag) || within(tag, /^p$/)) ?? withPhotoFields(readPage)
   if (withPhotos) {
@@ -294,7 +302,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
   // Classes for what a selector names and a block does not have: an id, another attribute, a style in the tag.
   const more = new Map<Tag, string[]>(), marks = new Map<string, string>()
   const mark = (tag: Tag, name: string) => { if (!more.get(tag)?.includes(name)) more.set(tag, [...more.get(tag) ?? [], name]) }
-  const markOf = (what: string) => { const name = marks.get(what) ?? `with-${marks.size + 1}`; marks.set(what, name); return name }
+  const markOf = (what: string, start = "with") => { const name = marks.get(what) ?? `${start}-${marks.size + 1}`; marks.set(what, name); return name }
   /** The question for an attribute. A script can change its answer, so then it stays one. */
   function attribute(text: string) {
     const asked = attributeOf(text)
@@ -324,7 +332,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
   }
   /** One selector of the paste, as it stands in the file. Empty: it reaches nothing in the section or its script. */
   function selectors(text: string, isNested: boolean, mode?: string): string[] {
-    const parts = partsOf(text), conditions = mode ? [mode] : []
+    const parts = selectorParts(text), conditions = mode ? [mode] : []
     let ofPage: Token[] | undefined
     while (!isNested && parts.length) {
       const { tokens } = parts[0]!, isRoot = tokens.some(isPage)
@@ -512,7 +520,10 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
   const sizes = readCss("")
   for (const tag of body) {
     const { tagName } = tag, at = tag.sourceCodeLocation!, open = at.startTag ?? at, before = classesOf(tag), marksOf = more.get(tag) ?? []
-    if (tagName === "svg") marksOf.push(...sizeOf(tag))
+    if (tagName === "svg") {
+      marksOf.push(...sizeOf(tag))
+      paintIn(tag)
+    }
     const now = tagName === "picture" ? "span" : highlights.has(tag) ? "mark" : undefined
     if (now) for (const { startOffset, endOffset } of [open, at.endTag!]) { const end = paste.slice(startOffset, endOffset).toLowerCase().indexOf(tagName) + startOffset + tagName.length; edits.push({ start: end - tagName.length, end, by: now }) }
     if (tagName === "picture") {
@@ -529,6 +540,46 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     const place = open.startOffset + 1 + tagName.length, attr = at.attrs?.class
     edits.push(attr ? { start: attr.startOffset, end: attr.endOffset, by: `class=${quoted(list)}` } : { start: place, end: place, by: ` class=${quoted(list)}` })
   }
+  /** The file of an icon knows no CSS, so the paint that the CSS gives its shapes becomes their attributes. A paint that is not the same everywhere,
+   * or another look of a shape, gets the sign that the drawing in the paste is another one. A look under the pointer is left out. */
+  function paintIn(svg: Tag) {
+    const open = svg.sourceCodeLocation!.startTag
+    if (!open || !svg.sourceCodeLocation!.endTag) return
+    let isOther = false
+    /** Undefined: the CSS says nothing. */
+    const paintFor = (tag: Tag, name: string): string | undefined => {
+      const list = about(tag, new RegExp(`^${name}$`, "i")).filter(({ one }) => !(one.parent?.type === "rule" && one.parent.selectors.every(text => /:(?:hover|focus|active)/.test(text))))
+      const best = winner(list), says = best?.one.value.trim()
+      if (says === undefined) return
+      if (list.some(({ isAlways }) => !isAlways) || !/^[\w#.%(), +-]+$/.test(says) || /var\(|^(?:inherit|initial|unset|revert)/i.test(says)) isOther = true
+      return says
+    }
+    for (const tag of [svg, ...all(svg)]) {
+      const { startTag, attrs } = tag.sourceCodeLocation ?? {}
+      if (!startTag) continue
+      if (tag !== svg) isOther ||= said(tag).some(({ name, says }) => /^(?:transform|rotate|scale|translate|animation(?:-name)?|color|d|c[xy]|r[xy]?|x|y|clip-path|mask|filter|mix-blend-mode|paint-order|marker(?:-.+)?|vector-effect)$/.test(name) && !/^(?:none|initial|currentcolor)$/.test(says))
+      // A shape without a class has its size from its attributes, and only a rect takes one from the CSS.
+      if (tag.tagName === "rect") isOther ||= said(tag).some(({ name }) => /^(?:width|height)$/.test(name))
+      const painted = new Set<string | undefined>()
+      for (const name of paints) {
+        // Whether the svg shows, and how much, stays in the CSS of the block.
+        if (tag === svg && ofSight.test(name)) continue
+        const says = paintFor(tag, name) ?? (tag === svg && value(tag, name) === undefined
+          ? around(tag.parentNode).map(one => paintFor(one, name)).find(says => says !== undefined) : undefined)
+        if (says === undefined || isOther) continue
+        painted.add(name)
+        const at = attrs?.[name], place = startTag.startOffset + 1 + tag.tagName.length
+        edits.push(at ? { start: at.startOffset, end: at.endOffset, by: `${name}=${quoted(says)}` } : { start: place, end: place, by: ` ${name}=${quoted(says)}` })
+      }
+      const left = classesOf(tag).filter(name => !defined.has(name) && design.candidatesToCss([name])[0]), at = attrs?.class
+      // The class of Tailwind would win over the paint that the CSS gives, and nobody can say here which one the page shows.
+      isOther ||= left.some(name => painted.has(paintOfClass(name)))
+      // Their classes and styles are read now.
+      if (tag === svg) continue
+      if (at && left.length < classesOf(tag).length) edits.push({ start: at.startOffset, end: at.endOffset, by: left.length ? `class=${quoted(left.join(" "))}` : "" })
+    }
+    if (isOther) edits.push({ start: open.endOffset, end: open.endOffset, by: changedSign })
+  }
   /** The size that a drawing has without CSS. An attribute would become a class, and that wins over the pasted CSS. */
   function sizeOf(tag: Tag): string[] {
     const [width, height] = ["width", "height"].map(name => /^\s*([\d.]+)(px|em|rem|%)?\s*$/.exec(value(tag, name) ?? "")).map(found => found && `${found[1]}${found[2] ?? "px"}`)
@@ -536,7 +587,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     const text = [width && `width: ${width};`, height && `height: ${height};`, wide && high && `aspect-ratio: ${wide} / ${high};`].filter(Boolean).join(" ")
     for (const name of ["width", "height"]) { const at = tag.sourceCodeLocation!.attrs?.[name]; if (at) edits.push({ start: at.startOffset, end: at.endOffset, by: "" }) }
     if (!text) return []
-    const name = markOf(`size ${text}`)
+    const name = markOf(`size ${text}`, width || height ? undefined : "with-ratio")
     if (!sizes.toString().includes(`.${name} `)) sizes.append(readCss(`.${name} { ${text} }`))
     return [name]
   }

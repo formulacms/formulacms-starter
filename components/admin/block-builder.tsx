@@ -24,7 +24,7 @@ import {
 } from "./rich-text-caret"
 import Image from "next/image"
 import { useLocale, useTranslations } from "next-intl"
-import { useQuery_experimental } from "convex/react"
+import { useAction, useQuery_experimental } from "convex/react"
 import { toast } from "sonner"
 import { api } from "@/convex/_generated/api"
 import {
@@ -59,6 +59,7 @@ import { KeptWhileTagsPending } from "./pending-tags"
 import { SNAPSHOT_UPDATED_EVENT, type SnapshotUpdatedDetail } from "@/components/admin/blocks/block-sim-events"
 import { thumbnailUrl } from "@/lib/blocks/thumbnails"
 import { createSampleBlock } from "@/lib/blocks/sample"
+import { mapPastedIcons } from "@/convex/lib/blocks/pastedIcon"
 import { useDragReorder, moveItem } from "@/lib/use-drag-reorder"
 import { useConfirm } from "@/components/providers/confirm-provider"
 import { BlockEditor } from "./block-editor"
@@ -262,6 +263,36 @@ type BlockBuilderLatest = {
   onSelectedBlockIdChange?: (blockId: string | null) => void
 }
 
+/** Adds a block that took some time, unless its page, its language or the list of blocks is another by now. True: nothing more to say. */
+function insertLateBlock({ block, page, currentLocale, latest, setExpanded, changedDuringEditMessage }: {
+  block: Block
+  page: string | undefined
+  currentLocale: string
+  latest: { current: BlockBuilderLatest | null }
+  setExpanded: (blockId: string | null) => void
+  changedDuringEditMessage: string
+}) {
+  const state = latest.current
+  if (!state) return
+  if (
+    state.pageId !== page ||
+    state.currentLocale !== currentLocale ||
+    !state.archivedTypes ||
+    state.archivedTypes.includes(readBlock(block).type)
+  ) {
+    toast.error(changedDuringEditMessage)
+    return
+  }
+  if (state.insertBlock) {
+    if (!state.insertBlock(block)) return
+  } else {
+    state.onChange([...repairBlockIds(state.blocks), block])
+  }
+  setExpanded(readBlock(block).id)
+  state.onSelectedBlockIdChange?.(readBlock(block).id)
+  state.onPickerOpenChange(false)
+}
+
 /**
  * The try/catch/finally of "generate a starter block". Module-level so the
  * component body has no `finally` clause: React Compiler 1.0.0 skips whole
@@ -294,26 +325,11 @@ async function runStarterBlockGeneration({
       type,
       `Write starter content for a ${metaLabel} section on this page.`
     )
-    const state = latest.current
-    if (!state) return
-    if (
-      state.pageId !== page ||
-      state.currentLocale !== currentLocale ||
-      !state.generationAvailable ||
-      !state.archivedTypes ||
-      state.archivedTypes.includes(type)
-    ) {
+    if (latest.current && !latest.current.generationAvailable) {
       toast.error(changedDuringEditMessage)
       return
     }
-    if (state.insertBlock) {
-      if (!state.insertBlock(block)) return
-    } else {
-      state.onChange([...repairBlockIds(state.blocks), block])
-    }
-    setExpanded(readBlock(block).id)
-    state.onSelectedBlockIdChange?.(readBlock(block).id)
-    state.onPickerOpenChange(false)
+    insertLateBlock({ block, page, currentLocale, latest, setExpanded, changedDuringEditMessage })
   } catch (err) {
     if (!latest.current) return
     if (!(err instanceof PageSaveRefusedError)) {
@@ -432,6 +448,7 @@ export function BlockBuilder({
   const sectionRegionsId = useId()
   const t = useTranslations("editor.blockBuilder")
   const tReady = useTranslations("blocks.ready")
+  const tMedia = useTranslations("editor.mediaBrowser")
   const tMetadata = useTranslations("metadata")
   const adminLocale = useLocale()
   const confirm = useConfirm()
@@ -486,6 +503,9 @@ export function BlockBuilder({
   const addTriggerRef = useRef<HTMLButtonElement>(null)
   const pickerOpenerRef = useRef<HTMLElement | null>(null)
   const restorePickerFocus = useRef(false)
+  const [savingIconsOf, setSavingIconsOf] = useState<BlockType | null>(null)
+  const iconSave = useRef<Block | null>(null)
+  if (!pickerVisible && savingIconsOf) setSavingIconsOf(null)
   useEffect(() => {
     if (pickerVisible) {
       if (document.activeElement instanceof HTMLElement && !pickerRef.current?.contains(document.activeElement))
@@ -496,6 +516,8 @@ export function BlockBuilder({
       const opener = pickerOpenerRef.current
       ;(opener?.isConnected && opener !== document.body ? opener : addTriggerRef.current)?.focus()
     }
+    // Closed in any way: a block that waits for its icons is not wanted any more.
+    if (!pickerVisible) iconSave.current = null
   }, [pickerVisible])
   function closePicker() {
     restorePickerFocus.current = true
@@ -504,6 +526,7 @@ export function BlockBuilder({
   }
   const [expanded, setExpanded] = useState<string | null>(null)
   const [starterType, setStarterType] = useState<BlockType | null>(null)
+  const savePastedIcons = useAction(api.cms.media.savePastedIcons)
   const rowSelectedBlockId = useRef<string | null>(null)
   const pressedRowId = useRef<string | null>(null)
   const rowRefs = useRef<Map<string, HTMLDivElement> | null>(null)
@@ -714,10 +737,34 @@ export function BlockBuilder({
     // empty checkerboard — handoff Track 1. Editors override from there.
     // The tab language picks the descriptor's localized sample copy.
     const block = createSampleBlock(type, { locale: currentLocale })
+    const files = new Set<string>()
+    mapPastedIcons(block, (file) => files.add(file))
+    if (files.size) return void addBlockWithIcons(block, [...files])
     if (!insertBlock(block)) return
     setExpanded(readBlock(block).id)
     selectBlock(readBlock(block).id)
     onPickerOpenChange(false)
+  }
+
+  /** The drawings of a pasted section become files in Media first: a page never holds a drawing. */
+  async function addBlockWithIcons(block: Block, files: string[]) {
+    if (iconSave.current) return
+    iconSave.current = block
+    setSavingIconsOf(readBlock(block).type)
+    // The pressed button is off now, and would keep Escape from the picker.
+    pickerRef.current?.focus()
+    const saved = await savePastedIcons({ files }).catch((error: unknown) => {
+      console.error(error)
+      return null
+    })
+    if (!latest.current || iconSave.current !== block) return
+    if (!saved) toast.error(tMedia("uploadFailed"))
+    iconSave.current = null
+    setSavingIconsOf(null)
+    insertLateBlock({
+      block: mapPastedIcons(block, (file) => saved?.[files.indexOf(file)] ?? ""),
+      page: pageId, currentLocale, latest, setExpanded, changedDuringEditMessage: t("changedDuringEdit"),
+    })
   }
 
   async function addStarterBlock(type: BlockType) {
@@ -1098,10 +1145,10 @@ export function BlockBuilder({
                               type="button"
                               aria-label={`${t("sample")} — ${label}`}
                               onClick={() => addBlock(type)}
-                              disabled={starterType !== null}
+                              disabled={starterType !== null || savingIconsOf !== null}
                               className="inline-flex items-center justify-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium hover:bg-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
                             >
-                              <Plus aria-hidden className="size-3.5" />
+                              {savingIconsOf === type ? <Loader2 aria-hidden className="size-3.5 animate-spin" /> : <Plus aria-hidden className="size-3.5" />}
                               {t("sample")}
                             </button>
                             {generate && generate.writesBlock?.(type) !== false && (
@@ -1109,7 +1156,7 @@ export function BlockBuilder({
                                 type="button"
                                 aria-label={`${t("starter")} — ${label}`}
                                 onClick={() => void addStarterBlock(type)}
-                                disabled={starterType !== null}
+                                disabled={starterType !== null || savingIconsOf !== null}
                                 className="inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-2 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                               >
                                 {starterType === type ? (

@@ -1,3 +1,5 @@
+import { parseFragment } from "parse5"
+
 import { fromCodeCannotAdapt } from "../renderer-expression-rule"
 import type { ContentList } from "./check-types"
 import { isReactPaste } from "./is-react-paste"
@@ -12,17 +14,25 @@ type Unreadable = { ok: false; reason: string; reasonInfo: Reason; details: stri
 
 /**
  * The one way in for a paste. A React paste is read here, once, and written as HTML: for AI and for every later check it is an
- * HTML paste. A paste that came as HTML stays as it is, without `react`. `paste` is the whole text of the field, not trimmed: a refusal
+ * HTML paste. A paste that came as HTML stays as it is but for `withSpaces`, without `react`. `paste` is the whole text of the field, not trimmed: a refusal
  * names its line there.
  */
 export function pastedHtml(paste: string): { ok: true; html: string; react?: FromReact } | Unreadable {
-  if (!isReactPaste(paste)) return { ok: true, html: paste }
+  if (!isReactPaste(paste)) return { ok: true, html: withSpaces(paste) }
   const { code, use } = splitUse(paste)
   const read = readReactContentList(code, use)
   if (!read.ok) return unreadable(code, read.refused)
   // The reader gives a list without content only for a form. Its HTML would be empty and could not say so.
   if (!read.list.items.length) return because(pasteRefusals["code.mostlyForm"], { key: "code.mostlyForm" })
   return { ok: true, html: read.code, react: { list: read.list, lost: lossesOf(read) } }
+}
+
+/** HTML with a space between two attributes that stand without one, `class="h-5"viewBox="0 0 9 9"`. A browser reads both there, and the
+ * space changes nothing. Where a quote is wrong, the parser says more than this, so such a paste is still refused. */
+function withSpaces(html: string) {
+  const gaps: number[] = []
+  parseFragment(html, { sourceCodeLocationInfo: true, onParseError: ({ code, startOffset }) => { if (code === "missing-whitespace-between-attributes") gaps.push(startOffset) } })
+  return gaps.reduceRight((code, at) => `${code.slice(0, at)} ${code.slice(at)}`, html)
 }
 const because = (reason: string, reasonInfo: Reason, details = [reason]): Unreadable => ({ ok: false, reason, reasonInfo, details })
 

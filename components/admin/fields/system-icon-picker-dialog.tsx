@@ -30,6 +30,9 @@ import {
 } from "@/lib/blocks/system-icon-search"
 import { cn } from "@/lib/utils"
 
+/** The value of an icon field for a file. An image field has no `textColour`. */
+const iconOf = (media: Media) => ({ ...toImageField(media), ...(media.textColour && { textColour: media.textColour }) })
+
 /**
  * The one shared icon picker (owner decision D8). Opened from an icon field in
  * the page editor side panel. It lists the System icons as pictures with their
@@ -143,7 +146,7 @@ function PickerBody({ value, optional, onPick, mediaEscape }: {
     scrollRef.current?.querySelector<HTMLElement>("[data-selected]")?.scrollIntoView?.({ block: "center" })
   }, [])
   function pickMedia(media: Media) {
-    const image = toImageField(media)
+    const image = iconOf(media)
     if (isUploadedIconValue(image)) { request.current += 1; onPick(image) }
   }
   return (
@@ -164,7 +167,7 @@ function PickerBody({ value, optional, onPick, mediaEscape }: {
               const name = `${label} ${fileTypeLabel(file.mimeType)}`
               const selected = isUploadedIconValue(value) && value.storageId === file.storageId
               return <button key={file._id} type="button" title={label} aria-label={selected ? t("tileSelected", { name }) : name} aria-pressed={selected} data-selected={selected || undefined} onClick={() => pickMedia(file)} className={cn("relative flex h-24 min-w-0 flex-col items-center justify-center gap-1.5 rounded-lg border border-border bg-background px-1 py-2 hover:border-ring hover:bg-accent", selected && selectedRing)}>
-                <img alt="" src={file.url} width={24} height={24} className="size-6 object-contain" /><span className="line-clamp-2 max-w-full text-center text-xs text-muted-foreground">{label}</span><span className="text-xs text-muted-foreground">{fileTypeLabel(file.mimeType)}</span>{selected && <span className="absolute top-1 right-1"><SelectedMark /></span>}
+                <BlockIcon name={iconOf(file)} className="size-6 object-contain" /><span className="line-clamp-2 max-w-full text-center text-xs text-muted-foreground">{label}</span><span className="text-xs text-muted-foreground">{fileTypeLabel(file.mimeType)}</span>{selected && <span className="absolute top-1 right-1"><SelectedMark /></span>}
               </button>
             })}
           </div>

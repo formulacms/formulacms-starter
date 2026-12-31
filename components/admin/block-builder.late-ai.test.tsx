@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
 const noData: never[] = []
 const catalogData = { installedTypes: INSTALLED_BLOCK_TYPES }
 vi.mock("convex/react", () => ({
+  useAction: () => vi.fn(),
   useQuery: vi.fn(() => []),
   useQuery_experimental: vi.fn(({ query }) => ({ status: "success", data: getFunctionName(query) === "cms/blocks:getPresentationCatalog" ? catalogData : noData })),
 }))

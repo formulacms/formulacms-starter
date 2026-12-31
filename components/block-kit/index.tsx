@@ -39,6 +39,7 @@ import {
 } from "@/lib/blocks/page-outline"
 import { inMadeRow, isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import { isSystemIconName } from "@/convex/lib/blocks/iconNames"
+import { pastedIconFile } from "@/convex/lib/blocks/pastedIcon"
 import { HeadingSlot, TITLE_STYLE } from "./heading-slot"
 export { HeadingSlot } from "./heading-slot"
 export { Accordion, type AccordionRow } from "./accordion"
@@ -764,15 +765,18 @@ export function KitImage<D extends BlockDescriptor>({
   // A required image that is still the placeholder shows the grey box on
   // every render: its place is part of the block's design until the owner
   // replaces it. An optional one shows it only in admin previews, so the
-  // owner sees an image to replace instead of a blank area.
+  // owner sees an image to replace instead of a blank area. The Block editor
+  // shows it where the sample of the block has the grey picture.
   // A row made from a post shows it on every render where its value is the grey
   // picture: that post has no picture. Another empty place of such a row shows nothing.
   const made = inMadeRow(field.fieldPath, fields.block)
+  const isGrey = (field.value as ImageField | undefined)?.url === PLACEHOLDER_IMAGE_URL
   const placeholder =
     fields.isEmpty(path) &&
     (made
-      ? (field.value as ImageField | undefined)?.url === PLACEHOLDER_IMAGE_URL
-      : (marksEmptyPlaces(ctx) &&
+      ? isGrey
+      : (isGrey && ctx?.previewLinklessButtons) ||
+        (marksEmptyPlaces(ctx) &&
           typeof field.value === "object" &&
           field.value !== null) ||
         isRequiredHere(fields, field))
@@ -818,6 +822,9 @@ const ICON_HOST_CLASS: Record<IconPlace, string> = {
  * of `KitImage`: the same host, filled with the grey of the empty picture, so
  * nothing moves when the owner chooses an icon. `placeholderClassName` gives it
  * the corners of its container, and `bg-neutral-200` where that grey is too weak.
+ *
+ * `ratio="own"` stands on the icon of a list whose pasted drawings have different ratios, where `className` sizes one side: each
+ * drawing has the other side by its own width and height, a system icon is square, and an empty place keeps the ratio of `className`.
  */
 export function KitIcon<D extends BlockDescriptor>({
   fields,
@@ -826,6 +833,7 @@ export function KitIcon<D extends BlockDescriptor>({
   place,
   className,
   placeholderClassName,
+  ratio,
   ...stampProps
 }: {
   fields: BoundBlockFields<D, unknown>
@@ -834,15 +842,17 @@ export function KitIcon<D extends BlockDescriptor>({
   place: IconPlace
   className?: string
   placeholderClassName?: string
+  ratio?: "own"
 } & StampProps): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
   if (!field) return null
-  // Only a system icon name draws. Any other stored value (a hand-edited or
+  // Only a system icon name, a file in Media and, in a sample, the checked
+  // drawing of a paste draw. Any other stored value (a hand-edited or
   // old name, even one of BlockIcon's historical menu aliases) is treated like
   // an empty value: nothing on the public page, and the empty host of a
   // required icon in the editor preview.
-  const unusable = fields.isEmpty(path) || !(isSystemIconName(field.value) || (isUploadedIconValue(field.value) && typeof field.value.url === "string" && field.value.url))
+  const unusable = fields.isEmpty(path) || !(isSystemIconName(field.value) || (isUploadedIconValue(field.value) && typeof field.value.url === "string" && field.value.url) || pastedIconFile(field.value) !== undefined)
   const emptyRequired =
     unusable &&
     keepsEmptyRequiredHost(fields, field, Boolean(ctx?.previewField), ctx)
@@ -861,11 +871,13 @@ export function KitIcon<D extends BlockDescriptor>({
       ? null
       : BlockIcon({ name: field.value, className: cn("object-contain", size) })
   if (!emptyRequired && !icon) return null
+  const { width, height } = (ratio === "own" && !unusable ? typeof field.value === "string" ? { width: 1, height: 1 } : field.value : {}) as { width?: number; height?: number }
   const rendered = createElement(
     "span",
     {
       "data-icon-place": place,
       ...stampProps,
+      ...(width && height && { style: { aspectRatio: `${width} / ${height}` } }),
       className: cn(ICON_HOST_CLASS[place], className),
     },
     icon

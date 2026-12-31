@@ -1,7 +1,7 @@
 import { canAxisGoNegative } from "./capabilities"
 import { isSpacingSuffix } from "./write"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
-import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, CORNER_AXES, LINE_AXES, RICH_TEXT_AXES, SITE_CORNER, SPACING_AXES, TEXT_AXES, type BorderAxis, type ColourAxis, type LineAxis, type RichTextAxis, type StyleAxis, type CornerAxis, type TextAxis } from "./map-target"
+import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, CORNER_AXES, LINE_AXES, PICTURE_AXES, RICH_TEXT_AXES, SITE_CORNER, SPACING_AXES, TEXT_AXES, type BorderAxis, type ColourAxis, type LineAxis, type PictureAxis, type RichTextAxis, type StyleAxis, type CornerAxis, type TextAxis } from "./map-target"
 import { SPACING_SCOPES, spacingScopePrefix, type SpacingScreen as TweakScope } from "./responsive-spacing"
 
 export const cornerProperties = {
@@ -42,8 +42,10 @@ export function isLine(axis: string): axis is LineAxis {
   return LINE_AXES.some((line) => line === axis)
 }
 
+export const isPicture = (axis: string): axis is PictureAxis => PICTURE_AXES.some((picture) => picture === axis)
+
 /** A look that the editor changes for all screen sizes at once. */
-export const isLook = (axis: string): axis is ColourAxis | LineAxis => isColour(axis) || isLine(axis)
+export const isLook = (axis: string): axis is ColourAxis | LineAxis | PictureAxis => isColour(axis) || isLine(axis) || isPicture(axis)
 
 /** `border`: 1, `border-dashed`: dashed. A `border-none` of one screen size takes nothing away that None could not. */
 function lineSuffix(token: string, axis: LineAxis): string | null {
@@ -87,6 +89,7 @@ export function textSuffix(axis: TextAxis | RichTextAxis, value: number): string
 export function operationGroup(axis: StyleAxis) {
   if (isColour(axis)) return `colour:${axis}` as const
   if (isLine(axis)) return `line:${axis}` as const
+  if (isPicture(axis)) return `picture:${axis}` as const
   if (isText(axis)) return `typography:${axis}` as const
   if (isBorder(axis)) return `border:${axis}` as const
   return isCorner(axis) || axis === SITE_CORNER ? `radius:${axis}` as const : `spacing:${axis}` as const
@@ -101,6 +104,7 @@ export const TWEAK_SCOPE_LABELS: Record<TweakScope, string> = {
 export function scopedSpacingSuffix(token: string, axis: StyleAxis, scope: TweakScope): string | null {
   if (isColour(axis)) return scope === "desktop" ? colourSuffix(token, axis) : null
   if (isLine(axis)) return scope === "desktop" ? lineSuffix(token, axis) : null
+  if (isPicture(axis)) return axis === "opacity" && scope === "desktop" ? /^opacity-(\d{1,2})$/.exec(token)?.[1] ?? null : null
   const prefix = spacingScopePrefix(scope, isRich(axis))
   if (!token.startsWith(prefix)) return null
   if (isText(axis)) {
@@ -142,6 +146,7 @@ export function emitScopedSpacingUtility(
 ): string {
   if (isColour(axis)) return suffix.startsWith("hover:dark:") ? suffix : `${COLOUR_PREFIX[axis]}-${suffix}`
   if (isLine(axis)) return axis === "border-width" ? suffix === "0" ? "border-0" : "border" : `${axis.slice(0, -"style".length)}${suffix}`
+  if (isPicture(axis)) return `opacity-${suffix}`
   const prefix = spacingScopePrefix(scope, isRich(axis))
   if (isText(axis)) return `${prefix}${plainText(axis)}-[${suffix}${plainText(axis) === "text" ? "px" : ""}]${isRich(axis) ? "!" : ""}`
   if (isCorner(axis) || isBorder(axis)) return `${prefix}${axis}-[${Number(suffix) * 4}px]`

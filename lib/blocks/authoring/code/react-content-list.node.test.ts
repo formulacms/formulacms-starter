@@ -12,8 +12,9 @@ function listOf(result: ContentListResult): ContentList {
   return result.list
 }
 const read = (code: string) => listOf(readReactContentList(code))
-/** The list without the places, which differ between the two languages. */
-const facts = (list: ContentList) => JSON.parse(JSON.stringify(list, (key, value) => key === "place" ? undefined : value)) as ContentList
+/** The list without the places, which differ between the two languages, and without the size and ratio of a drawing: those of an icon of a package
+ * are not in its React code, and a block is compared with the HTML that is written from it. */
+const facts = (list: ContentList) => JSON.parse(JSON.stringify(list, (key, value) => key === "place" || key === "drawing" ? undefined : value)) as ContentList
 const words = (code: string) => read(code).items.filter(({ kind }) => kind === "text").map(({ value }) => value)
 /** The refused form and the text at its place. */
 function refusal(code: string) {
@@ -286,7 +287,7 @@ describe("a React section and its HTML twin give the same list", () => {
     const list = read(pricesReact)
     const twin = facts(listOf(readContentList(pricesHtml)))
     twin.elements[1]!.classes = ["absolute", "-top-4", "size-40", "blur-sm"]
-    for (const item of twin.items) delete item.look
+    for (const item of twin.items) { delete item.look; delete item.drawn }
     expect(facts(list)).toEqual(twin)
     expect(list.groups.map(({ rows }) => rows.length)).toEqual([2, 2, 3])
     // Blurred and lifted, a pasted svg would be a background drawing.
@@ -309,7 +310,7 @@ describe("a React section and its HTML twin give the same list", () => {
 
   it("price plans of which one looks different, and a header with a closed menu", () => {
     const [plansOf, twin] = [facts(read(tiersReact)), facts(listOf(readContentList(tiersHtml)))]
-    for (const item of twin.items) delete item.look
+    for (const item of twin.items) { delete item.look; delete item.drawn }
     // The unit shows in one plan, so it is not left out.
     expect(plansOf).toEqual(twin)
 
@@ -324,7 +325,7 @@ describe("a React section and its HTML twin give the same list", () => {
 
   it("three numbers with icons from the data", () => {
     const [list, twin] = [facts(read(numbersReact)), facts(listOf(readContentList(numbersHtml)))]
-    for (const item of twin.items) delete item.look
+    for (const item of twin.items) { delete item.look; delete item.drawn }
     for (const { tag, classes } of twin.elements) if (tag === "svg") classes.unshift("absolute")
     expect(list).toEqual(twin)
   })

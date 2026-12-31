@@ -109,6 +109,7 @@
     "components/admin/blocks/dev-ai-readiness-notice.tsx",
     "components/admin/blocks/from-code-preview-frame.tsx",
     "components/admin/blocks/from-code-split.tsx",
+    "components/admin/blocks/saved-fields.ts",
     "components/admin/blocks/use-design-replace.tsx",
     "components/admin/command-palette.tsx",
     "components/admin/content-type-fields-panel.tsx",

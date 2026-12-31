@@ -3640,6 +3640,8 @@
       "own": "This block",
       "site": "Site",
       "none": "None",
+      "picture": "Picture",
+      "strength": "Strength",
       "states": "This colour also replaces the pasted colours for hover, selected or single rows."
     },
     "typography": {
@@ -3981,6 +3983,8 @@
           "hidden-part": "Hidden part",
           "movement": "Movement (Motion)",
           "fixed-part": "Part that stays in place while scrolling",
+          "icon-drawing": "Drawing of an icon: choose the icon in its field",
+          "background-drawing": "Background drawing",
           "script-file": "Script",
           "script-error": "Script with an error",
           "script-part": "Part that the script looks for",

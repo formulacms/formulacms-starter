@@ -21,9 +21,10 @@ function refusal(code: string, use?: string) {
   return { ...rest, line: place?.line }
 }
 /** The list without the places and without what was left out: the written HTML holds none of it. An icon of a package has no shapes to compare. */
+/** Without the size of a drawing by its attributes: only the list of the written HTML has it, and that is what a block is compared with. */
 function facts({ items, elements, groups }: ContentList, icons = false) {
   const noLook = (item: ContentList["items"][number]) => ({ ...item, ...(icons && item.kind === "icon" && { look: undefined }) })
-  return JSON.parse(JSON.stringify({ items: items.map(noLook), elements, groups }, (key, value) => key === "place" ? undefined : value))
+  return JSON.parse(JSON.stringify({ items: items.map(noLook), elements, groups }, (key, value) => key === "place" || key === "size" || key === "drawing" ? undefined : value))
 }
 const wordsOf = ({ items }: ContentList) => items.filter(({ kind }) => kind === "text").map(({ value }) => value)
 

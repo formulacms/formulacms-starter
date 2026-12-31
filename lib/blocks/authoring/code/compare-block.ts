@@ -9,6 +9,7 @@ import { covers, endClass, meet, outdoes, settle, widths, type EndClass } from "
 import { compareWords, isHidden, isSign } from "./compare-words"
 import { isBlock, isFlexBox, isInline, marksOf, standsApart } from "./content-list"
 import { cssIcon } from "./css-pictures"
+import { selectorParts, type Part as SelectorPart } from "./keep-css"
 import { classParts, ownName } from "./paint-containment"
 import { readBlock } from "./read-block"
 import { hidesWords, setsSight } from "./tree"
@@ -351,6 +352,92 @@ function ownLook({ classes, place = "" }: Drawn): string[] {
     (sizeOf(own) === `${side} ${side}` && !own.some(name => /:(?:size|w|h)-/.test(name)))
   return [...kept.filter(name => /^(?:bg|text)-/.test(name) || (painted && /^rounded-/.test(name)) || (/^size-\d/.test(name) && !sizeOf(own))),
     ...fits ? [] : [`${drawing} on its drawing`]]
+}
+/** The width and the height of an icon, by the screen or the dark mode where they count. "" is everywhere. */
+type Sizes = Map<string, { w?: string; h?: string }>
+const onScreen = /^(?:dark|(?:(?:max|min)-)?(?:sm|md|lg|xl|2xl)|(?:max|min)-\[[^\]]+\])$/
+/** A condition that says for which tag inside the class is: `*`, `**`, `[&_svg]`, `data-[slot=icon]`. */
+const inner = /^(?:\*\*?|\[&[^&]*\]|(data|aria)-\[([^\]]+)\])$/
+function sizesOf(all: readonly { when: string; name: string }[]): Sizes {
+  const sizes: Sizes = new Map()
+  // Tailwind writes `size-` before `w-` and `h-`.
+  for (const { when, name } of all.toSorted((a, b) => Number(b.name.startsWith("size-")) - Number(a.name.startsWith("size-")))) {
+    const [, kind, value] = /^(size|w|h)-(.+)$/.exec(name) ?? []
+    if (value) sizes.set(when, { ...sizes.get(when), ...(kind !== "h" && { w: value }), ...(kind !== "w" && { h: value }) })
+  }
+  return sizes
+}
+const sizesIn = (classes: readonly string[]) => sizesOf(classes.map(token => ({ when: classParts(token).conditions.join(":"), name: classParts(token).name })))
+/** A size in pixels, where 1 is 4 pixels as Tailwind has it. */
+function pixels(size = "") {
+  const [, step, , length, unit] = /^(?:([\d.]+)|(px)|\[([\d.]+)(px|rem)\])$/.exec(size) ?? []
+  return step ? Number(step) * 4 : length ? Number(length) * (unit === "rem" ? 16 : 1) : size === "px" ? 1 : undefined
+}
+const isSameSize = (one?: string, other?: string) => one === other || (pixels(one) !== undefined && pixels(one) === pixels(other))
+/** The class for one side or for both. Both are one class only where a block may have it: `w-[calc(100%-8px)]` is allowed, `size-[calc(100%-8px)]` is not. */
+const sizeClasses = (when: string, { w, h }: { w?: string; h?: string }) => {
+  const on = when && `${when}:`
+  return w && w === h && aiClassAllowed(`${on}size-${w}`) ? [`${on}size-${w}`] : [...(w ? [`${on}w-${w}`] : []), ...(h ? [`${on}h-${h}`] : [])]
+}
+/** The sizes of all layers. A layer that sizes a side everywhere ends that side: what stands behind it does not count. */
+function mergeSizes(layers: readonly Sizes[]): Sizes {
+  const all: Sizes = new Map()
+  for (const layer of layers) {
+    const base = all.get("") ?? {}
+    for (const [when, size] of layer) for (const side of ["w", "h"] as const)
+      if (size[side] !== undefined && base[side] === undefined && all.get(when)?.[side] === undefined) all.set(when, { ...all.get(when), [side]: size[side] })
+  }
+  return all
+}
+/** The classes of the pasted tag that size it, and that a block can have. With `hosts`, the tags around it from the nearest on: what they set for it. */
+function sizesFor(tag: ContentElement, hosts?: readonly ContentElement[]) {
+  const from = hosts ?? [tag]
+  const read = from.map((host, i) => host.classes.flatMap(token => {
+    const { conditions, name } = classParts(token), when = conditions.filter(one => onScreen.test(one)), rest = conditions.filter(one => !onScreen.test(one))
+    if (!/^(?:size|w|h)-(?:\[.+\]|auto|full|px|screen|[\d./]+|\d?x[sl]|sm|md|lg|[dls]?v[hw])$/.test(name) || !rest.every(one => inner.test(one)) || !aiClassAllowed([...when, name.replace(/^size/, "w")].join(":"))) return []
+    const parts = selectorParts(rest.reduce((all, one) => {
+      const [, kind, asked] = inner.exec(one)!
+      return one === "*" ? `${all} > *` : one === "**" ? `${all} *` : all + (kind ? `[${kind}-${asked}]` : one.slice(2, -1).replace(/(?<!\\)_/g, " "))
+    }, "*"))
+    const is = hosts ? parts.length > 1 && selects(parts, tag, hosts.slice(0, i + 1)) : !rest.length
+    return is === false ? [] : [{ when: when.join(":"), name, isSure: is === true }]
+  }))
+  const [sure, unsure] = [true, false].map(isSure => read.map(all => sizesOf(all.filter(one => one.isSure === isSure))).filter(({ size }) => size))
+  return { sure: sure!, unsure: unsure! }
+}
+/** Whether a selector means this tag, from the last of its hosts on. Undefined: that cannot be told from the paste. */
+function selects(parts: readonly SelectorPart[], tag: ContentElement, hosts: readonly ContentElement[]): boolean | undefined {
+  const { join, tokens } = parts.at(-1)!, own = isMeant(tokens, tag)
+  if (parts.length === 1) return !hosts.length && own
+  if (own === false || !hosts.length) return false
+  if (/[+~]/.test(join)) return undefined
+  const above = (join.trim() === ">" ? hosts.slice(0, 1) : hosts).map((host, i) => selects(parts.slice(0, -1), host, hosts.slice(i + 1)))
+  return above.includes(true) ? own : above.includes(undefined) ? undefined : false
+}
+function isMeant(tokens: SelectorPart["tokens"], { tag, classes, attrs }: ContentElement): boolean | undefined {
+  let answer: boolean | undefined = true
+  for (let i = 0; i < tokens.length; i++) {
+    const { kind, text, name } = tokens[i]!
+    let is: boolean | undefined
+    if (kind === "tag") is = name === "*" || name.toLowerCase() === tag
+    else if (kind === "class") is = classes.includes(name)
+    else if (kind === "attr") {
+      const [, asked, sign, wanted = ""] = /^\[\s*(class|role|(?:aria|data)-[\w-]+)\s*(?:([*^$~]?=)\s*["']?([^"'\]]*)["']?\s*)?\]$/.exec(text) ?? []
+      const value = asked === "class" ? classes.join(" ") : attrs.find(attr => attr.name === asked)?.value
+      if (asked) is = value !== undefined && (!sign || (sign === "=" ? value === wanted : sign === "*=" ? value.includes(wanted) : sign === "^=" ? value.startsWith(wanted)
+        : sign === "$=" ? value.endsWith(wanted) : value.split(/\s+/).includes(wanted)))
+    } else if (/^:(?:not|is|where)$/.test(text)) {
+      const end = tokens.findIndex((other, at) => at > i && other.text === ")" && !other.deep), inside = tokens.slice(i + 2, Math.max(end, 0))
+      const found = end < 0 || inside.some(({ kind, text }) => kind === "comb" || kind === "other" && text !== ",") ? [undefined]
+        : inside.reduce<SelectorPart["tokens"][]>((all, token) => token.text === "," ? [...all, []] : [...all.slice(0, -1), [...all.at(-1)!, token]], [[]]).map(one => isMeant(one, { tag, classes, attrs } as ContentElement))
+      const some = found.includes(true) || (found.includes(undefined) ? undefined : false)
+      is = text === ":not" && some !== undefined ? !some : some
+      if (end > i) i = end
+    }
+    if (is === false) return false
+    if (is === undefined) answer = undefined
+  }
+  return answer
 }
 /** The class gives an icon the width and the height of this viewBox, one to the other. */
 function isRatio(name: string, [width, height]: NonNullable<ContentElement["viewBox"]>) {
@@ -854,6 +941,10 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     say("lost", `what the button "${name}" does with a script`, "nothing: a block has no script", { place, loss: "script-button", name })
   }
 
+  // An icon that several places draw from one field has the first of its drawings.
+  const icons = new Map(pairs.toReversed().flatMap(({ items: [item], drawn: [found] }) => item!.kind === "icon" && typeof item!.drawn === "object" && found!.kind === "icon" && found!.path ? [[found!.path, item!.drawn] as const] : []))
+  if (icons.size) result.icons = [...icons].map(([path, drawn]) => ({ path, drawn }))
+
   // Every icon, picture and address waits for the site owner.
   const seen = new Set<string>()
   for (const { path, offset, kind, filled, order } of occurrences) {
@@ -945,9 +1036,91 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     lose(must!, tag, found, where)
     lose(may!, tag, found, where, "text-format")
   }
-  /** The viewBox of each pasted icon that this place of the code draws: one, or one for each row of a list. */
-  const viewBoxesAt = ({ offset }: Drawn) => pairs.filter(({ drawn: [found] }) => found!.offset === offset)
-    .map(({ items: [item] }) => tagOf(item!).viewBox).filter(box => box !== undefined)
+  /** The pasted icons that this place of the code draws: one, or one for each row of a list. */
+  const iconsAt = ({ offset }: Drawn) => pairs.filter(({ drawn: [found] }) => found!.offset === offset).map(({ items: [item] }) => item!)
+  const viewBoxesAt = (icon: Drawn) => iconsAt(icon).map(item => ratioOf(tagOf(item))).filter(box => box !== undefined)
+  const hostsAround = (tag: ContentElement): ContentElement[] => { const host = pasted.get(tag.parent ?? ""); return host ? [host, ...hostsAround(host)] : [] }
+  const knownAround = new Map<ContentElement, ReturnType<typeof sizesFor>>()
+  /** What the tags around a pasted svg set for its size. */
+  function sizesAround(tag: ContentElement) {
+    if (!knownAround.has(tag)) knownAround.set(tag, tag.drawing ? sizesFor(tag, hostsAround(tag)) : { sure: [], unsure: [] })
+    return knownAround.get(tag)!
+  }
+  /** The ratio that gives an svg its second side, because the classes on it or around it size only one. */
+  function ratioOf(tag: ContentElement) {
+    if (tag.viewBox || !sizesAround(tag).sure.length) return tag.viewBox
+    const { w = "auto", h = "auto" } = pastedSizes(tag).get("") ?? {}
+    return (w === "auto") !== (h === "auto") && !tag.classes.some(name => name.startsWith("aspect-")) ? tag.drawing!.ratio : undefined
+  }
+  /** Every size that the paste gives an svg: in its own classes and `style`, from the tags around it, and in its attributes. A selector around it that
+   * cannot be judged counts only where nothing else sizes the svg. */
+  function pastedSizes(tag: ContentElement) {
+    const { width: w, height: h } = tag.drawing!, { sure, unsure } = sizesAround(tag)
+    const style = tag.attrs.find(({ name }) => name === "style")?.value ?? ""
+    const inline = [...style.matchAll(/(?:^|;)\s*(width|height)\s*:\s*(\d*\.?\d+(?:px|r?em))\s*(?=;|$)/g)].map(([, side, value]) => ({ when: "", name: `${side![0]}-[${value}]` }))
+    return mergeSizes([sizesOf(inline), ...sizesFor(tag).sure, ...sure, new Map([["", { w, h }]]), ...unsure])
+  }
+  /** The drawings of a list that size one side of their box and have different ratios: each row has its own (`ratio` of KitIcon). */
+  function ownRatios(icon: Drawn) {
+    const boxes = iconsAt(icon).flatMap(item => typeof item.drawn === "object" && (ratioOf(tagOf(item)) || tagOf(item).classes.includes("tag-svg")) ? [item.drawn] : [])
+    return new Set(boxes.map(({ width, height }) => (width / height).toFixed(3))).size > 1
+  }
+  /** The rows of a list whose svgs have boxes of different sizes. `same`: the side that is the same in all rows, when each drawing fills its box or
+   * the box of its attributes: then `ratio="own"` gives each row its other side, by `first` where a place is empty. Without it the block has the
+   * size of the first row, `tag`, for all. */
+  function sizedRows(icon: Drawn) {
+    const rows = iconsAt(icon).flatMap(item => {
+      const tag = tagOf(item), ratio = tag.drawing?.ratio
+      if (typeof item.drawn !== "object" || !ratio || tag.classes.some(name => name === "tag-svg" || name.startsWith("aspect-"))) return []
+      const { w = "auto", h = "auto" } = pastedSizes(tag).get("") ?? {}, [width, height] = [pixels(w), pixels(h)], shape = item.drawn.width / item.drawn.height
+      const round = (side: number) => `[${Math.round(side * 100) / 100}px]`
+      const box = { w: w === "auto" && height ? round(height * ratio[0] / ratio[1]) : w, h: h === "auto" && width ? round(width / (ratio[0] / ratio[1])) : h }
+      const boxes = [[pixels(box.w), pixels(box.h)], [pixels(tag.drawing!.width), pixels(tag.drawing!.height)]]
+      return [{ tag, box, ratio, isOpen: !!ratioOf(tag), fills: boxes.some(([wide, high]) => wide && high && Math.abs(wide / high / shape - 1) < 0.02) }]
+    })
+    // `ownRatios` knows the lists where nothing sizes the other side.
+    if (new Set(rows.map(({ box: { w, h } }) => `${w} ${h}`)).size < 2 || rows.every(({ isOpen }) => isOpen)) return
+    const same = rows.every(({ fills }) => fills) ? (["w", "h"] as const).find(side => rows[0]!.box[side] !== "auto" && new Set(rows.map(({ box }) => box[side])).size === 1) : undefined
+    return { same, side: same && rows[0]!.box[same], first: rows[0]!.ratio, tag: rows[0]!.tag }
+  }
+  /** The size that the paste gives the svg (`pastedSizes`), where the code has none: each side and each screen apart. Without it a drawing is as wide
+   * as its row, or has no height. Icons of the block do not get it from a tag around them, as an svg does from `[&_svg]:size-4`: they are drawn in a
+   * tag of their own. A tile has a size of its own. With `h-auto` the height follows the width by the ratio, as in the paste. */
+  function lacksSize(icon: Drawn): string[] {
+    const { same, side, tag = iconsAt(icon).map(tagOf).find(({ drawing }) => drawing) } = sizedRows(icon) ?? {}
+    if (!tag?.drawing || icon.place === "tile" || tag.classes.includes("tag-svg")) return []
+    const code = sizesIn(icon.classes), sizes = pastedSizes(tag), isShaped = icon.classes.some(name => name.startsWith("aspect-"))
+    // `ratio="own"` gives the other side. In the code, one side and a ratio are a size too.
+    if (same) sizes.set("", { [same]: side })
+    const lacks = [...sizes].flatMap(([when, size]) => {
+      const own = code.get(when) ?? {}
+      const isGiven = (one: "w" | "h") => !size[one] || (!when && size[one] === "auto") || (own[one] !== undefined && !(same && !when && own[one] === "auto")) || (!when && !same && isShaped && !!(own.w ?? own.h))
+      return sizeClasses(when, { ...(!isGiven("w") && { w: size.w }), ...(!isGiven("h") && { h: size.h }) })
+    })
+    const all = sizesIn([...icon.classes, ...lacks]), base = all.get("") ?? {}, sides = [base.w ?? "auto", base.h ?? "auto", ...[...all.values()].flatMap(({ w, h }) => [w, h])]
+    const isOpen = !same && !isShaped && sides.includes("auto") && sides.some(size => size && size !== "auto")
+    return [...lacks, ...(isOpen && tag.drawing.ratio && !tag.classes.some(name => name.startsWith("aspect-")) ? [`aspect-[${tag.drawing.ratio.join("/")}]`] : [])]
+  }
+  const complete = new Map<number, string[]>()
+  /** The classes of an icon of the code with the size that the product adds. */
+  function withSize(icon: Drawn) {
+    if (!complete.has(icon.offset)) complete.set(icon.offset, [...icon.classes, ...lacksSize(icon)])
+    return complete.get(icon.offset)!
+  }
+  /** The icon of the block has the size of this class of the pasted svg, in whatever words. */
+  function hasSize(token: string, tag: ContentElement, icon: Drawn) {
+    const [[when, size] = []] = [...sizesIn([token])]
+    if (icon.tag !== "KitIcon" || icon.place === "tile" || !tag.drawing || !size || tag.classes.includes("tag-svg")) return false
+    const now = sizesIn(withSize(icon)).get(when!) ?? {}, { same } = sizedRows(icon) ?? {}
+    return (["w", "h"] as const).every(side => size[side] === undefined || (!when && !!same && side !== same) || isSameSize(size[side], now[side] ?? (when ? undefined : "auto")))
+  }
+  /** What an icon needs that has one side and the ratio of its drawing, so that it is no wider than its cell, as an svg in most places.
+   * `min-w-0`: else a row, and a grid cell that is as wide as its content, never make it smaller. A `max-w-` of the paste wins. */
+  function fitsCell(icon: Drawn, more: readonly string[]): string[] {
+    const classes = [...icon.classes, ...more], has = (start: string) => classes.some(name => name.replace(/^!/, "").startsWith(start))
+    if (icon.place === "tile" || classes.includes("tag-svg") || !(has("aspect-") || wide.some(({ offset }) => offset === icon.offset)) || (has("max-w-") && !classes.includes("max-w-full"))) return []
+    return [...(has("max-w-") ? [] : ["max-w-full"]), ...(has("min-w-") ? [] : ["min-w-0"])]
+  }
   /** The classes that an icon field may have more than the pasted icon. Undefined: the list cannot tell. */
   function iconMay(name: string, tag: ContentElement, icon: Drawn, boxes: ContentElement[]): boolean | undefined {
     const none = (pattern: RegExp) => !tag.classes.some(token => pattern.test(token))
@@ -955,7 +1128,21 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     if (name === "bg-transparent") return none(/^bg-/)
     if (name === "text-current") return none(/^text-(?!(?:xs|sm|base|lg|\d?xl)$)/)
     if (name === "rounded-none") return none(/^rounded/)
-    if (name.startsWith("aspect-")) return !!tag.viewBox && viewBoxesAt(icon).some(box => isRatio(name, box))
+    const { same, first } = sizedRows(icon) ?? {}
+    if (name.startsWith("aspect-")) return (!!ratioOf(tag) && viewBoxesAt(icon).some(box => isRatio(name, box))) || (!!same && isRatio(name, first!)) || iconsAt(icon).map(tagOf).some(one => {
+      const { w, h } = (one.drawing && pastedSizes(one).get("")) ?? {}, [width, height] = [pixels(w), pixels(h)]
+      return !!width && !!height && isRatio(name, [width, height])
+    })
+    // The size that the paste gives there, each side and each screen apart.
+    const [[when, size] = []] = [...sizesIn([name])]
+    if (size) {
+      const isIt = (test: (one?: string, other?: string) => boolean) => iconsAt(icon).map(tagOf).some(one => {
+        const given = one.drawing && !one.classes.includes("tag-svg") ? pastedSizes(one).get(when!) : undefined
+        return !!given && (["w", "h"] as const).every(side => size[side] === undefined || test(size[side], given[side]))
+      })
+      if (isIt((one, other) => one === other)) return true
+      if (isIt(isSameSize)) return undefined
+    }
     const round = roundAt(name)
     if (round !== undefined) return !tag.classes.some(token => roundAt(token) === round) && icon.classes.filter(token => roundAt(token) === round).length === 1 &&
       boxes.some(({ classes }) => classes.some(token => roundAt(token) === round))
@@ -1051,8 +1238,10 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     twins.set(tag, there)
     if (runsIn(tag, there)) say("wrong-html", `as="${/^h/.test(tag.tag) ? "p" : tag.tag}", a block as in the paste`, "a span in the line", { ...where, path: ofLine.get(there.id) })
     const zeros = zeroMargins(tag, there)
-    const namesDrawing = (name: string) => tag.tag === "svg" && there.tag === "KitIcon" && lucideName.test(name)
-    for (const name of tag.classes) if (!there.classes.includes(name) && !zeros.some(zero => cn(endClass(name, true).name, zero) === zero)) {
+    const isOwn = there.tag === "KitIcon" && ownRatios(there) && tag.holds.some(id => typeof itemOf.get(id)?.drawn === "object")
+    // The mark with which `keepCss` gives a drawing its ratio says nothing where each row has its own.
+    const namesDrawing = (name: string) => tag.tag === "svg" && there.tag === "KitIcon" && (lucideName.test(name) || (isOwn && /^with-ratio-\d+$/.test(name)))
+    for (const name of tag.classes) if (!there.classes.includes(name) && !hasSize(name, tag, there) && !zeros.some(zero => cn(endClass(name, true).name, zero) === zero)) {
       if (there.tag === "KitIcon" && tag.tag !== "svg" && !tag.classes.some(name => cssIcon.test(name)) && !pasted.get(tag.id)?.holds.some(id => itemOf.get(id)?.kind === "text"))
         open(`${name} on ${tag.tag}`, "the class may only name the drawing of an icon font", tag.place, path)
       else if (namesDrawing(name)) open(`${name} on ${tag.tag}`, "the class only names the drawing", tag.place, path)
@@ -1073,12 +1262,15 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
         if (!waits(name, tag, false, tell)) tell(excuse(name, tag, false))
       }
     }
+    const sized = there.tag === "KitIcon" && tag.size && !sizesAround(tag).sure.length ? sizedRows(there) : undefined
+    if (sized?.tag.size && !sized.same && tag.size!.join() !== sized.tag.size.join())
+      say("class-lost", `w-[${tag.size![0]}px] h-[${tag.size![1]}px]`, `not on ${there.tag}`, { ...where, loss: "row-difference" })
     if (there.tag !== "KitIcon" || !tag.viewBox) return
     // An empty icon field has no drawing that makes it wide. One code draws all the rows of a list, so it has the ratio of one of them.
-    const ratioOn = (box: [number, number]) => there.classes.some(name => isRatio(name, box))
+    const ratioOn = (box: [number, number]) => withSize(there).some(name => isRatio(name, box))
     const [all, [width, height]] = [viewBoxesAt(there), tag.viewBox]
     const other = all.some(ratioOn)
-    if (!ratioOn(tag.viewBox) && (other || width !== height))
+    if (!ratioOn(tag.viewBox) && (other || width !== height) && !(other && isOwn))
       say("class-lost", `aspect-[${(other ? tag.viewBox : all[0] ?? tag.viewBox).join("/")}]`, `not on ${there.tag}`, { ...where, loss: other ? "row-difference" : undefined })
   }
 
@@ -1438,6 +1630,17 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   for (const fault of apartFaults) fault.found += "; not every row is hidden: when only the first shows, write `hidden first-of-type:block` on the li, when only the last shows, `hidden last-of-type:block`; else each of these rows gets fields of its own, without a list"
   const first = [...twins].find(([tag]) => tag.first)?.[1]
   if (first) result.firstTag = first.offset
+  // A list draws one tag of the code once for each row.
+  const drawnIcons = [...new Map(elements.filter(({ tag }) => tag === "KitIcon").map(icon => [icon.offset, icon])).values()]
+  const wide = drawnIcons.flatMap(icon => {
+    const { same, first } = sizedRows(icon) ?? {}
+    return same ? [{ offset: icon.offset, same, first }] : ownRatios(icon) ? [{ offset: icon.offset }] : []
+  })
+  if (wide.length) result.ownRatios = wide
+  for (const icon of drawnIcons) {
+    const size = lacksSize(icon), lacks = [...size, ...fitsCell(icon, size)]
+    if (lacks.length) (result.buttons ??= []).push({ offset: icon.offset, classes: lacks })
+  }
   result.faults.sort((a, b) => (a.place?.start ?? Infinity) - (b.place?.start ?? Infinity) || 0)
   result.verdict = result.faults.length ? "faults" : result.notCompared.length ? "not-fully-compared" : "no-fault-found"
   return result

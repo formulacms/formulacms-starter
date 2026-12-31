@@ -81,7 +81,7 @@ function weightOf(parts: Part[]) {
 type About = { one: CssDeclaration; own: string[]; isAlways: boolean; weight: number }
 const endOf = /::?(?:before|after)$/
 /** What the CSS of a paste says of one of its tags. */
-function lookIn({ rules, body, every, bodyTag, page, reaches }: Page) {
+export function lookIn({ rules, body, every, bodyTag, page, reaches }: Page) {
   const inside = (tag: Tag) => (tag === bodyTag && !tag.sourceCodeLocation ? page : tag).childNodes
   const children = (tag: Tag) => inside(tag).filter(isTag), all = (tag: Tag): Tag[] => children(tag).flatMap(child => [child, ...all(child)])
   const parts = [...every.filter(({ tagName }) => !/^(?:html|body|head)$/.test(tagName)), bodyTag]
@@ -107,7 +107,7 @@ function lookIn({ rules, body, every, bodyTag, page, reaches }: Page) {
   return { inside, children, all, parts, inStyle, about, countsChildren }
 }
 const withoutEnd = (parts: Part[]) => parts.map((part, i) => i < parts.length - 1 ? part : { ...part, tokens: part.tokens.filter(({ text, deep }) => deep || !endOf.test(text)) })
-const winner = (list: About[]) => list.reduce<About | undefined>((best, one) => !best || one.weight >= best.weight ? one : best, undefined)
+export const winner = (list: About[]) => list.reduce<About | undefined>((best, one) => !best || one.weight >= best.weight ? one : best, undefined)
 
 const isPadding = /^padding(?:-(?:top|right|bottom|left))?$/i
 /** The space inside a tag at one side, as it is written for every width. */
@@ -374,9 +374,9 @@ function sheetEdits(styles: Tag[], css: string): Edit[] {
   return [...styles.map(({ sourceCodeLocation: at }) => ({ start: at!.startOffset, end: at!.endOffset, by: "" })), { start: at, end: at, by: `<style>\n${css}\n</style>` }]
 }
 
-/** An answer of AI without `frame` and `sizes`. Only the product writes them (`withFrames`): on any other picture `frame` would cut what is shown whole.
+/** An answer of AI without `frame` and `sizes`, and without the `ratio` of an icon. Only the product writes them (`withFrames`, `withButtonBoxes`): on any other picture `frame` would cut what is shown whole.
  * The prompt of Snapshot offers `sizes`, which only chooses the file to load: there only `frame` goes. */
-export const withoutFrames = (body: string, names = ["frame", "sizes"]) => body.replace(/<(?:KitImage|BlockImage)\b(?:"[^"]*"|'[^']*'|\{[^}]*\}|[^"'{>])*>/g, image => image.replace(/\s*([\w-]+)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})/g, (prop, name: string) => names.includes(name) ? "" : prop))
+export const withoutFrames = (body: string, names = ["frame", "sizes"]) => body.replace(/<(?:KitImage|BlockImage|KitIcon)\b(?:"[^"]*"|'[^']*'|\{[^}]*\}|[^"'{>])*>/g, image => image.replace(/\s*([\w-]+)\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})/g, (prop, name: string) => name === "ratio" || names.includes(name) ? "" : prop))
 /** The block with what makes a crop and a focal point of the site owner fill the place of such a photo too, and a phone load a small file. */
 export const withFrames = (body: string) => body.replace(/<KitImage\b[^>]*?className="([^"]*)"/g, (image, list: string) => {
   const names = list.split(/\s+/), fills = names.some(name => /^photo-\d+-cover$/.test(name)) || (behind.concat("object-cover").every(name => names.includes(name)) && !names.some(name => /:object-(?:contain|fill)$/.test(name)))

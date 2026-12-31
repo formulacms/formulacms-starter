@@ -635,6 +635,15 @@ describe("isRequiredField", () => {
     expect(gaps({ price: 0 })).toEqual([])
   })
 
+  test("a background picture of the Block editor warns while the grey sample stands in it, and never without a value", () => {
+    const gaps = (primary: Record<string, unknown>) => codes(blockFieldGaps(
+      { type: "own-block", primary: group({ background: image().optional() }) }, { ...block(primary), type: "own-block" }, { warnOptional: true }))
+    // The block is new on the page, or the page used it before the field came.
+    expect(gaps({ background: image().default })).toEqual([{ code: "placeholder_image", path: "primary.background", kind: "image" }])
+    expect(gaps({})).toEqual([])
+    expect(gaps({ background: { ...image().default, url: "https://example.com/lake.jpg" } })).toEqual([])
+  })
+
   test("only the checklist asks for the warning: the writer and the second check at Publish are as before", () => {
     const def = { type: "hero", primary: group({ subtitle: text().optional() }) }
     const hero = { ...block({ subtitle: "" }), type: "hero" }

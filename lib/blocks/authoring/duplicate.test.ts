@@ -14,6 +14,9 @@ import { copyLibraryPaths } from "@/test-utils/fixture-place"
 import { savedEntry } from "@/test-utils/link-blocks"
 import { dirname, join } from "node:path"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
+import { saveBackground, undoBackground } from "../visual-tweak/background-save"
+import { hashTweakSource } from "../visual-tweak/class-operations"
+import { enumerateTweakLocations } from "../visual-tweak/tweak-loc-core.cjs"
 import { checkSiteFileImports } from "../../site/import-allowlist"
 import { blockPaths } from "../../site/paths"
 import { adaptPaste } from "./code/adapt-paste"
@@ -83,6 +86,11 @@ async function catalog(library = readBlockPresentationCatalog()) {
 }
 async function copy(type: string, label: string, options: Partial<Parameters<typeof duplicateBlock>[3]> = {}) {
   return duplicateBlock(type, (await duplicateRevision(type, root))!, label, { root, catalog, unused: async () => true, ...options })
+}
+const facts = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown
+const sources = (type: string) => {
+  const { descriptor, renderer } = blockPaths(type, root)
+  return Promise.all([descriptor, renderer].map(read))
 }
 async function definition(type: string) {
   return loadCurrentBlockDefinition(root, (await readManifest(root)).find(e => e.type === type)!)
@@ -390,16 +398,14 @@ test("the final precondition sees intervening source changes, and first use duri
   expect(await files()).toEqual(before)
 })
 
-test("unsupported CSS, renderer dependencies, optional fields and unknown installation refuse without writing", async () => {
+test("unsupported CSS, renderer dependencies and unknown installation refuse without writing", async () => {
   await custom()
   const paths = blockPaths("photo-card", root)
-  const descriptor = await read(paths.descriptor)
   const checks = [
     [paths.style, "body { color: red }"],
     [paths.style, '[data-block="photo-card"]:not(:where(.dark *)) p { color: red }'],
     [paths.style, '[data-block="photo-card"] .prose p { color: red }'],
     [paths.renderer, 'import "./other"\n' + await read(paths.renderer)],
-    [paths.descriptor, descriptor.replace(/caption: text\((.*?)\)/, "caption: text($1).optional()")],
     [".formulacms/place.json", "{}"],
   ] as const
   for (const [path, invalid] of checks) {
@@ -412,6 +418,47 @@ test("unsupported CSS, renderer dependencies, optional fields and unknown instal
     await write(path, valid)
   }
 })
+
+// Walk of 0.6.6, fault 3.
+test("a block with a saved background picture is copied with it, and Undo in the original does not touch the copy", async () => {
+  await custom()
+  const before = await sources("photo-card")
+  const backend = { address: "http://127.0.0.1:3210", read: async () => ({ fields: JSON.stringify(await definition("photo-card")), photos: false }) }
+  const saved = await saveBackground({ root, type: "photo-card", operations: [], background: {
+    target: enumerateTweakLocations(before[1]!, blockPaths("photo-card", root).renderer).find(({ tag }) => tag === "section")!.loc,
+    sourceHash: hashTweakSource(before[1]!), strength: "50" } }, { backend, runGate: async () => {} })
+  if (!saved.ok) throw new Error(saved.error)
+  expect(await copy("photo-card", "Notes")).toEqual({ type: "notes" })
+  const copied = await sources("notes")
+  const drawn = (text: string) => text.slice(text.indexOf("<section"), text.lastIndexOf("</section>"))
+  expect(drawn(copied[1]!)).toBe(drawn((await sources("photo-card"))[1]!))
+  expect(drawn(copied[1]!)).toContain('fieldPath="primary.background"')
+  const [original, clone] = [await definition("photo-card"), await definition("notes")]
+  expect(facts(clone.primary)).toEqual(facts(original.primary))
+  expect(clone.preview).toEqual(original.preview)
+  expect(clone.fieldLabels).toEqual(original.fieldLabels)
+  expect(await undoBackground({ root, type: "photo-card", checkpointId: saved.checkpointId! }, backend)).toMatchObject({ ok: true })
+  expect(await sources("photo-card")).toEqual(before)
+  expect(await sources("notes")).toEqual(copied)
+  // A copy of the copy is copied in the same way.
+  expect(await copy("notes", "New Portrait")).toEqual({ type: "new-portrait" })
+}, 60_000)
+
+test("a block with a field that is not required is copied with it, with a sample text and without one", async () => {
+  await custom()
+  const { descriptor } = blockPaths("photo-card", root)
+  const required = await read(descriptor)
+  const optional = required.replace(/caption: text\((.*?)\)/, "caption: text($1).optional()")
+  expect(optional).not.toBe(required)
+  await write(descriptor, optional)
+  expect(await copy("photo-card", "New Portrait")).toEqual({ type: "new-portrait" })
+  expect(facts((await definition("new-portrait")).primary)).toEqual(facts((await definition("photo-card")).primary))
+  const empty = optional.replace(/("?caption"?: )"[^"]+"/, `$1""`)
+  expect(empty).not.toBe(optional)
+  await write(descriptor, empty)
+  expect(await copy("photo-card", "Second Portrait")).toEqual({ type: "second-portrait" })
+  expect((await definition("second-portrait")).preview).toEqual((await definition("photo-card")).preview)
+}, 60_000)
 
 test("child selection writes only independent site-owned files and preserves the library", async () => {
   await fixture()

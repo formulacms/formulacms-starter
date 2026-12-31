@@ -15,6 +15,7 @@ import {
 } from "@/convex/lib/blocks"
 import { group, list, richText } from "@/convex/lib/blocks/primitives"
 import { createSampleBlock } from "@/lib/blocks/sample"
+import { pastedIconFile, pastedIconValue } from "@/convex/lib/blocks/pastedIcon"
 import { BLOCK_METADATA, type BlockMetadata } from "@/lib/blocks/builder"
 import { getFunctionName } from "convex/server"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
@@ -31,6 +32,8 @@ const mocks = vi.hoisted(() => ({
   confirm: vi.fn(),
   prompt: vi.fn(),
   error: vi.fn(),
+  savePastedIcons: vi.fn(),
+  sampleIcons: { current: undefined as unknown },
   installedTypes: null as string[] | null,
   metadata: null as Record<string, BlockMetadata> | null,
   formGate: "on" as "on" | "off" | "loading" | "error" | "needs_setup",
@@ -47,6 +50,14 @@ const mocks = vi.hoisted(() => ({
       | { status: "success"; data: string[] },
   },
 }))
+
+vi.mock("@/lib/blocks/sample", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/blocks/sample")>()
+  return { ...actual, createSampleBlock: (...input: Parameters<typeof actual.createSampleBlock>) => {
+    const block = actual.createSampleBlock(...input)
+    return mocks.sampleIcons.current ? { ...block, primary: { ...("primary" in block ? block.primary : {}), icons: mocks.sampleIcons.current } } : block
+  } }
+})
 
 vi.mock("./admin-module-state-provider", () => ({
   useBlockModuleAvailability: () => ({ form: mocks.formGate === "on" }),
@@ -90,6 +101,7 @@ vi.mock("./blocks/block-states", async (importOriginal) => ({
   useBlockStates: () => ({ states: mocks.states, asked: mocks.asked }),
 }))
 vi.mock("convex/react", () => ({
+  useAction: () => mocks.savePastedIcons,
   useQuery: vi.fn(() => []),
   useQuery_experimental: vi.fn(({ query }) =>
     getFunctionName(query) === "cms/blocks:getPresentationCatalog"
@@ -292,6 +304,88 @@ describe("BlockBuilder block list editing", () => {
       expect(next()).toEqual([body, hero])
     }
   )
+
+  describe("a block with the icons of a pasted section", () => {
+    const drawn = (d: string) => pastedIconValue(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" width="9" height="9" fill="currentColor"><path d="${d}"/></svg>`)!
+    const [cap, tick] = [drawn("M1 1h7v7z"), drawn("M2 2h5v5z")]
+    const file = (n: string) => ({ storageId: n, url: `https://cms.example.com/api/storage/${n}`, width: 9, height: 9, textColour: true })
+    type Icons = { primary: { icons: unknown } }
+    const start = (locale: "en" | "fr" = "en") => {
+      mocks.sampleIcons.current = [cap, tick, cap]
+      const view = renderBuilder({ locale, pickerOpen: true })
+      const { sample } = { en, fr }[locale].editor.blockBuilder
+      const add = screen.getByRole("button", { name: `${sample} — ${readBlockDefinition(bannerType)!.labels![locale].label}` })
+      const added = () => vi.mocked(view.onChange).mock.calls.map(([blocks]) => blocks.map((block: unknown) => (block as Icons).primary.icons))
+      return { add, added, view }
+    }
+    afterEach(() => { mocks.sampleIcons.current = undefined })
+
+    it.each(["en", "fr"] as const)("each drawing is saved once, and the page holds the files, also after a second press (%s)", blockProfile([]), async (locale) => {
+      let answer!: (files: unknown) => void
+      mocks.savePastedIcons.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      const { add, added } = start(locale)
+      fireEvent.click(add)
+      expect(add).toBeDisabled()
+      fireEvent.click(add)
+      expect(mocks.savePastedIcons.mock.calls).toEqual([[{ files: [cap, tick].map(pastedIconFile) }]])
+      expect(added()).toEqual([])
+      await act(async () => answer([file("a"), file("b")]))
+      expect(added()).toEqual([[[file("a"), file("b"), file("a")]]])
+      expect(add).toBeEnabled()
+    })
+
+    it("a block whose icons are saved after the editor went to another language is not added there", blockProfile([]), async () => {
+      let answer!: (files: unknown) => void
+      mocks.savePastedIcons.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve }))
+      const { add, added, view } = start()
+      fireEvent.click(add)
+      view.rerender(<BlockBuilder title="About us" blocks={[]} onChange={view.onChange} currentLocale="fr" pickerOpen onPickerOpenChange={view.onPickerOpenChange} />)
+      await act(async () => answer([file("a"), file("b")]))
+      expect(added()).toEqual([])
+      expect(mocks.error).toHaveBeenCalledWith(en.editor.blockBuilder.changedDuringEdit)
+    })
+
+    // Without a connection the files wait until it is back, so the first answer comes after all else.
+    it.each(["Cancel", "Escape", "the page editor"])("a picker closed by %s while the files are saved adds nothing, and Add works again at once", blockProfile([]), async (way) => {
+      const answers: ((files: unknown) => void)[] = []
+      mocks.savePastedIcons.mockReset().mockImplementation(() => new Promise((resolve) => { answers.push(resolve) }))
+      mocks.sampleIcons.current = [cap, tick, cap]
+      const onChange = vi.fn()
+      const page = createSampleBlock(bannerType)
+      function Page() {
+        const [open, setOpen] = useState(true)
+        return <>
+          <button type="button" onClick={() => setOpen(false)}>Other panel</button>
+          <BlockBuilder title="About us" blocks={[page]} onChange={onChange} currentLocale="en" pickerOpen={open} onPickerOpenChange={setOpen} />
+        </>
+      }
+      render(<Page />)
+      const sample = () => screen.getByRole("button", { name: `${en.editor.blockBuilder.sample} — ${readBlockDefinition(bannerType)!.labels!.en.label}` })
+      fireEvent.click(sample())
+      if (way === "Escape") fireEvent.keyDown(document.activeElement!, { key: "Escape" })
+      else fireEvent.click(screen.getByRole("button", { name: way === "Cancel" ? en.editor.blockBuilder.cancel : "Other panel" }))
+      expect(screen.queryByText(en.editor.blockBuilder.chooseType)).toBeNull()
+      fireEvent.click(screen.getByRole("button", { name: en.editor.blockBuilder.add }))
+      expect(sample()).toBeEnabled()
+      fireEvent.click(sample())
+      expect(answers).toHaveLength(2)
+      await act(async () => answers[0]!([file("a"), file("b")]))
+      expect(onChange).not.toHaveBeenCalled()
+      expect(sample()).toBeDisabled()
+      await act(async () => answers[1]!([file("c"), file("d")]))
+      expect(onChange).toHaveBeenCalledTimes(1)
+      expect((onChange.mock.calls[0]![0] as Icons[])[1]!.primary.icons).toEqual([file("c"), file("d"), file("c")])
+    })
+
+    it("a failed upload still adds the block, with empty icons and a message", blockProfile([]), async () => {
+      vi.spyOn(console, "error").mockImplementationOnce(() => {})
+      mocks.savePastedIcons.mockReset().mockRejectedValue(new Error("offline"))
+      const { add, added } = start()
+      await act(async () => fireEvent.click(add))
+      expect(added()).toEqual([[["", "", ""]]])
+      expect(mocks.error).toHaveBeenCalledWith("Upload failed")
+    })
+  })
 
   it.each(["mouse", "touch"] as const)(
     "R4 toggles a controlled disclosure once per %s gesture",

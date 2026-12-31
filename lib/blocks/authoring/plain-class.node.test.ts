@@ -17,13 +17,14 @@ it("takes a plain value in brackets, and refuses an address, a variable, a selec
     "rotate-[28deg]", "skew-y-[28deg]", "after:-translate-x-[0.5px]",
     "text-white", "border-black", "text-blue-600",
     "[clip-path:circle(50%)]", "grid-cols-[24px_1fr]", "shadow-[0_4px_9px_-4px_rgba(51,45,45,0.7)]", "w-[calc(100%-1rem)]",
+    "rounded-[inherit]",
   ]
   // Tailwind scans test files, so assemble the local URL class only at runtime.
   const backgroundUrl = ["bg-[", "url(x)]"].join("")
   const refused = [
     "[&>p]:mt-2", backgroundUrl, "[--x:1px]", "w-[var(--x)]", "w-[calc(100%-var(--x))]", "drop-shadow-[0_1px_2px_#000]", "scroll-p-[calc(1px+1rem)]",
     "min-[400px]:flex", "data-[x]:hidden", "@[400px]:grid", "text-[rgb(var(--x))]",
-    "w-[16/9]", "w-[28deg]",
+    "w-[16/9]", "w-[28deg]", "w-[inherit]", "rounded-[initial]",
     "bg-[rgb(255_0_0/0.5/0.5)]", "bg-[rgb(255_0_0//50%)]", "bg-[#abc/def]", "aspect-[16/9/2]",
     "bg-[rgb(/50%)]", "bg-[rgb(255_0_0/)]",
   ]

@@ -200,6 +200,22 @@ describe("icon field", () => {
     expect(within(dialog).getByRole("heading", { name: /Social logos/ })).toBeInTheDocument()
     expect(within(dialog).getByRole("tab", { name: "My icons" })).toBeInTheDocument()
   })
+  it("a pasted icon with the colour of the text keeps it when it is picked again, and gets no colour note", () => {
+    const file = { _id: "m2", storageId: "s2", filename: "Pasted icon 3f9a12c4.svg", mimeType: "image/svg+xml", url: "https://cms.example.com/api/storage/s2", kind: "icon", textColour: true }
+    mediaMocks.files = [file]
+    mediaMocks.file = file
+    const onChange = vi.fn()
+    render(<Harness onChange={onChange} />)
+    const dialog = openPicker()
+    fireEvent.mouseDown(within(dialog).getByRole("tab", { name: "My icons" }), { button: 0, ctrlKey: false })
+    fireEvent.click(within(dialog).getByRole("button", { name: "Pasted icon 3f9a12c4 SVG" }))
+    expect(onChange.mock.lastCall?.[0].glyph).toMatchObject({ storageId: "s2", textColour: true })
+    expect(screen.getByText("Pasted icon 3f9a12c4.svg")).toBeInTheDocument()
+    expect(screen.queryByText(/keeps its own colours/)).toBeNull()
+    mediaMocks.files = []
+    mediaMocks.file = null
+  })
+
   it("picks an uploaded icon and shows its colour note", () => {
     const file = { _id: "m1", storageId: "s1", filename: "flower.svg", mimeType: "image/svg+xml", url: "/flower.svg", kind: "icon" }
     mediaMocks.files = [file]

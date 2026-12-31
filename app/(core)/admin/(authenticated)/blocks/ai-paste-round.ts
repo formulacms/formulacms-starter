@@ -19,6 +19,7 @@ import { checkBlockName, diagnostic, hasCodeName, noAnswer, pasteRefusals, sizeW
 import { buildableScript, isInstalled, keepScript, marksWithoutPlace } from "@/lib/blocks/authoring/code/keep-script"
 import { keepCss } from "@/lib/blocks/authoring/code/keep-css"
 import { withLooseCss } from "@/lib/blocks/authoring/code/loose-css"
+import { withoutIconShapes } from "@/lib/blocks/authoring/code/content-list"
 import { notCopied, type NotCopied } from "@/lib/blocks/authoring/code/not-copied"
 import { pastedHtml, type FromReact } from "@/lib/blocks/authoring/code/react-paste"
 import { readAiAnswer } from "@/lib/blocks/authoring/code/read-answer"
@@ -166,7 +167,7 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
       // The text was proven as one prompt. Codex and the Anthropic API refuse an empty system text.
       systemPrompt: "Answer the request.",
       prompt: pastePrompt(read.code, last && { answer: last.answer, faults: last.faults.map(({ line }) => line) },
-        read.list.leftOut.filter(({ code }) => code === "hidden-part"), cardLinkLines(read.list), !!css),
+        read.list.leftOut.filter(({ code }) => code === "hidden-part"), cardLinkLines(read.list), !!css, withoutIconShapes(read.code, read.list)),
       images: [], signal,
     }))
   } catch (error) {

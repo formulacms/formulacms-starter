@@ -225,7 +225,7 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
     const props = jsxProps(node)
     if (!props) return refuse(node, "unsupported props")
     const allowed = new Set(["fields", "fieldPath", "ctx", "className",
-      ...(tag === "Text" || tag === "RichText" ? ["as"] : []), ...(tag === "KitIcon" ? ["place", "placeholderClassName"] : []),
+      ...(tag === "Text" || tag === "RichText" ? ["as"] : []), ...(tag === "KitIcon" ? ["place", "placeholderClassName", "ratio"] : []),
       ...(tag === "KitImage" ? [...imageSizes, "placeholderNaturalSize", "frame", "sizes"] : [])])
     for (const [name, value] of props) {
       if (!allowed.has(name) || (name !== "fields" && name !== "ctx" && !(row && name === "fieldPath") &&
@@ -251,6 +251,9 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
       return refuse(node, `a ${profile} text in a <p>: it is drawn as a <div>, and the browser ends the <p> before it`)
     if (tag === "KitIcon" && !iconPlaces.has(literal(props.get("place")) ?? ""))
       return refuse(node, "unsupported icon place")
+    // What the product writes in a list whose drawings have different ratios (`withButtonBoxes`).
+    if (tag === "KitIcon" && props.has("ratio") && !(row && literal(props.get("ratio")) === "own"))
+      return refuse(node, "unsupported icon ratio")
     if (tag === "KitImage") {
       const sizes = imageSizes.filter(name => props.has(name))
       const natural = literal(props.get("placeholderNaturalSize"))

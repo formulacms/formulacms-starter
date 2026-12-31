@@ -69,6 +69,9 @@ const optional = {
     readBlockDeleteState: makeFunctionReference<"mutation">(
       "cms/blockLibrary:readBlockDeleteState"
     ),
+    readBlockBackgroundState: makeFunctionReference<"mutation">(
+      "cms/blockLibrary:readBlockBackgroundState"
+    ),
   },
 }
 
@@ -1146,6 +1149,38 @@ export const contentRows: AuthorizationRow[] = [
       },
     })),
   }),
+  defineRow({
+    name: "cms/media:savePastedIcons",
+    kind: "action",
+    scenarios: MATRIX_STATES.map((state) => ({
+      label: stateLabel(state),
+      setup: (t: Site) => setupContent(t, state),
+      call: (actor: CallTarget) =>
+        actor.action(api.cms.media.savePastedIcons, {
+          files: [
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M2 2h20v20H2z"/></svg>',
+          ],
+        }),
+      outcomes: {
+        owner: {
+          check: (value: unknown) =>
+            expect(value).toEqual([
+              expect.objectContaining({ storageId: expect.any(String) }),
+            ]),
+        },
+        signedOut: { error: "UNAUTHENTICATED" },
+        unrelated: { error: "CMS_OWNER_REQUIRED" },
+        former: { error: "CMS_OWNER_REQUIRED" },
+      },
+      after: async (t: Site) => {
+        expect(await t.run((ctx) => ctx.db.query("media").collect())).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ kind: "icon", textColour: true }),
+          ])
+        )
+      },
+    })),
+  }),
   ownerOnly(
     "cms/pages:initializeBoundedPilotEnvelope",
     "mutation",
@@ -1419,6 +1454,16 @@ export const contentRows: AuthorizationRow[] = [
         auditProofSignature: "0".repeat(64),
       }),
     { error: "BLOCK_DELETE_RIGHT_REFUSED" }
+  ),
+  ownerOnly(
+    "cms/blockLibrary:readBlockBackgroundState",
+    "mutation",
+    (actor) =>
+      actor.mutation(optional.blockLibrary.readBlockBackgroundState, {
+        type: "removed-block",
+        withPhotos: true,
+      }),
+    { value: { fields: null, photos: false } }
   ),
   allActors(
     "cms/formSubmissions:isAvailable",

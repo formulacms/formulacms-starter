@@ -169,3 +169,12 @@ export const Example = () => <section className="p-1"><Card><p className="p-2">a
     ["section", "jsx.0", true], ["Card", "component.0", false], ["p", "jsx.1", true], ["h2", "jsx.2", true],
   ])
 })
+
+test("the background picture covers its part and is none itself: a click takes the part", async () => {
+  const view = show(<div {...mark(2)} data-testid="box"><img alt="" {...mark(3)} data-sim-field="primary.background" data-testid="picture" /><p {...mark(4)} data-sim-field="primary.title">Title</p><p {...mark(5)} data-sim-field="primary.body">Body</p></div>,
+    [target(2, "div", { background: "holder" }), target(3, "KitImage", { background: "picture" }), target(4, "p"), target(5, "p")], ["primary.background", "primary.title", "primary.body"])
+  const box = view.click(view.getByTestId("picture"))
+  expect(box).toMatchObject({ loc: at(2), path: at(2) })
+  expect(view.click(view.getByTestId("box"))).toMatchObject({ loc: at(2), path: at(2) })
+  expect((await view.list()).map(({ key }) => key)).not.toContain(at(3))
+})

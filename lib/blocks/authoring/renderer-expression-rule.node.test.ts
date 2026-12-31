@@ -174,6 +174,13 @@ describe("AI renderer grammar", () => {
     expect(codes(section(kit("KitImage", '"primary.photo"', shape)))).toEqual(["form"])
   })
 
+  it("accepts the own ratio of an icon in a list only, and no other value", () => {
+    const more = (ratio: string) => `place="pasted" className="h-8" ratio=${ratio}`
+    const row = (ratio: string) => codes(section(map("primary", "trips", 0, icon(`{${trip}symbol\`}`, more(ratio)))))
+    expect([row('"own"'), row('"auto"'), row("{primary.intro}")]).toEqual([[], ["form"], ["form"]])
+    expect(codes(section(icon('"primary.detailIcon"', more('"own"'))))).toEqual(["form"])
+  })
+
   it("accepts the frame of a photo that fills its place, and no expression in it", () => {
     const photo = (frame: string) => section(kit("KitImage", '"primary.photo"', `className="photo-1-cover" ${frame}`))
     expect(aiRendererResult(photo('frame="cover" sizes="100vw"'), aiFields)).toEqual({ refused: [] })

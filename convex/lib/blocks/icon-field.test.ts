@@ -108,7 +108,9 @@ describe("icon() field kind (decided list 5; case 6)", () => {
   test("reuses the image object validator alongside every stored string", () => {
     expect(icon().validator.kind).toBe("union")
     expect(icon().validator.members[0].kind).toBe("string")
-    expect(icon().validator.members[1]).toBe(image().validator)
+    const { textColour, ...file } = icon().validator.members[1].fields
+    expect(file).toEqual(image().validator.fields)
+    expect(textColour.isOptional).toBe("optional")
     expect(icon().default).toBe("")
   })
 

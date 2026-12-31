@@ -1,12 +1,8 @@
 import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
-import { blockPaths } from "@/lib/site/paths"
-import { readOriginalClassSource } from "@/lib/blocks/visual-tweak/class-operation-files"
 import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
 import { PublicSurface } from "@/lib/site/parts.generated"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
-import { readFile } from "node:fs/promises"
-import { join } from "node:path"
 import { notFound, redirect } from "next/navigation"
 import { BlockList } from "@/components/blocks/block-list"
 import {
@@ -31,7 +27,7 @@ import { PICK_ONLY_SCRIPT } from "./block-preview-frame"
 import { SimSampleFrame } from "./sim-sample-frame"
 import { BlockWorkbenchPanel } from "./block-workbench-panel"
 import type { BlockSimPageProps } from "./page"
-import { tweakTargetsForSource, type TweakTargetMetadata } from "./tweak-target"
+import { readTweakTargets } from "./read-tweak-targets"
 
 /** Makes the body a public surface, before the first paint: the layout is also the
  * one of the editor. So the background of the site stands behind the scrollbar too. */
@@ -102,7 +98,7 @@ export async function BlockSimDevPage({
   }
   if (bare) {
     const [tweakTargets, screenSizes] = await Promise.all([
-      getTweakTargets(type),
+      readTweakTargets(type),
       readSpacingScreenSizes(process.cwd()),
     ])
     // Live preview target for the responsive iframe (?bare=1). Wrapper is not
@@ -164,10 +160,4 @@ export async function BlockSimDevPage({
       </div>
     </main>
   )
-}
-
-async function getTweakTargets(type: string): Promise<TweakTargetMetadata[]> {
-  const file = blockPaths(type).renderer
-  const source = await readFile(join(/* turbopackIgnore: true */ process.cwd(), file), "utf8")
-  return tweakTargetsForSource(source, file, await readOriginalClassSource(process.cwd(), type, source))
 }

@@ -2,12 +2,13 @@ import { ConvexError, v } from "convex/values"
 import { customCtx, customQuery } from "convex-helpers/server/customFunctions"
 import { mutation, query, type QueryCtx } from "../_generated/server"
 import type { Doc, Id } from "../_generated/dataModel"
-import { requireOperationAccess } from "../lib/access/policy"
+import { requireInstallationOwner, requireOperationAccess } from "../lib/access/policy"
 import { readOwnerState } from "../lib/access/owner"
 import { pageJobOutputContractSupported } from "../lib/ai/pageJobEligibility"
-import { ARCHIVED_BLOCK_TYPES, INSTALLED_BLOCK_TYPES, REGISTERED_BLOCK_TYPES } from "../lib/blocks"
+import { ARCHIVED_BLOCK_TYPES, INSTALLED_BLOCK_TYPES, REGISTERED_BLOCK_TYPES, readBlockDefinition } from "../lib/blocks"
+import { isPlaceholderImage } from "../lib/blocks/primitives"
 import { requireBlockTypeRetirementPermission } from "../lib/blocks/permissions"
-import { BLOCK_DELETE_PROOF, verifyLocalAiAuditProof } from "../lib/localAiAuditProof"
+import { BLOCK_BACKGROUND_PROOF, BLOCK_DELETE_PROOF, verifyLocalAiAuditProof } from "../lib/localAiAuditProof"
 import { readPagePurgeMarker } from "../lib/publishing/pagePurge"
 import {
   readBlockOccurrenceCounter,
@@ -411,6 +412,80 @@ export const readBlockDeleteState = mutation({
       complete: scan.complete,
       used: scan.uses.length > 0,
       installed: (INSTALLED_BLOCK_TYPES as readonly string[]).includes(right.type),
+    }
+  },
+})
+
+/** Below the read limit of one transaction, with room for the scan itself. */
+const PHOTO_SCAN_TEXT_CAP = 6_000_000
+
+/** Whether a page has a photo of the site owner in the background field of this block: in a draft, the published
+ * version or a withdrawn one, of every language, also in Trash. Yes also when not every page or version could be read. An AI job
+ * copies the page, so it needs no look. */
+async function mayHaveBackgroundPhotos(ctx: QueryCtx, type: string): Promise<boolean> {
+  const { uses, complete } = await scanLiveBlockUsage(ctx, type, { stopAtFirst: false })
+  if (!complete) return true
+  let left = PHOTO_SCAN_TEXT_CAP
+  const hasPhoto = (value: unknown): boolean => {
+    if (typeof value !== "object" || value === null) return false
+    const { type: its, primary } = value as { type?: unknown; primary?: { background?: unknown } }
+    const photo = its === type ? primary?.background : undefined
+    return (typeof photo === "object" && photo !== null && !isPlaceholderImage(photo)) || Object.values(value).some(hasPhoto)
+  }
+  const read = (text: string) => {
+    left -= text.length
+    return hasPhoto(JSON.parse(text))
+  }
+  const places = new Map(uses.filter(({ kind }) => !kind.startsWith("ai_")).map((use) => [`${use.pageId}|${use.locale}`, use]))
+  for (const { pageId, locale } of places.values()) {
+    if (left <= 0) return true
+    const draft = await ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", locale)).first()
+    if (draft && read(JSON.stringify(draft.content))) return true
+    const state = await ctx.db.query("pageLocalePublicationStates")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", locale)).first()
+    for (const id of new Set([state?.currentSnapshotId, state?.draftBaseSnapshotId])) {
+      if (!id) continue
+      const snapshot = await ctx.db.get("pagePublishedSnapshots", id)
+      const candidate = snapshot && await ctx.db.get("pageLocalePublicationCandidates", snapshot.candidateId)
+      if (!candidate || read(candidate.payloadJson)) return true
+    }
+  }
+  return false
+}
+
+/**
+ * What Save and Undo of a background picture have to know after their type check, which can outlive the owner login:
+ * the fields that Convex has now and, when asked, whether a page can have a photo in the field. With a right that the Next server
+ * signed, as `readBlockDeleteState`; without one the login counts.
+ */
+export const readBlockBackgroundState = mutation({
+  args: {
+    type: v.string(),
+    withPhotos: v.boolean(),
+    right: v.optional(v.object({
+      authId: v.string(),
+      changeId: v.string(),
+      auditProofExpiresAt: v.number(),
+      auditProofSignature: v.string(),
+    })),
+  },
+  returns: v.object({ fields: v.union(v.string(), v.null()), photos: v.boolean() }),
+  handler: async (ctx, { type, withPhotos, right }) => {
+    if (right) {
+      const { auditProofExpiresAt, auditProofSignature, ...its } = right
+      const valid = await verifyLocalAiAuditProof(
+        { proof: BLOCK_BACKGROUND_PROOF, type, ...its },
+        { auditProofExpiresAt, auditProofSignature }
+      )
+      const state = valid ? await readOwnerState(ctx) : null
+      if (state?.status !== "ready" || state.owner.authId !== its.authId)
+        throw new ConvexError("BLOCK_BACKGROUND_RIGHT_REFUSED")
+    } else await requireInstallationOwner(ctx)
+    const definition = readBlockDefinition(type)
+    return {
+      fields: definition ? JSON.stringify(definition) : null,
+      photos: withPhotos && (await mayHaveBackgroundPhotos(ctx, type)),
     }
   },
 })

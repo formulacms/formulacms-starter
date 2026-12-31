@@ -25,6 +25,7 @@ import { useQuery } from "convex/react"
 
 const SUCCESS_EMPTY = vi.hoisted(() => ({ status: "success" as const, data: [] }))
 vi.mock("convex/react", () => ({
+  useAction: () => vi.fn(),
   useQuery: vi.fn(() => []),
   usePaginatedQuery: () => ({ results: [{ _id: "icon-file", storageId: "icon-storage", filename: "leaf.png", url: "/leaf.png", kind: "icon", mimeType: "image/png" }], status: "Exhausted", loadMore: vi.fn() }),
   useQuery_experimental: vi.fn(() => SUCCESS_EMPTY),

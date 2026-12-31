@@ -54,6 +54,8 @@ import {
   type State,
   type Viewport,
 } from "./visual-tweak-reducer"
+import type { BackgroundBatch } from "@/lib/blocks/visual-tweak/background-picture"
+import { paintPicture } from "./picture-rows"
 import type { BlockPreviewView } from "./block-preview-frame"
 import {
   BLOCK_APPLIED_EVENT,
@@ -692,7 +694,7 @@ export function VisualTweakProvider({
       if (!doc) return
       const admitted = spacingEdits(state.edits).filter(({ edit }) => !edit.disabledReason &&
         bridge.targets.some((item) => item.loc === edit.target.loc && item.sourceHash === edit.target.sourceHash))
-      restore.push(paintColours(doc, admitted, siteColours))
+      restore.push(paintColours(doc, admitted, siteColours), paintPicture(doc, admitted))
       for (const { axis, edit, scope: screen } of admitted) {
         if (screen !== scope || edit.remove) continue
         const properties = axis === SITE_CORNER ? Object.values(cornerProperties) : isCorner(axis) ? [cornerProperties[axis]] : []
@@ -982,6 +984,7 @@ export function VisualTweakProvider({
     // used by the atomic writer. The reducer already owns last-write-wins; the
     // persistence engine receives at most one value per loc/scope/group.
     const batch: SpacingBatchEdit[] = []
+    let background: (BackgroundBatch & { path: string; stablePath?: string }) | undefined
     const submitted = new Map<
       string,
       {
@@ -1009,6 +1012,10 @@ export function VisualTweakProvider({
           },
         })
         return
+      }
+      if (spacingAxis === "picture") {
+        background = { target: edit.target.loc, sourceHash: edit.target.sourceHash, strength: edit.suffix, path, stablePath: edit.target.sourcePath }
+        continue
       }
       const common = {
         target: edit.target.loc,
@@ -1046,7 +1053,7 @@ export function VisualTweakProvider({
       })
     }
     const sampleEdits = pendingSamples(stateRef.current)
-    if (batch.length === 0 && sampleEdits.length === 0) return
+    if (batch.length === 0 && sampleEdits.length === 0 && !background) return
     const sampleKey = sampleStorageKey(type, presentation, locale, "default")
     if (sampleEdits.some(edit => edit.expected === undefined)) {
       dispatch({ kind: "status", status: { kind: "error", message: appearanceError("save", "hash-mismatch", adminLocale) } })
@@ -1068,7 +1075,8 @@ export function VisualTweakProvider({
         return
       }
       const draftHash = receipt?.ok ? receipt.sourceHash : ""
-      const res = await applySpacingBatchAction({ type, edits: batch, ...(sampleEdits.length ? { samples: { sourceHash: draftHash, edits: sampleEdits } } : {}) })
+      const res = await applySpacingBatchAction({ type, edits: batch, ...(sampleEdits.length ? { samples: { sourceHash: draftHash, edits: sampleEdits } } : {}),
+        ...(background ? { background: { target: background.target, sourceHash: background.sourceHash, strength: background.strength } } : {}) })
       if (res.ok) {
         if (res.files.length > 0) {
           window.dispatchEvent(new Event(SNAPSHOT_STALE_EVENT))
@@ -1083,7 +1091,7 @@ export function VisualTweakProvider({
             label: "Container",
             path: target.sourcePath ?? target.loc,
           })),
-          rows: res.results.flatMap((result) => {
+          rows: [...(background ? [{ ...background, scope: "desktop" as const, axis: "picture" as const, suffix: background.strength, status: "applied" as const }] : []), ...res.results.flatMap((result) => {
             const row = submitted.get(result.id)
             return row
               ? [
@@ -1094,7 +1102,7 @@ export function VisualTweakProvider({
                   },
                 ]
               : []
-          }),
+          })],
         }
         setWrittenReceipt(reconcile)
         // Keep Undo and another Save disabled until the shipped capture settles.

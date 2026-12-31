@@ -6,11 +6,18 @@ import { readSpacingScreenSizes } from "@/lib/blocks/visual-tweak/spacing-theme"
 import { readFile } from "node:fs/promises"
 import path from "node:path"
 import {
+  BlockArchiveNotTakenError,
   writeBlockFileAtomically,
   withBlockWrite,
 } from "@/lib/blocks/authoring/write-lock"
 import { blockWriteAdminMessage } from "@/lib/blocks/authoring/write-action"
 import { revalidatePath } from "next/cache"
+import { fetchMutation } from "convex/nextjs"
+import { api } from "@/convex/_generated/api"
+import { BLOCK_BACKGROUND_PROOF, signLocalAiAudit } from "@/convex/lib/localAiAuditProof"
+import { fetchAuthMutation } from "@/lib/auth/server"
+import type { BackgroundBatch } from "@/lib/blocks/visual-tweak/background-picture"
+import type { BackgroundBackend } from "@/lib/blocks/visual-tweak/background-save"
 import { asBlockWriteRefusal } from "@/lib/place"
 import { requireInstallationOwner } from "@/lib/owner-server"
 import { DESIGN_SYSTEM_ROUTE } from "@/config/block-simulator"
@@ -51,21 +58,20 @@ import {
   type VisualTweakDiff,
 } from "@/lib/blocks/visual-tweak/diff"
 import {
+  addedBackground,
   applyClassOperationFileBatch,
-  readOriginalClassSource,
   undoClassOperationCheckpoint,
 } from "@/lib/blocks/visual-tweak/class-operation-files"
 import type { ClassTweakDiff } from "@/lib/blocks/visual-tweak/class-operations"
 
-import { tweakTargetsForSource, type TweakTargetMetadata } from "./tweak-target"
+import { readTweakTargets } from "./read-tweak-targets"
+import type { TweakTargetMetadata } from "./tweak-target"
 
 async function freshTweakTargets(
   type: string,
   expectedHash: string
 ): Promise<TweakTargetMetadata[]> {
-  const file = blockPaths(type).renderer
-  const source = await readFile(path.join(/* turbopackIgnore: true */ process.cwd(), file), "utf8")
-  const targets = tweakTargetsForSource(source, file, await readOriginalClassSource(process.cwd(), type, source))
+  const targets = await readTweakTargets(type)
   return targets.every((target) => target.sourceHash === expectedHash)
     ? targets
     : []
@@ -298,7 +304,7 @@ async function requireAppearanceOwner(message: string) {
   if (process.env.NODE_ENV === "production")
     throw new AppearanceWriteError("local-only", "Renderer edits are only available in local development.")
   try {
-    await requireInstallationOwner(message)
+    return await requireInstallationOwner(message)
   } catch (error) {
     if (error instanceof Error && error.message === message)
       throw new AppearanceWriteError("owner", message)
@@ -306,7 +312,29 @@ async function requireAppearanceOwner(message: string) {
   }
 }
 
+// Deferred: it brings the loader of the authoring files, which only a background picture needs.
+const loadBackgroundSave = () => import("@/lib/blocks/visual-tweak/background-save")
+
+/** What Convex has of this block, asked after a type check that can outlive the 60-second login of this request.
+ * Call it only after the owner check: it signs that check for this one change (see `deleteStateReader`). Without the
+ * secret it asks with the login. */
+async function backgroundBackend(type: string, authId: string): Promise<BackgroundBackend> {
+  const address = process.env.NEXT_PUBLIC_CONVEX_URL
+  const ask = api.cms.blockLibrary.readBlockBackgroundState
+  if (!process.env.CONTACT_IP_PROOF_SECRET)
+    return { address, read: (withPhotos) => fetchAuthMutation(ask, { type, withPhotos }) }
+  const its = { authId, changeId: crypto.randomUUID() }
+  const { auditProofExpiresAt, auditProofSignature } = await signLocalAiAudit(
+    { proof: BLOCK_BACKGROUND_PROOF, type, ...its },
+    { expiresAt: Date.now() + 9 * 60_000 }
+  )
+  const right = { ...its, auditProofExpiresAt, auditProofSignature }
+  return { address, read: (withPhotos) => fetchMutation(ask, { type, withPhotos, right }) }
+}
+
 function appearanceFailureCode(error: unknown) {
+  // The screen says only that nothing was saved.
+  if (error instanceof BlockArchiveNotTakenError) console.error(error.message)
   return error instanceof AppearanceWriteError
     ? error.code
     : asBlockWriteRefusal(error)?.problem.kind
@@ -384,13 +412,15 @@ export async function applySpacingBatchAction({
   type,
   edits,
   samples,
+  background,
 }: {
   type: string
   edits: SpacingBatchEdit[]
   samples?: SampleValueBatch
+  background?: BackgroundBatch
 }): Promise<ApplySpacingBatchResult> {
   try {
-    await requireAppearanceOwner(
+    const owner = await requireAppearanceOwner(
       "Only the installation owner can edit block styling."
     )
     if (!(INSTALLED_BLOCK_TYPES as string[]).includes(type)) {
@@ -404,18 +434,25 @@ export async function applySpacingBatchAction({
         throw new AppearanceWriteError("invalid-sample", error.message)
       }
     }
-    if (edits.length === 0 && !samples?.edits.length)
+    if (edits.length === 0 && !samples?.edits.length && !background)
       return { ok: false, code: "no-change", error: "No changes to save." }
 
     // The file/checkpoint helper owns the lock through promotion and rollback.
     return await (async () => {
-      const applied = await applyClassOperationFileBatch({
+      const batch = {
         root: process.cwd(),
         type,
         operations: edits,
         screenSizes: () => readSpacingScreenSizes(process.cwd()),
         samples,
-      })
+        background,
+      }
+      const applied = background
+        ? await (await loadBackgroundSave()).saveBackground(batch, {
+            backend: await backgroundBackend(type, owner.authId),
+            runGate: (await import("@/lib/blocks/authoring/gate")).runBlockGate,
+          })
+        : await applyClassOperationFileBatch(batch)
       if (!applied.ok) {
         return {
           ok: false,
@@ -440,7 +477,7 @@ export async function applySpacingBatchAction({
         })),
         files: [
           applied.file,
-          ...(samples?.edits.length ? [sampleDefinitionFile(type)] : []),
+          ...(samples?.edits.length || background ? [sampleDefinitionFile(type)] : []),
         ],
         version: Date.now(),
         checkpointId: applied.checkpointId,
@@ -487,7 +524,7 @@ export async function undoSpacingBatchAction({
   checkpointId: string
 }): Promise<UndoSpacingBatchResult> {
   try {
-    await requireAppearanceOwner(
+    const owner = await requireAppearanceOwner(
       "Only the installation owner can undo saved block styling."
     )
     if (!(INSTALLED_BLOCK_TYPES as string[]).includes(type)) {
@@ -495,11 +532,10 @@ export async function undoSpacingBatchAction({
     }
     // The file/checkpoint helper owns the lock through promotion and rollback.
     return await (async () => {
-      const result = await undoClassOperationCheckpoint({
-        root: process.cwd(),
-        type,
-        checkpointId,
-      })
+      const receipt = { root: process.cwd(), type, checkpointId }
+      const result = await addedBackground(receipt.root, type, checkpointId)
+        ? await (await loadBackgroundSave()).undoBackground(receipt, await backgroundBackend(type, owner.authId))
+        : await undoClassOperationCheckpoint(receipt)
       if (!result.ok) return { ok: false, code: result.code, error: result.error }
       revalidatePath(`/block-sim/${type}`)
       revalidatePath(`/admin/blocks/${type}`)

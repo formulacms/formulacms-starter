@@ -430,11 +430,12 @@ CSS, not Tailwind. Where a line above says something else, these lines count.
   a <section> and an element that holds only one other.`
 
 /** The input for one answer to a paste. `hasOwnCss`: its look is its own CSS.
- * `hidden`: the parts of this paste that our reader leaves out, because only a script shows them or needs them. */
-export function pastePrompt(paste: string, last?: Last, hidden: readonly Pick<LeftOut, "detail" | "place">[] = [], covers: readonly { place: Place; what: string }[] = [], hasOwnCss = false) {
+ * `hidden`: the parts of this paste that our reader leaves out, because only a script shows them or needs them.
+ * `shown`: the paste as AI gets it, with the same lines; the places of the parts are those of `paste`. */
+export function pastePrompt(paste: string, last?: Last, hidden: readonly Pick<LeftOut, "detail" | "place">[] = [], covers: readonly { place: Place; what: string }[] = [], hasOwnCss = false, shown = paste) {
   const lineAt = (end: number) => paste.slice(0, end).split("\n").length
   const places = hidden.map(({ detail, place: { line, end } }) => `- the <${detail}> in ${lineAt(end) > line ? `lines ${line} to ${lineAt(end)}` : `line ${line}`}`)
-  return input([prompt, parts, limits, repair], "code", paste, last, ...(places.length ? [`${leaveOut}\n${places.join("\n")}`] : []),
+  return input([prompt, parts, limits, repair], "code", shown, last, ...(places.length ? [`${leaveOut}\n${places.join("\n")}`] : []),
     ...(covers.length ? [`${cardLinks}\n${covers.map(({ place, what }) => `- line ${place.line}: ${what}`).join("\n")}`] : []), ...(hasOwnCss ? [ownCss] : []))
 }
 

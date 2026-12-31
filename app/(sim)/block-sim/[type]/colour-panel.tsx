@@ -1,13 +1,15 @@
 "use client"
 
 import { Fragment, useSyncExternalStore, type ReactNode } from "react"
-import { useTranslations } from "next-intl"
-import { ChevronDown } from "lucide-react"
+import { useFormatter, useTranslations } from "next-intl"
+import { Check, ChevronDown, Image as ImageIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { BLOCK_LAYER_READY_EVENT, type TargetInfo } from "./block-preview"
 import { blockRows, borderSides, colourValue, drawnColour, isSide, partRows, pickColour, screenColours, takesColour, takesOwn } from "./colour-rows"
+import { PICTURE_STRENGTHS } from "@/lib/blocks/visual-tweak/map-target"
 import { hasPastedStates } from "./pasted-states"
+import { changeStrength, draftedPicture, pickPicture, savedStrength } from "./picture-rows"
 import { SimInspectorSection } from "./sim-inspector-section"
 import { canvasFrame } from "./use-block-tweak"
 import { useVisualTweak } from "./visual-tweak-store"
@@ -109,9 +111,34 @@ function Swatch({ colour }: { colour?: string }) {
   return <span aria-hidden className="size-3.5 shrink-0 rounded-[3px] border border-foreground/30" style={{ background: colour }} />
 }
 
+/** One row of the panel: its word, and a button with the value of now that opens the choices. */
+function Choice({ label, name, values, disabled, children }: { label: string; name: string; values: ReactNode; disabled: boolean; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[78px_minmax(0,1fr)] items-center gap-2">
+      <span aria-hidden className="text-xs text-muted-foreground">{label}</span>
+      {/* Not modal: the next click counts, on Save as on the canvas. */}
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 w-full py-1 whitespace-normal" aria-label={`${label} ${name}`} disabled={disabled}>
+            {values}
+            <span className="min-w-0 flex-1 text-left break-words">{name}</span>
+            <ChevronDown aria-hidden />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-52"
+          // A click in the canvas closes the menu and keeps the focus there.
+          onCloseAutoFocus={(event) => { if (document.activeElement instanceof HTMLIFrameElement) event.preventDefault() }}>
+          {children}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
+  )
+}
+
 /** The text, background and border colours of the whole block, or of the selected part with the `width` of its border. */
 export function ColourPanel({ target, width }: { target?: TargetInfo; width?: ReactNode }) {
   const t = useTranslations("blocks.colours")
+  const format = useFormatter()
   const store = useVisualTweak()
   const { rows, site: shown, at, unseen, holds } = readCanvas(target, store, useSyncExternalStore(onCanvasChange, () => changes, () => 0))
   if (!rows.length) return null
@@ -126,6 +153,14 @@ export function ColourPanel({ target, width }: { target?: TargetInfo; width?: Re
       <span className="min-w-0 break-words">{name ? label(name) : t("none")}</span>
     </DropdownMenuItem>
   )
+  // The part as the source has it: the canvas can have measured it before a Save.
+  const holder = target && store.targets.find(({ loc, background }) => loc === target.loc && (background === "can" || background === "holder"))
+  const drafted = holder && draftedPicture(holder.loc, store.colourEdits)
+  const isSaved = holder?.background === "holder"
+  const saved = isSaved ? savedStrength(store.targets, store.colourEdits) : undefined
+  const strength = saved?.strength ?? drafted
+  const isBusy = store.saving || !!store.blockedReason
+  const percent = (strength: string) => format.number(Number(strength) / 100, { style: "percent" })
   // The width stands below the border, before the colours under the pointer.
   const last = rows.findLastIndex(({ places }) => !places[0].use.startsWith("hover:"))
   return (
@@ -140,29 +175,26 @@ export function ColourPanel({ target, width }: { target?: TargetInfo; width?: Re
           const border = !!target?.metrics?.border && (use === "border-color" || isSide(use))
           return (
           <Fragment key={`${row.places[0].use} ${row.places[0].target.loc}`}>
-          <div className="grid grid-cols-[78px_minmax(0,1fr)] items-center gap-2">
-            <span aria-hidden className="text-xs text-muted-foreground">{words(row)}</span>
-            {/* Not modal: the next click counts, on Save as on the canvas. */}
-            <DropdownMenu modal={false}>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 w-full py-1 whitespace-normal" aria-label={`${words(row)} ${name}`}
-                  disabled={(row.locked && !row.hide?.length) || store.saving || !!store.blockedReason}>
-                  {colours.map(({ name, value }) => <Swatch key={name} colour={value} />)}
-                  <span className="min-w-0 flex-1 text-left break-words">{name}</span>
-                  <ChevronDown aria-hidden />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52"
-                // A click in the canvas closes the menu and keeps the focus there.
-                onCloseAutoFocus={(event) => { if (document.activeElement instanceof HTMLIFrameElement) event.preventDefault() }}>
-                {target && (border || (use === "background-color" && !row.given)) && item(row, null, false, undefined, border && !row.hide)}
-                {own.length > 0 && <DropdownMenuLabel>{t("own")}</DropdownMenuLabel>}
-                {own.map(({ name, shown }) => item(row, name, true, shown))}
-                {own.length > 0 && <DropdownMenuLabel>{t("site")}</DropdownMenuLabel>}
-                {site.map(({ name, shown }) => item(row, name, false, shown))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
+          <Choice label={words(row)} name={name} values={colours.map(({ name, value }) => <Swatch key={name} colour={value} />)} disabled={(row.locked && !row.hide?.length) || isBusy}>
+            {target && (border || (use === "background-color" && !row.given)) && item(row, null, false, undefined, border && !row.hide)}
+            {own.length > 0 && <DropdownMenuLabel>{t("own")}</DropdownMenuLabel>}
+            {own.map(({ name, shown }) => item(row, name, true, shown))}
+            {own.length > 0 && <DropdownMenuLabel>{t("site")}</DropdownMenuLabel>}
+            {site.map(({ name, shown }) => item(row, name, false, shown))}
+            {holder && use === "background-color" && <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={isSaved} onSelect={() => store.setRows("desktop", pickPicture(holder, drafted ? null : "100", store.targets, store.colourEdits))}>
+                <ImageIcon aria-hidden className="size-3.5" />
+                <span className="min-w-0 flex-1 break-words">{t("picture")}</span>
+                {(isSaved || drafted) && <Check aria-hidden />}
+              </DropdownMenuItem>
+            </>}
+          </Choice>
+          {strength && use === "background-color" && <Choice label={t("strength")} name={percent(strength)} values={null} disabled={isBusy}>
+            <DropdownMenuRadioGroup value={strength} onValueChange={(next) => store.setRows("desktop", saved ? changeStrength(saved.picture, next) : pickPicture(holder!, next, store.targets, store.colourEdits))}>
+              {PICTURE_STRENGTHS.map((one) => <DropdownMenuRadioItem key={one} value={one}>{percent(one)}</DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
+          </Choice>}
           {!row.locked && row.places.some(({ use, target }) => at(target).some((element) => hasPastedStates(element, use))) && <p className="text-xs text-muted-foreground">{t("states")}</p>}
           {index === last && !unseen && width}
           </Fragment>

@@ -7,6 +7,51 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.6
+
+Run `pnpm site:update` in a site of 0.6.5 to get this version. Your blocks do not change.
+To get the drawings in a block that you made before, paste its section again.
+
+### Added
+
+- **From code** keeps the drawings of the icons of a pasted section, in the colour of the
+  text or in their own colours. When you add the block to a page, each drawing becomes one
+  file in **My icons**, and you can choose another icon as before. Logos of one height in
+  one list each keep their own width, also when you choose another file. When both width and
+  height differ, all get the box of the first logo.
+- **Block editor**: put a picture behind a part of a block. Select the part, open
+  **Background** and select **Picture**. **Strength** lets the background colour come
+  through, so that the words stay easy to read. After Save, choose the photo of each page
+  in the page editor. "A background picture" in `docs/starter/content-model-authoring.md`
+  explains it.
+
+### Changed
+
+- "Not copied" names an icon whose drawing cannot be kept, and a drawing behind the content
+  that is lost or loses a part, such as a gradient.
+- An icon whose shapes cannot be kept at all, such as a logo with a gradient, has an empty
+  icon field. It was left out before.
+- **From code** accepts HTML with no space between two attributes, as a browser does.
+
+### Fixed
+
+- **Duplicate** copies a block with a field that is not required. It refused the block before.
+- `pnpm blocks:recover` warns when the two files of a block may not fit, because you changed
+  one of them by hand during a change. It names the file, the field and what to do.
+
+### Known limits
+
+- These drawings are not kept: with a gradient, pattern, mask, filter or text; with the
+  colour of the text beside other colours; with another colour for dark or for phones; and
+  with more than 65,536 characters.
+- In a section with CSS of its own, a logo that is wider than its place can be cut on a phone.
+- A block has one background picture. **Picture** is not offered on a button, a link, the
+  rows of a list, a part that your own rules in `custom.css` reach, in a block that already
+  has a picture behind a part, or in a block that was pasted with CSS of its own.
+- No screen removes a background picture later. **Undo** of its Save does, but it is refused
+  while a page has a photo in it. A photo that you chose but did not save in an open page
+  editor is then left out.
+
 ## 0.6.5
 
 Run `pnpm site:update` in a site of 0.6.4 to get this version. Your blocks do not change.
@@ -16,7 +61,8 @@ To get the new fields in a block that you made before, paste its section again.
 
 - **From code** makes a picture field for a photo that the CSS shows behind a part of a
   section, with CSS of its own or with Tailwind classes. The new picture fills the same
-  place, under the same colours. A crop and a focal point work there too.
+  place. A crop or a focal point works there too; after a crop, the focal point changes
+  nothing.
 - **From code** makes an icon field for a small icon that the CSS draws, for example beside
   the words of a link. The icon that you choose has the same size and place, and the
   colour of the icon when the CSS gives it one.
@@ -32,6 +78,10 @@ To get the new fields in a block that you made before, paste its section again.
   them.
 - A cropped picture does not fill the place of a photo that the CSS shows whole
   (`background-size: contain`).
+- A React section gets no picture or icon field for a picture in its CSS. Paste its HTML.
+- **Not copied** can say only "Style" for a picture in a `style` or in a Tailwind class.
+- A colour of the section that your site does not know is missing, also over a photo.
+  **Not copied** usually names it.
 
 ## 0.6.4
 

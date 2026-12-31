@@ -952,7 +952,7 @@ export function IconWidget({
           </Button>
         )}
       </div>
-      {(hasUpload || hasLegacy) && <p className="text-xs text-muted-foreground">{t("ownColours")}</p>}
+      {((hasUpload && !uploaded?.textColour) || hasLegacy) && <p className="text-xs text-muted-foreground">{t("ownColours")}</p>}
       <SystemIconPickerDialog
         open={open}
         onOpenChange={setOpen}

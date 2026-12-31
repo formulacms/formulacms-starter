@@ -1,4 +1,4 @@
-import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, LINE_AXES, type ColourAxis, type LineAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, LINE_AXES, type ColourAxis, type LineAxis, type PictureAxis } from "@/lib/blocks/visual-tweak/map-target"
 import { givesBorder } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import { colourName, colourSuffix, emitScopedSpacingUtility, findExpectedSpacingUtility, heldByCondition, isColour, isLook, isRich, scopedSpacingSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import type { SiteColour } from "@/lib/blocks/authoring/style-values"
@@ -36,7 +36,7 @@ export type ColourRow = {
   /** The sides of a border have different colours: each one, in place of one name. */
   mixed?: { name?: string; value?: string }[]
 }
-const lookRow = (target: PendingTweakTarget, axis: ColourAxis | LineAxis, suffix: string | null): EditRow =>
+export const lookRow = (target: PendingTweakTarget, axis: ColourAxis | LineAxis | PictureAxis, suffix: string | null): EditRow =>
   ({ path: target.loc, axis, edit: { suffix: suffix ?? "", valueRem: 0, target, ...(suffix === null ? { remove: true } : {}) } })
 
 /** `indigo-600`, `[#0e7490]`, `(--panel)`, `primary` or `blue-500/20`: no colour that is not one. */
@@ -393,12 +393,13 @@ export function paintColours(doc: Document, rows: readonly EditRow[], site: read
   const rules = new Set<string>()
   const order = (row: EditRow) => (COLOUR_AXES as readonly string[]).indexOf(row.axis)
   for (const { axis, edit } of rows.toSorted((a, b) => order(a) - order(b))) {
-    if (!isLook(axis)) continue
+    if (!isLook(axis) || axis === "picture") continue
     const colour = colourName(edit.suffix)
     const next = edit.remove ? [] : [emitScopedSpacingUtility(axis, edit.suffix, "desktop")]
     // The two classes that None and a first border add can have no CSS yet either.
     if (next[0] === "border") rules.add(":where(.border) { border-width: 1px; border-style: solid; }")
     if (next[0] === "border-none") rules.add(".border-none { --tw-border-style: none; border-style: none; }")
+    if (axis === "opacity" && next.length) rules.add(`.${next[0]} { opacity: ${edit.suffix}%; }`)
     if (isColour(axis) && next.length && (KEPT.test(colour) || site.some(({ name }) => name === withoutOpacity(colour)))) {
       const name = `.${next[0].replace(/[^\w-]/g, "\\$&")}`
       const [dark, hover] = [axis.startsWith("dark:"), axis.includes("hover:")]

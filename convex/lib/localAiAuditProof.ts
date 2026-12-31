@@ -8,6 +8,8 @@ export const LOCAL_AI_SETTLE_PROOF = "settle-local-attempt"
 /** Signed with the right of one block delete (`cms/blockLibrary:readBlockDeleteState`),
  *  so that no other proof passes as that right, nor that right as another proof. */
 export const BLOCK_DELETE_PROOF = "delete-block"
+/** Signed with the right of one change of a background picture (`cms/blockLibrary:readBlockBackgroundState`). */
+export const BLOCK_BACKGROUND_PROOF = "change-block-background"
 
 declare const process: { env: Record<string, string | undefined> } | undefined
 

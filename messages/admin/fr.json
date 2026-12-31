@@ -3640,6 +3640,8 @@
       "own": "Ce bloc",
       "site": "Site",
       "none": "Aucun",
+      "picture": "Image",
+      "strength": "Intensité",
       "states": "Cette couleur remplace aussi les couleurs collées pour le survol, la sélection ou une ligne précise."
     },
     "typography": {
@@ -3981,6 +3983,8 @@
           "hidden-part": "Partie masquée",
           "movement": "Mouvement (Motion)",
           "fixed-part": "Partie qui reste en place pendant le défilement",
+          "icon-drawing": "Dessin d’une icône : choisissez l’icône dans son champ",
+          "background-drawing": "Dessin d’arrière-plan",
           "script-file": "Script",
           "script-error": "Script avec une erreur",
           "script-part": "Partie que le script cherche",

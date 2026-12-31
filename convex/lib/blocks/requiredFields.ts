@@ -1,5 +1,6 @@
 import type { BlockDescriptorStructure, BlockStructure } from "./identity"
 import {
+  BACKGROUND_PATH,
   PLACEHOLDER_IMAGE_URL,
   isEditorialTextPrimitive,
   isIconPlaceholder,
@@ -218,6 +219,9 @@ function isNeverAskedFor(def: Primitive): boolean {
     (def.kind === "richText" && def.config.contract === "title")
 }
 
+const isGreySample = (value: unknown) => value !== null && typeof value === "object" && "url" in value &&
+  value.url === PLACEHOLDER_IMAGE_URL && isPlaceholderImage(value)
+
 /** Pure, client-safe gaps. Callers decide whether a placeholder blocks Accept.
  * Only the publication checklist asks for `optional_empty` and for what the
  * cards of posts miss (`warnOptional`). A list that posts fill is never empty,
@@ -258,6 +262,10 @@ export function blockFieldGaps(
     { primary: block.primary, items: block.items },
     (leaf) => {
       const path = dotted(leaf.path)
+      // A page that got the block new has the grey sample in its background: Publish says it, as for a photo of From
+      // code. A page from before has no value there, and nothing to say.
+      if (warnOptional && path === BACKGROUND_PATH && leaf.def.kind === "image" && mayStayEmpty(leaf.def) && isGreySample(leaf.value))
+        return add("placeholder_image", path, leaf.def.kind)
       const icon = asksForIcon(path, block)
       if (icon ? isInactive(path, block, nodes) : skip(path)) return
       const labelPath = pairLabel(path, leaf.def)
@@ -284,12 +292,7 @@ export function blockFieldGaps(
         return
       if (!isPrimitiveValueEmpty(leaf.def, leaf.value)) return
       // Only the approved grey asset warns; a missing URL is a blocker.
-      const placeholder =
-        leaf.def.kind === "image" &&
-        leaf.value !== null &&
-        typeof leaf.value === "object" &&
-        "url" in leaf.value && leaf.value.url === PLACEHOLDER_IMAGE_URL &&
-        isPlaceholderImage(leaf.value)
+      const placeholder = leaf.def.kind === "image" && isGreySample(leaf.value)
       add(
         placeholder ? "placeholder_image"
           : isIconPlaceholder(leaf.def, leaf.value) ? "placeholder_icon" : "required_empty",

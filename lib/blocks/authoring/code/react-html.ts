@@ -1,4 +1,5 @@
 import { flat, type PastedSvg } from "./content-list"
+import { changedSign, packageSign } from "./pasted-icon"
 import type { TreeNode } from "./tree"
 
 const voids = new Set(["br", "col", "hr", "img", "wbr"])
@@ -27,8 +28,8 @@ export function writeHtml(roots: readonly TreeNode[], svgOf: (node: TreeNode) =>
       if (sourceSize) attrs.set("src", `https://placehold.co/${sourceSize.width}x${sourceSize.height}`)
       if (clicks) attrs.set("onclick", "")
       const written = [...attrs].map(([name, value]) => ` ${name}${value && `="${escaped(value)}"`}`).join("")
-      // The shapes of an icon of a package are not in the paste, and some shapes of a drawing cannot be kept: a sign for each.
-      const more = !svg ? "" : svg.size === undefined ? '<path d="M0 0"></path>' : svg.size !== flat([node]).length ? "<defs></defs>" : ""
+      // The shapes of an icon of a package are not in the paste, some shapes of a drawing cannot be kept, and some lose an attribute: a sign for each.
+      const more = !svg ? "" : svg.size === undefined ? packageSign : svg.size !== flat([node]).length ? "<defs></defs>" : svg.changed ? changedSign : ""
       return `<${tag}${written}${inText ? "" : "\n"}>${voids.has(tag) ? "" : `${write(children)}${more}</${tag}>`}`
     }).join("")
   }

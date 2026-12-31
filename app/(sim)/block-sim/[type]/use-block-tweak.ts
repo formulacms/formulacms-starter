@@ -16,7 +16,7 @@
  * Typography joins preview history; exact token persistence belongs to the workspace.
  */
 
-import { BORDER_AXES, CORNER_AXES, SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { BORDER_AXES, CORNER_AXES, SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type PictureAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
 import { borderProperties, cornerProperties, isBorder, isCorner, isLook, isText, plainText, findExpectedSpacingUtility, scopedSpacingSuffix, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import { currentSimBridge } from "./sim-frame-bridge"
 import { cornerBaselines, useVisualTweak } from "./visual-tweak-store"
@@ -196,7 +196,7 @@ function autoMarginAxes(target: TweakTarget, scope: TweakScope) {
   })
 }
 
-type CellAxis = Exclude<ToolbarSpacingAxis, ColourAxis | LineAxis | RichTextAxis | typeof SITE_CORNER>
+type CellAxis = Exclude<ToolbarSpacingAxis, ColourAxis | LineAxis | PictureAxis | RichTextAxis | typeof SITE_CORNER>
 
 export interface TextCell {
   shown: string
