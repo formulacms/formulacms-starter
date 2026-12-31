@@ -8,6 +8,7 @@ import type { BlockReading, BlockToCheck, Check, CompareResult, ContentElement, 
 import { covers, endClass, meet, outdoes, settle, widths, type EndClass } from "./class-order"
 import { compareWords, isHidden, isSign } from "./compare-words"
 import { isBlock, isFlexBox, isInline, marksOf, standsApart } from "./content-list"
+import { cssIcon } from "./css-pictures"
 import { classParts, ownName } from "./paint-containment"
 import { readBlock } from "./read-block"
 import { hidesWords, setsSight } from "./tree"
@@ -1052,7 +1053,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     const zeros = zeroMargins(tag, there)
     const namesDrawing = (name: string) => tag.tag === "svg" && there.tag === "KitIcon" && lucideName.test(name)
     for (const name of tag.classes) if (!there.classes.includes(name) && !zeros.some(zero => cn(endClass(name, true).name, zero) === zero)) {
-      if (there.tag === "KitIcon" && tag.tag !== "svg" && !pasted.get(tag.id)?.holds.some(id => itemOf.get(id)?.kind === "text"))
+      if (there.tag === "KitIcon" && tag.tag !== "svg" && !tag.classes.some(name => cssIcon.test(name)) && !pasted.get(tag.id)?.holds.some(id => itemOf.get(id)?.kind === "text"))
         open(`${name} on ${tag.tag}`, "the class may only name the drawing of an icon font", tag.place, path)
       else if (namesDrawing(name)) open(`${name} on ${tag.tag}`, "the class only names the drawing", tag.place, path)
       else lose([name], tag, `not on ${there.tag}`, where)

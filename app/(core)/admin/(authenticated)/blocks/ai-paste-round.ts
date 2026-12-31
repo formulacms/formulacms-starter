@@ -182,7 +182,7 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
     faults = block.faults
     // A line without `same` is a wish: it goes with the faults, and starts no round alone.
     if (!faults.some(({ same }) => same !== undefined)) return block.ok
-      ? { status: "held", ...holdAnswer([kept.script || css ? paste : code, name.trim(), from], answer.answer,
+      ? { status: "held", ...holdAnswer([kept.script || look.paste !== code.trim() ? paste : code, name.trim(), from], answer.answer,
         { ...block, ...scriptOf({ ...kept, lost: [...look.lost, ...kept.lost] }, block), css: css && { source: css.source, fonts: css.fonts } }) }
       : refused(block.reason, block.reasonInfo, block.details)
   } else faults = answer.faults

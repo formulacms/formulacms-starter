@@ -11,6 +11,7 @@ import { readManifest } from "../registration"
 import { aiRendererResult, fromCodeCannotAdapt } from "../renderer-expression-rule"
 import type { BlockSpec, FieldSpec } from "../scaffold"
 import { assertBlockWritesReady } from "../write-lock"
+import { withFrames, withoutFrames } from "./css-pictures"
 import { finalBlock, finalBlockWithoutPaste, hasPastedCss, styleOf, withButtonBoxes, withCaptionsInFigures, withLabelSpans, type FinalBlock } from "./adapt-paste"
 import type { ContentList } from "./check-types"
 import { compareBlock, tooManyCells } from "./compare-block"
@@ -84,6 +85,12 @@ const hasAddress = "a link in a text has an address"
 /** A text of the answer that cannot stay as it is written. */
 type WrongText = { path: string; what: string }
 const wrongTexts = (wrong: WrongText[]) => cannotAdapt(wrong.map(({ path, what }) => `${path}: ${what}`))
+
+/** Every answer of AI comes in here, for a paste, a picture or a description. */
+function readable(given: AiAnswer): AiAnswer {
+  const answer = withInlineTexts(given)
+  return { ...answer, body: withoutFrames(answer.body) }
+}
 
 /** Reads the answer as the definition of a new block. The answer is not trusted: whatever Save would not accept is a
  * refusal, and `wrong` has each text that the block may not take over. */
@@ -201,12 +208,12 @@ export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, 
   const unsaved = (block: Refused) => block.reason.split("\n").map(sentence =>
     repairFault(["answer", "the json block", "a definition that can be saved", sentence], sentence))
   try {
-    const answer = withInlineTexts(given)
+    const answer = readable(given)
     const answered = readAnswer(answer, { type, label, description: label, icon: "Layers", group: "misc" })
     const fields = answered.spec?.primary.fields ?? answer.fields
     // The product writes this itself too: before the comparison, which then finds the classes at their place.
     // An icon beside a text would take its size from the text. Here the pasted CSS gives it.
-    const body = withCaptionsInFigures(withLabelSpans(css ? answer.body.trim().replace(/ place="(?:left|right|tile)"/g, ' place="pasted"') : answer.body.trim()))
+    const body = withFrames(withCaptionsInFigures(withLabelSpans(css ? answer.body.trim().replace(/ place="(?:left|right|tile)"/g, ' place="pasted"') : answer.body.trim())))
     const spacingRemStep = await siteSpacingRemStep(root)
     // A definition that cannot be read may also stop the two checks after it. Then they say nothing yet.
     const tried = <Result>(check: () => Result) => {
@@ -256,7 +263,7 @@ export async function aiBlockWithoutPaste(
     return block.reason === fromCodeCannotAdapt ? refused(details.join("\n"), diagnostic(details.join("\n")), details) : { ...block, details }
   }
   try {
-    const answer = withInlineTexts(given)
+    const answer = readable(given)
     if (image) await admitReferenceImage(image)
     const named = (typeof answer.label === "string" && answer.label.trim()) || name.trim()
     if (!named) return thrown("Invalid BlockSpec: label must be a non-empty string")

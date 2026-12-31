@@ -84,6 +84,10 @@ export async function persistGeneratedBlock(
     const { parseBlockSpecJson } = await loadBlockPersistence()
     const spec = parseBlockSpecJson(specJson, { newBlock: true })
     const design = readSourceReference(sourceReference)
+    if (rendererBody) {
+      const { withoutFrames } = await import("@/lib/blocks/authoring/code/css-pictures")
+      rendererBody = withoutFrames(rendererBody, ["frame"])
+    }
     let styleSource: string | undefined
     if (designStyle && rendererBody) {
       // The paste itself is bounded by the Server Actions body limit.

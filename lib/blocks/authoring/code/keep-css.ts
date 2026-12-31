@@ -1,6 +1,7 @@
 import { parse, parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import { siteCss } from "../../../site/generated-outputs"
-import { canBeBuilt, readCss, type CssAtRule, type CssDeclaration, type CssNode, type CssRoot, type CssRule } from "./css-tools"
+import { withIconFields, withPhotoClasses, withPhotoFields } from "./css-pictures"
+import { canBeBuilt, cssString, filesIn, readCss, withoutFiles, type CssAtRule, type CssDeclaration, type CssNode, type CssRoot, type CssRule } from "./css-tools"
 import { iconFont } from "./content-list"
 import { packageAt } from "./keep-script"
 import type { Lost } from "./not-copied"
@@ -66,7 +67,7 @@ const inProse: Record<string, string> = { b: "b, strong", strong: "b, strong", i
 
 const word = String.raw`(?:[\w-]|[^\0-\x7f]|\\.)+`
 const tokens = new RegExp(String.raw`(?<attr>\[(?:"[^"]*"|'[^']*'|[^\]"'])*\])|\.(?<class>${word})|#(?<id>${word})|(?<pseudo>::?(?:(?:nth-[\w-]+|lang|dir)\([^)]*\)|[\w-]+))|(?<comb>\s*[>+~]\s*|\s+)|(?<tag>\*|${word})|(?<other>[^])`, "g")
-type Token = { kind: "attr" | "class" | "id" | "pseudo" | "comb" | "tag" | "other"; text: string; name: string; deep: boolean }
+export type Token = { kind: "attr" | "class" | "id" | "pseudo" | "comb" | "tag" | "other"; text: string; name: string; deep: boolean }
 function read(selector: string): Token[] {
   let depth = 0
   return [...selector.trim().matchAll(tokens)].map(({ 0: text, groups }) => {
@@ -77,7 +78,7 @@ function read(selector: string): Token[] {
     return token
   })
 }
-type Part = { join: string; tokens: Token[] }
+export type Part = { join: string; tokens: Token[] }
 /** The parts of a selector, each with the sign before it. */
 function partsOf(selector: string): Part[] {
   const parts: Part[] = [{ join: "", tokens: [] }]
@@ -94,17 +95,14 @@ const isDark = ({ kind, text, name }: Token) => (kind === "class" && /^(?:dark|d
 const isFontHost = (address: string) => /^(?:https?:)?\/\/fonts\.(?:googleapis\.com|bunny\.net)\//.test(address)
 const fileOf = (address: string) => address.split(/[?#]/)[0]!.split("/").findLast(Boolean) ?? address
 const https = (address: string) => address.startsWith("//") ? `https:${address}` : address
-/** An address in CSS. A picture in the text itself and a part of the same page stay. */
-const urls = /url\(\s*(?:"(?!data:image\/|#)([^"]*)"|'(?!data:image\/|#)([^']*)'|(?!["']|data:image\/|#)([^)]*?))\s*\)/gi
-
 /**
  * Sets the own CSS of an HTML paste aside, as the file `pasted.css` of the block `type`. The rules stay as they were written. Only what they
  * reach is narrowed to this block, and no class of the Block editor loses against them: the file stands in a layer below the utilities.
  * AI, the comparison and every later check read `paste`: the same section in one plain <section> that stands for the page, with a class such as
- * `tag-h2` on each tag, because the block may draw another tag there. A paste whose look is Tailwind comes back as it is.
+ * `tag-h2` on each tag, because the block may draw another tag there. A paste whose look is Tailwind comes back as it is, with a picture for each photo of its CSS.
  */
 export async function keepCss(paste: string, type: string, root = process.cwd()): Promise<{ paste: string; css?: PastedCss; lost: Lost[] }> {
-  if (!await hasOwnCss(paste)) return { paste, lost: [] }
+  if (!await hasOwnCss(paste)) return { paste: withPhotoClasses(paste), lost: [] }
   const page = /<body[\s>]/i.test(paste) ? parse(paste, { sourceCodeLocationInfo: true }) : parseFragment(paste, { sourceCodeLocationInfo: true })
   const every = all(page), lost: Lost[] = [], fonts: string[] = []
   const within = (tag: Tag, names: RegExp): boolean => isTag(tag.parentNode) && (names.test(tag.parentNode.tagName) || within(tag.parentNode, names))
@@ -123,7 +121,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
   const libraries = (scripts.map(tag => value(tag, "src") ?? "").join("\n") + script).toLowerCase()
 
   // The style sheets.
-  const sheet = readCss("")
+  const sheet = readCss(""), sheets: Tag[] = []
   for (const tag of every) {
     const at = tag.sourceCodeLocation?.startOffset ?? 0
     if (tag.tagName === "link" && /\bstylesheet\b/i.test(value(tag, "rel") ?? "")) {
@@ -137,7 +135,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     if (tag.tagName !== "style") continue
     takeAway(tag)
     const media = value(tag, "media")?.trim(), text = textOf(tag).replace(/<!--|-->/g, "")
-    try { sheet.append(readCss(media && media !== "all" ? `@media ${media} {\n${text}\n}` : text)) } catch {
+    try { sheet.append(readCss(media && media !== "all" ? `@media ${media} {\n${text}\n}` : text)); sheets.push(tag) } catch {
       // `hasOwnCss` has read another style element.
       lost.push({ key: "style", value: "style", at })
     }
@@ -235,6 +233,13 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     }).concat(inStyle(value(tag, "style") ?? ""))
     saidOf.set(tag, found)
     return found
+  }
+  const readPage = { paste, sheet, styles: sheets, rules, body, every, bodyTag, page, script, reaches, said }
+  // Icons first: a small picture that covers its place is no photo.
+  const withPhotos = withIconFields(readPage, tag => inSentence(tag) || within(tag, /^p$/)) ?? withPhotoFields(readPage)
+  if (withPhotos) {
+    const made = await keepCss(withPhotos, type, root)
+    return made.css ? { ...made, css: { ...made.css, asPasted: paste } } : made
   }
   /** Whether a declaration can change the look of a tag: it says something else than the tags around it, or than a browser. */
   function changes(tag: Tag, one: CssDeclaration) {
@@ -408,11 +413,11 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     if (rem !== 1) one.value = one.value.replace(/(?<![\w#.-])(-?[\d.]+)rem\b/g, (_, size: string) => `${+(Number(size) * rem).toFixed(5)}rem`)
     if (/^(?:-webkit-)?animation(?:-name)?$/.test(one.prop)) one.value = one.value.replace(new RegExp(word, "g"), name => steps.get(name) ?? name)
     if (one.prop === "position" && /^(?:fixed|(?:-webkit-)?sticky)$/.test(one.value)) { lost.push({ key: "fixed-part", at }); one.remove(); return }
-    const files = [...one.value.matchAll(urls)].map(([, two, single, none]) => two ?? single ?? none ?? "")
+    const files = filesIn(one.value).map(({ address }) => address)
     if (!files.length) return
     files.filter(Boolean).forEach(file => lost.push({ key: "picture-file", value: fileOf(file), at }))
     // The colour beside the picture stays.
-    if (/^(?:background|background-image|list-style|list-style-image|mask|mask-image|-webkit-mask|-webkit-mask-image)$/.test(one.prop) && !/image-set\(/i.test(one.value)) one.value = one.value.replace(urls, "none")
+    if (/^(?:background|background-image|list-style|list-style-image|mask|mask-image|-webkit-mask|-webkit-mask-image)$/.test(one.prop) && !/image-set\(/i.test(one.value)) one.value = withoutFiles(one.value, "none")
     else one.remove()
   }
   // `html, body { height: 100% }`: a part of the page with `height: 50%` is half a window high. The block is as high as its content, so that part
@@ -569,7 +574,7 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     says.walkComments(one => { one.remove() })
     says.walkDecls(one => {
       if (one.prop === "color") one.replaceWith(one.clone({ prop: "--pasted-text", value: "currentcolor" }))
-      else if (/^background(?:-color|-image)?$/.test(one.prop) && isGround(one.value)) one.replaceWith(one.clone({ prop: "color", value: "var(--pasted-text)" }), one.clone({ prop: "color-scheme", value: "light" }))
+      else if (/^background(?:-color|-image)?$/.test(one.prop) && isGround(one.value) || isBehind(one)) one.replaceWith(one.clone({ prop: "color", value: "var(--pasted-text)" }), one.clone({ prop: "color-scheme", value: "light" }))
       else one.remove()
     })
     for (let before = ""; before !== says.toString();) { before = says.toString(); says.walk(node => { if ("nodes" in node && node.nodes && !node.nodes.length) node.remove() }) }
@@ -603,7 +608,8 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     layer("inline", inBlock(styled)),
     layer("first", inBlock(first)),
   ].filter(Boolean)
-  const source = `/* The CSS of this section, as it was pasted. A class that the Block editor puts on a tag wins over this file.
+  const source = `/* The CSS of this section, as it was pasted. A class that the Block editor puts on a tag normally wins over this file.
+ * In a text with formatted paragraphs, the size of the paragraphs can stay: change it here.
  * Where the paste says "h2", this file says ":not(x):where(.tag-h2)": it has the same weight and also finds the title when the block draws an h3.
  * ".tag-body" is the page of the paste. "own" has your rules, "first" those with !important, "browser" the look without any CSS,
  * "ground" the text colour on a background of the paste, where the paste gives none. */
@@ -619,7 +625,7 @@ ${indented([...quiet,
     `${block} .tag-img.h-auto { height: revert-layer; }`,
     `${block} .tag-img.max-w-full { max-width: revert-layer; }`,
     `${block} :is(.tag-svg, .tag-i, .tag-sign).block { display: revert-layer; }`,
-    ...(looksOf.has("i") || looksOf.has("sign") ? [`${block} ${looksOf.has("sign") ? ":is(.tag-i, .tag-sign)" : ".tag-i"} > * { display: inline-block; width: 1em; height: 1em; vertical-align: top; }`] : []),
+    ...(looksOf.has("i") || looksOf.has("sign") ? [`${block} ${looksOf.has("sign") ? ":is(.tag-i, .tag-sign)" : ".tag-i"}${paste.includes("css-icon") ? ":not(.css-icon)" : ""} > * { display: inline-block; width: 1em; height: 1em; vertical-align: top; }`] : []),
     `:where(${block}) div.prose:not(x), :where(${block}) div.prose :not(x), :where(${block}) div.prose :not(x)::before, :where(${block}) div.prose :not(x)::after,\n:where(${block}) [class*="[&_a]"] a:not(x), :where(${block}) [class*="[&_a]"] a:not(x):hover { all: revert-layer; }`,
     `:where(${block}) div.prose :not(x)::marker { color: revert-layer; }`,
   ].join("\n"))}
@@ -627,6 +633,8 @@ ${indented([...quiet,
 `
   return { paste: text.trim(), css: { source, fonts: [...new Set(fonts)], asPasted: paste }, lost }
 }
+/** What `withPhotoFields` says of a part with a photo: that photo is its ground. */
+const isBehind = ({ prop, parent }: CssDeclaration) => prop === "isolation" && parent?.type === "rule" && /\.photo-\d+-place|\.tag-body/.test((parent as CssRule).selector)
 /** Whether a background hides what is behind it: more than `none`, and more than a thin tint. */
 const isGround = (value: string) => /gradient\(|var\(/i.test(value) ||
   !/(?:,|\/)\s*(?:0|0?\.[0-4]\d*|[0-4]?\d%)\s*\)/.test(value) && !!value.replace(/\b(?:none|transparent|inherit|initial|unset|revert|revert-layer|no-repeat|repeat(?:-[xy])?|center|top|left|right|bottom|cover|contain|fixed|scroll|local)\b|[\d.]+(?:px|%|r?em|v[wh])?|[\s/,]/gi, "")
@@ -638,7 +646,6 @@ const atEnd = /^:(?:first|last)-(?:child|of-type)$/, notAtEnd = /:not\(\s*:(?:fi
 const isMargin = (one: CssNode) => one.type === "decl" && /^margin(?:-|$)/.test(one.prop)
 const inSteps = (rule: CssRule) => rule.parent?.type === "atrule" && /keyframes$/i.test((rule.parent as CssAtRule).name)
 
-export const cssString = String.raw`"(?:[^"\\]|\\[^])*"|'(?:[^'\\]|\\[^])*'`
 /** What a copy keeps as it is written: a comment, an escaped sign, an address (it can name a file) and a string that is no animation. */
 const asWritten = String.raw`/\*[^]*?\*/|\\[^]|(?<![\w-])[uU][rR][lL]\(\s*(?:(?:${cssString})\s*|(?:[^"'()\\]|\\[^])*)\)|${cssString}`
 /** The CSS of the block `from` for its copy `to`, with its own names for the variables and the animations. */

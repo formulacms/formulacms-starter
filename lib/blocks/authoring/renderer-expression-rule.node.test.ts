@@ -174,6 +174,12 @@ describe("AI renderer grammar", () => {
     expect(codes(section(kit("KitImage", '"primary.photo"', shape)))).toEqual(["form"])
   })
 
+  it("accepts the frame of a photo that fills its place, and no expression in it", () => {
+    const photo = (frame: string) => section(kit("KitImage", '"primary.photo"', `className="photo-1-cover" ${frame}`))
+    expect(aiRendererResult(photo('frame="cover" sizes="100vw"'), aiFields)).toEqual({ refused: [] })
+    for (const frame of ['frame={primary.intro} sizes="100vw"', 'frame="aspect" sizes="100vw"']) expect(codes(photo(frame))).toEqual(["form"])
+  })
+
   it("refuses a <p> around a long text, which the browser would end before it (faqs 1)", () => {
     for (const path of ['"primary.answer"', '"primary.terms"']) {
       expect(codes(section(kit("RichText", path, 'className="px-4 pt-4"')))).toEqual([])

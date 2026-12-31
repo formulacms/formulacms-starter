@@ -7,6 +7,32 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.5
+
+Run `pnpm site:update` in a site of 0.6.4 to get this version. Your blocks do not change.
+To get the new fields in a block that you made before, paste its section again.
+
+### Added
+
+- **From code** makes a picture field for a photo that the CSS shows behind a part of a
+  section, with CSS of its own or with Tailwind classes. The new picture fills the same
+  place, under the same colours. A crop and a focal point work there too.
+- **From code** makes an icon field for a small icon that the CSS draws, for example beside
+  the words of a link. The icon that you choose has the same size and place, and the
+  colour of the icon when the CSS gives it one.
+
+### Changed
+
+- **Not copied** says of a picture in the CSS that it cannot become a picture field.
+
+### Known limits
+
+- A picture that repeats, a part of a larger picture with many icons, another picture for
+  phones or for dark, and a picture in a title do not become a field. **Not copied** names
+  them.
+- A cropped picture does not fill the place of a photo that the CSS shows whole
+  (`background-size: contain`).
+
 ## 0.6.4
 
 Run `pnpm site:update` in a site of 0.6.3 to get this version. Your blocks do not change.
@@ -21,7 +47,8 @@ part.
   it does not keep.
 - Correct the words, colours, sizes and spaces of such a block in the Block editor. The
   pasted CSS is in `site/blocks/<type>/pasted.css`. What you choose in the Block editor
-  wins over it.
+  normally wins over it. In a text with formatted paragraphs, the size that the paste
+  gives to the paragraphs can stay: change it in `pasted.css`.
 - Words in a sentence that get their look from their tag, such as `h2 span`, come as a
   highlight. Set or remove it with the **Highlight** button. In one paste only one kind of
   tag can be a highlight. **Not copied** names the words that lose their look.

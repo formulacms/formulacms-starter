@@ -14,7 +14,8 @@ import type { Wiring } from "../../site/with-script"
 import { resolveToRootModule } from "../../site/rewrite-imports"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { PLAIN_PROSE } from "./code/adapt-paste"
-import { cssForCopy, cssString } from "./code/keep-css"
+import { addressesIn } from "./code/css-tools"
+import { cssForCopy } from "./code/keep-css"
 import { blockDefinitionToSpec, loadCurrentBlockDefinition } from "./despec"
 import { admitBlockSpec } from "./factory-policy"
 import { CODE_NAME_LIMIT, rendererComponentName, toCamel, toPascal } from "./naming"
@@ -69,22 +70,13 @@ export async function duplicateRevision(type: string, root = process.cwd()) {
   try { return (await snapshot(type, root)).revision } catch { return null }
 }
 
-/** The pieces of CSS that tell its files. A comment, a string and a sign after a backslash are each one piece, as CSS reads them. */
-const cssPieces = new RegExp([String.raw`/\*[^]*?\*/|\\[^]|type\(\s*(?:${cssString})\s*\)|(image-set\(|@(?:import|reference)\b)|([;{}/])`,
-  String.raw`(?<![\w-])url\(\s*(?:(${cssString})\s*|((?:[^"'()\\]|\\[^])*))\)|(${cssString})`].join("|"), "gi")
-const unescaped = (text: string) => text.replace(/\\(?:([\da-f]{1,6})\s?|\r?\n|([^]))/gi, (_, code?: string, sign = "") => code ? String.fromCodePoint(parseInt(code, 16)) : sign)
-
 /** The files that the CSS of a block loads from its own folder, as they go beside the CSS of the copy. */
 async function filesOfCss(css: string, from: string, to: string, root: string): Promise<CssFile[]> {
   // Blocks that share a folder share these files too.
   if (from === to) return []
   const names = new Set<string>()
-  // A string is the name of a file only after one of these: `image-set(`, `@import` or `@reference`.
-  let after = ""
-  for (const [, start, end, quoted, bare, string] of css.matchAll(cssPieces)) {
-    if (start || end) after = start ?? ""
-    const written = quoted ?? (after ? string : undefined)
-    const address = unescaped(written?.slice(1, -1) ?? bare?.trim() ?? "").split(/[?#]/)[0]!
+  for (const { address: written, after } of addressesIn(css)) {
+    const address = written.split(/[?#]/)[0]!
     // The build leaves these as they are: a part of the page (`#…`, empty here), an address of the site (`/…`) and one with a scheme.
     if (!/^[^/]/.test(address) || /^[a-z][a-z\d+.-]*:/i.test(address)) continue
     const name = posix.normalize(address)

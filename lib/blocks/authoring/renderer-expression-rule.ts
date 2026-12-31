@@ -226,7 +226,7 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
     if (!props) return refuse(node, "unsupported props")
     const allowed = new Set(["fields", "fieldPath", "ctx", "className",
       ...(tag === "Text" || tag === "RichText" ? ["as"] : []), ...(tag === "KitIcon" ? ["place", "placeholderClassName"] : []),
-      ...(tag === "KitImage" ? [...imageSizes, "placeholderNaturalSize"] : [])])
+      ...(tag === "KitImage" ? [...imageSizes, "placeholderNaturalSize", "frame", "sizes"] : [])])
     for (const [name, value] of props) {
       if (!allowed.has(name) || (name !== "fields" && name !== "ctx" && !(row && name === "fieldPath") &&
         literal(value) === undefined))
@@ -257,6 +257,9 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
       if (sizes.length > 1 || sizes.some(name => !(name === "placeholderSize" ? dimensions : dimension)
         .test(literal(props.get(name))!)) || (natural !== undefined && !dimensions.test(natural)))
         return refuse(node, "unsupported image size")
+      // What the product writes for a photo that fills its place (`withFrames`).
+      if (props.has("frame") !== props.has("sizes") || (props.has("frame") && (literal(props.get("frame")) !== "cover" || literal(props.get("sizes")) !== "100vw")))
+        return refuse(node, "unsupported image frame")
     }
     return true
   }

@@ -3999,7 +3999,7 @@
             "script-package": "Package for the script. Run “pnpm add {value}” before you press Create.",
             "script-button": "Button “{value}”",
             "picture-part": "Code of “{value}” (replaced by an image field)",
-            "picture-file": "Picture in the CSS “{value}”: a background picture cannot be chosen yet",
+            "picture-file": "Picture in the CSS “{value}”: it cannot become a picture field",
             "font-file": "Font “{value}”: its file is not in the paste",
             "style-file": "Style file “{value}”: paste its rules too"
           }

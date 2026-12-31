@@ -126,6 +126,23 @@ test("saves a version with the styles of the site letter for letter, and a colou
   expect(saved).toMatchObject({ ok: true, source: renderer.replace("bg-muted", next) })
 }, 20_000)
 
+test("a photo that the product lets fill its place keeps frame and sizes on Create, and on Save in the Block editor", async () => {
+  const fills = "absolute inset-0 -z-10 size-full object-cover"
+  const paste = `<section class="relative isolate p-4"><img class="${fills}" src="dough.jpg" alt="Dough"><p class="text-sm">Our bread</p></section>`
+  const answer: AiAnswer = { fields: { photo: { kind: "image" }, name: { kind: "text" } }, sample: { photo: { alt: "Dough" }, name: "Our bread" },
+    body: `<section className="relative isolate p-4"><KitImage ${bound("primary.photo", fills)} />${words("primary.name", "p", "text-sm")}</section>` }
+  const block = await aiBlockFrom(paste, "Bread", answer)
+  if (!block.ok) throw new Error(JSON.stringify(block.details))
+  await createHeldBlockAction(holdAnswer([paste, "Bread", "as-pasted"], answer, block).nonce)
+  const { renderer } = written("bread"), file = blockPaths("bread", root).renderer, kept = `className="${fills}" frame="cover" sizes="100vw"`
+  expect(renderer).toContain(kept)
+  const { loc } = enumerateTweakLocations(renderer, file).find(({ tag }: { tag: string }) => tag === "section")!
+  const next = "lg:[&&&]:p-8"
+  const saved = applyClassOperationBatch({ source: renderer, file, operations: [{ kind: "class.replace", target: loc, tag: "section", scope: "desktop",
+    group: "spacing:p", expected: null, next, sourceHash: hashTweakSource(renderer), postcondition: { kind: "class-token", value: next } }] })
+  expect(saved).toMatchObject({ ok: true, source: expect.stringContaining(kept) })
+}, 20_000)
+
 test("refuses an answer that is too large to compare with its paste", async () => {
   const [paste, answer] = crew("Our crew", Array.from({ length: Math.sqrt(cellsLimit) }, (_, i) => `Person ${i}`))
   expect(await aiBlockFrom(paste, "Crew", answer)).toMatchObject({ ok: false, reasonInfo: { key: "code.cannotAdapt" }, details: ["the paste: #cells"] })
@@ -533,6 +550,16 @@ test("a proposal with two names saves the one name in both languages, and each d
   expect((await loadCurrentBlockDefinition(root, entry)).labels).toEqual({
     en: { ...labels.en, label: "Opening hours" }, fr: { ...labels.fr, label: "Opening hours" },
   })
+}, 20_000)
+
+test("the drawing of a Snapshot is saved without a frame of AI, which would cut a logo; the size of the file to load stays", async () => {
+  await persistGeneratedBlock(JSON.stringify({
+    type: "our-logo", label: "Our logo", description: "A logo", icon: "Layers", group: "misc",
+    primary: { kind: "group", fields: { logo: { kind: "image" }, name: { kind: "text" } } }, preview: { primary: { logo: { url: "https://example.com/logo.png", alt: "Logo" }, name: "Our bread" } },
+  }), undefined, `<section className="p-4"><KitImage frame="cover" ${bound("primary.logo", "h-20 object-contain")} sizes="100vw" />${words("primary.name", "p", "text-sm")}</section>`)
+  const { renderer } = written("our-logo")
+  expect(renderer).toMatch(/<KitImage [^>]*object-contain[^>]* sizes="100vw"/)
+  expect(renderer).not.toContain("frame=")
 }, 20_000)
 
 test("the drawing of a Snapshot is saved with the heading font of the site on each title; a design with its own styles keeps its font", async () => {

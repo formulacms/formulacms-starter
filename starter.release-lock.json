@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "artifact": "community",
-  "recipeVersion": "0.6.4",
-  "engineSha": "2be0adbef73300e5d5753ec63b9cb204f871d654",
-  "overlayDigest": "29835cff8896b6931caf3e1a9519cb68f3a86f51b3bb26ef154f12be8250dc11",
-  "releaseManifestDigest": "199b1a2b3986105ba8dce2eadb51b2f2e59f08712c73906ad9eb552e01d6a917",
+  "recipeVersion": "0.6.5",
+  "engineSha": "22c9707544fad70ad8cd20c8c1d3a5016d1dbf66",
+  "overlayDigest": "fb41392cb7a35bf1ac194d3e5ec724336f3480fc7a8baeac3095dcd87b485502",
+  "releaseManifestDigest": "91aa6f2921e883d095c9b236ca015421fd9091f9cf27715d987021c3b6aefa56",
   "distributionManifestDigest": "e28e441afc8c1377042ae3535c1e80cc333a1a0314469bb0a00b6021feddf328",
   "shipListDigest": "d2c45b40cf7bc325884d76455826a1d2708a2ca53b4f770ae00d85b52eca6586",
   "curationDigest": "9df067f933535bd5fb95fbff230be8452c8d0900dc6287322a3b6d1e79422507",
-  "generatedTreeDigest": "76ca1c55a2acaa0b77e56cd0584069e8235e66962713ca62c842288e38310d5c",
+  "generatedTreeDigest": "810a5bd62b67c3544629121bbbe3f9dbfd2117eb2fb62fc0c893016bdc3ec891",
   "generatedTreeDigestExcludes": [
     "starter.release-lock.json"
   ]

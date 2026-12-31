@@ -3999,7 +3999,7 @@
             "script-package": "Paquet pour le script. Lancez « pnpm add {value} » avant d’appuyer sur Créer.",
             "script-button": "Bouton « {value} »",
             "picture-part": "Code de « {value} » (remplacé par un champ d’image)",
-            "picture-file": "Image dans le CSS « {value} » : une image de fond ne peut pas encore être choisie",
+            "picture-file": "Image dans le CSS « {value} » : elle ne peut pas devenir un champ d’image",
             "font-file": "Police « {value} » : son fichier n’est pas dans le code collé",
             "style-file": "Fichier de style « {value} » : collez aussi ses règles"
           }
