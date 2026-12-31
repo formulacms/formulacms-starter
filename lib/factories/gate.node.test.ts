@@ -64,6 +64,7 @@ const REGISTRY_CLOSURE = [
   "convex/lib/pages/storageFields.ts",
   "convex/lib/pages/types.ts",
   "lib/forms/contact.ts",
+  "lib/i18n/config.ts",
 ]
 
 const roots: string[] = []

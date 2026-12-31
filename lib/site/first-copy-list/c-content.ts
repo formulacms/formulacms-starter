@@ -1,5 +1,6 @@
 import contentTypes from "../../../convex/lib/contentTypes/content-types.manifest.json"
 import libraryBlocks from "../../blocks/blocks.manifest.json"
+import post from "../templates/post/content-type.json"
 import { blockReleaseFilePaths } from "../../blocks/authoring/naming"
 import { PUBLIC_MESSAGES, PUBLIC_PREVIEW_FALLBACK, ROOT_NOT_FOUND } from "../../i18n/public-message-catalog"
 import type { FirstCopyItem, ImportKind } from "./index"
@@ -97,6 +98,28 @@ export const contentItems: readonly FirstCopyItem[] = [
       },
     ],
     manifestEntry: { list: "contentTypes", entry: { ...contentTypes.find((entry) => entry.type === "page") } },
+  },
+  {
+    // Not a type of formulacms: the site owner's own first type, made from a template.
+    kind: "content-type", name: "post", template: "post", required: false,
+    files: [
+      {
+        to: "site/content-types/post/descriptor.ts", from: "lib/site/templates/post/descriptor.ts",
+        imports: {
+          "@/convex/_generated/dataModel": "allowed", "@/convex/lib/blocks/fields": "allowed",
+          "@/convex/lib/blocks/primitives": "allowed", "@/convex/lib/contentTypes/perLanguageFields": "allowed",
+          "@/convex/lib/contentTypes/types": "allowed",
+        },
+      },
+      {
+        to: "site/content-types/post/renderer.tsx", from: "lib/site/templates/post/renderer.tsx",
+        imports: {
+          "@/components/block-kit": "allowed", "@/components/content-types/types": "allowed",
+          "@/convex/lib/blocks/primitives": "allowed", "./descriptor": "copied",
+        },
+      },
+    ],
+    manifestEntry: { list: "contentTypes", entry: post },
   },
   ...libraryBlocks.flatMap((entry) => blockItem(entry) ?? []),
 ]

@@ -149,6 +149,34 @@ describe("ArchiveList", () => {
     })
   })
 
+  test.each([
+    ["en", "Restore", "Could not restore document", "/blog/ada is already used by “Ada”. Choose another URL identifier."],
+    ["fr", "Restaurer", "Impossible de restaurer le document", "L’adresse /blog/ada est déjà utilisée par « Ada ». Choisissez un autre identifiant d’URL."],
+  ] as const)("a taken address is named with its holder when Restore is refused (%s)", async (locale, restore, failed, reason) => {
+    mocks.usePaginatedQuery.mockReturnValue({
+      status: "Exhausted", results: [{ ...page, lifecycleGeneration: 4 }], loadMore: mocks.loadMore,
+    })
+    // The refusal that restorePage gives (convex/pageAtTypeAddress.types.test.ts).
+    mocks.restoreSnapshot.mockRejectedValue(new ConvexError({
+      code: "PAGE_ADDRESS_TAKEN", source: "identifier", kind: "taken", locale: "en", path: "/blog/ada",
+      holder: { pageId: "pages:ada", pageType: "page", title: "Ada" },
+    }))
+    render(<ArchiveList />, { locale })
+    fireEvent.click(screen.getByRole("button", { name: restore }))
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith(failed, expect.objectContaining({ description: reason })))
+  })
+
+  test("another refusal of Restore keeps its short message", async () => {
+    mocks.usePaginatedQuery.mockReturnValue({
+      status: "Exhausted", results: [{ ...page, lifecycleGeneration: 4 }], loadMore: mocks.loadMore,
+    })
+    mocks.restoreSnapshot.mockRejectedValue(new ConvexError("PAGE_PUBLICATION_LIFECYCLE_STALE"))
+    render(<ArchiveList />)
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }))
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledTimes(1))
+    expect(mocks.error.mock.calls[0]![1]?.description).toBeUndefined()
+  })
+
   test("keeps the notice for an unfinished publishing setup", () => {
     mocks.authority = "invalid"
     mocks.usePaginatedQuery.mockReturnValue({

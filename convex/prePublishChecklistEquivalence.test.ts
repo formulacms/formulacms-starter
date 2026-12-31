@@ -374,8 +374,10 @@ test("Publish has no independent block required-field decision", () => {
   expect(source).not.toContain("function isOptionalField(")
   // Whole-file counts: a renamed second walker cannot hide outside the anchors.
   const count = (needle: string) => source.split(needle).length - 1
-  expect(count("isOptionalField(")).toBe(1)
-  expect(count("isPrimitiveValueEmpty(")).toBe(1)
+  // The fields of a content type have one check too: missingFieldItem (entryFields.ts).
+  expect(count("isOptionalField(")).toBe(0)
+  expect(count("isPrimitiveValueEmpty(")).toBe(0)
+  expect(count("missingFieldItem(")).toBe(1)
   expect(count("isRichTextEmpty(")).toBe(0)
 })
 

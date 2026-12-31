@@ -499,8 +499,9 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     return link?.linkForm === "card" ? undefined : link
   }
 
-  /** The link shows only an icon or a drawing in the paste. Then its value is its name, or it has none. */
+  /** The link shows only an icon or a drawing in the paste. Then its value is its name, or it has none. So has a transparent link without a name. */
   const iconOnly = (link?: ContentItem) => {
+    if (link?.cover && !link.value) return true
     const held = items.filter(({ inLink, screenReaderOnly }) => link && inLink === link.id && !screenReaderOnly)
     return held.length > 0 && held.every(({ kind }) => kind === "icon" || kind === "drawing") && (link!.linkForm !== "in-sentence" || !!link!.name)
   }

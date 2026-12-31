@@ -24,7 +24,7 @@ type Fixture = {
   pageId: Id<"pages">
 }
 const apps: App[] = []
-const scheduledExpectations = new Map<App, { jobs: number; intents: number }>()
+const scheduledExpectations = new Map<App, { jobs: number; looks: number; intents: number }>()
 const unexpectedFetch = vi.fn(() => {
   throw new Error("Unexpected network fetch in publication source proof")
 })
@@ -45,7 +45,7 @@ async function makeFixture(): Promise<Fixture> {
     publicationAuthority: "missing",
   })
   apps.push(t)
-  scheduledExpectations.set(t, { jobs: 0, intents: 0 })
+  scheduledExpectations.set(t, { jobs: 0, looks: 0, intents: 0 })
   const owner = t.withIdentity(OWNER)
   await owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await owner.mutation(api.cms.pages.create, {
@@ -119,10 +119,10 @@ async function publishArguments(f: Fixture) {
 }
 
 async function publish(f: Fixture) {
-  await f.owner.mutation(
-    api.cms.publication.publishLocale,
-    await publishArguments(f)
-  )
+  const args = await publishArguments(f)
+  await f.owner.mutation(api.cms.publication.publishLocale, args)
+  // A first publish also schedules one look at the page's sitemap file.
+  if (args.expectedPublicGeneration === 0) scheduledExpectations.get(f.t)!.looks += 1
   // The publish inserts one intent and schedules one immediate drain, which
   // (with no revalidation target configured) records one attempt.
   scheduledExpectations.get(f.t)!.intents += 1
@@ -172,7 +172,7 @@ async function settleScheduledWork(t: App) {
     intents: await ctx.db.query("pagePublicationRevalidationIntents").take(20),
   }))
   const expected = scheduledExpectations.get(t)!
-  expect(jobs).toHaveLength(expected.jobs)
+  expect(jobs).toHaveLength(expected.jobs + expected.looks)
   expect(attempts).toHaveLength(expected.jobs)
   expect(intents).toHaveLength(expected.intents)
   for (const job of jobs) expect(job.state.kind).toBe("success")

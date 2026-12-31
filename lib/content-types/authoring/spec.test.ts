@@ -93,6 +93,28 @@ describe("parseContentTypeSpecJson", () => {
     expect(spec.routing).toEqual({ pathPrefix: "locations" })
   })
 
+  test("reads the word for each language and refuses one that is no address or no language", () => {
+    const parse = (pathPrefixByLocale: unknown) =>
+      parseContentTypeSpecJson(
+        JSON.stringify({
+          type: "blog",
+          labels: { en: { singular: "Post", plural: "Posts" } },
+          routing: { pathPrefix: "blog", pathPrefixByLocale },
+          capabilities: {
+            blockBody: true, revisions: true, scheduling: true, presence: true, requiresBodyContent: false,
+          },
+          sharedFields: {},
+          localizedFields: { title: { kind: "text", public: true } },
+          referenceCard: { title: { scope: "localized", field: "title" } },
+        })
+      ).routing
+    expect(parse({ fr: "blogue" })).toEqual({ pathPrefix: "blog", pathPrefixByLocale: { fr: "blogue" } })
+    expect(() => parse({ fr: "admin" })).toThrow('formulacms uses the URL prefix "admin" itself')
+    expect(() => parse({ fr: "Mon Blogue" })).toThrow("routing.pathPrefixByLocale.fr")
+    expect(() => parse({ french: "blogue" })).toThrow("routing.pathPrefixByLocale.french")
+    expect(() => parse("blogue")).toThrow("routing.pathPrefixByLocale")
+  })
+
   test("rejects reference-card pointers that cannot produce display text", () => {
     expect(() =>
       parseContentTypeSpecJson(

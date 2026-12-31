@@ -466,11 +466,12 @@ describe("F08c required revalidation worker", () => {
     ).toHaveLength(1)
     const sitemapTargets = [
       ...sitemap.matchAll(
-        /scheduler\.run(?:After|At)\(\s*0,\s*(internal\.[\w.]+)/g
+        /scheduler\.run(?:After|At)\(\s*[^,]+,\s*(internal\.[\w.]+)/g
       ),
     ].map((match) => match[1])
     expect(new Set(sitemapTargets)).toEqual(
       new Set([
+        "internal.cms.publication.checkSitemapFile",
         "internal.cms.publication.stepSitemapManifestBuild",
         "internal.cms.publication.sweepSitemapManifests",
         "internal.cms.revalidate.revalidateSettings",

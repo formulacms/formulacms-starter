@@ -37,7 +37,7 @@ import {
   type BlockFieldOutline,
   type OutlineField,
 } from "@/lib/blocks/page-outline"
-import { isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
+import { inMadeRow, isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import { isSystemIconName } from "@/convex/lib/blocks/iconNames"
 import { HeadingSlot, TITLE_STYLE } from "./heading-slot"
 export { HeadingSlot } from "./heading-slot"
@@ -760,18 +760,23 @@ export function KitImage<D extends BlockDescriptor>({
   // every render: its place is part of the block's design until the owner
   // replaces it. An optional one shows it only in admin previews, so the
   // owner sees an image to replace instead of a blank area.
+  // A row made from a post shows it on every render where its value is the grey
+  // picture: that post has no picture. Another empty place of such a row shows nothing.
+  const made = inMadeRow(field.fieldPath, fields.block)
   const placeholder =
     fields.isEmpty(path) &&
-    ((marksEmptyPlaces(ctx) &&
-      typeof field.value === "object" &&
-      field.value !== null) ||
-      isRequiredHere(fields, field))
+    (made
+      ? (field.value as ImageField | undefined)?.url === PLACEHOLDER_IMAGE_URL
+      : (marksEmptyPlaces(ctx) &&
+          typeof field.value === "object" &&
+          field.value !== null) ||
+        isRequiredHere(fields, field))
   if (fields.isEmpty(path) && !placeholder) return null
   const rendered = BlockImage({
     ...(placeholder
       ? placeholderImage(field.value as ImageField, { width, height, placeholderSize, placeholderNaturalSize })
       : { image: field.value as ImageField }),
-    placeholder, className, altFallback, decorative, priority, sizes, fill, frame, bleed, fieldPath: field.fieldPath, ctx,
+    placeholder, className, altFallback, decorative: decorative || (made && placeholder), priority, sizes, fill, frame, bleed, fieldPath: field.fieldPath, ctx,
   })
   return isValidElement<StampProps>(rendered) ? cloneElement(rendered, stampProps) : null
 }
@@ -839,6 +844,7 @@ export function KitIcon<D extends BlockDescriptor>({
   const placeholder =
     field.descriptor.config.showsPlaceholder === true &&
     fields.isEmpty(path) &&
+    !inMadeRow(field.fieldPath, fields.block) &&
     ((marksEmptyPlaces(ctx) && typeof field.value === "string") ||
       isRequiredHere(fields, field))
   if (unusable && !emptyRequired && !placeholder) return null

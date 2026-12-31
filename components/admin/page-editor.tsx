@@ -54,6 +54,7 @@ import {
 } from "convex/react"
 import { useResilientQuery } from "./use-resilient-query"
 import { PartErrorBoundary, PartLoadError } from "./part-load-error"
+import { PendingTags, usePendingTags } from "./pending-tags"
 import type { FunctionArgs } from "convex/server"
 import { api } from "@/convex/_generated/api"
 import { useRouter } from "next/navigation"
@@ -184,6 +185,7 @@ import { SeoPanel } from "./page-editor/components/seo-panel"
 import { PageHeaderMeta } from "./page-editor/components/page-header-meta"
 import { SettingsPanel } from "./page-editor/components/settings-panel"
 import { BlocksPanel } from "./page-editor/components/blocks-panel"
+import { supportsLivePreviewFrame } from "./live-preview-page-type"
 import { RichTextHistoryGuard } from "./rich-text-editor"
 import { loadRichTextEditor } from "./fields/field-editor"
 import { useBlockModuleAvailability, useModuleStateFailure } from "./admin-module-state-provider"
@@ -214,7 +216,9 @@ import {
   checklistItemKey,
   checklistItemsKey,
   publishBlockerMessage,
+  isEntryFieldItem,
   withCurrentBlockGaps,
+  withCurrentEntryFields,
   withCurrentHeading,
   withCurrentH1Warnings,
 } from "./page-editor/lib/checklist"
@@ -251,15 +255,17 @@ import {
   extractSharedFieldValues,
 } from "./page-editor/lib/descriptor-values"
 import {
-  isPrimitiveValueEmpty,
-  type Primitive,
-} from "@/convex/lib/blocks/primitives"
+  filterOwnedFields,
+  SYSTEM_OWNED_LOCALIZED_FIELDS,
+  SYSTEM_OWNED_SHARED_FIELDS,
+} from "./page-editor/lib/system-owned-fields"
 import {
   adminContentTypeCapabilities,
   adminContentTypeLocalizedFields,
   adminContentTypeSharedFields,
   adminContentTypes,
 } from "@/lib/admin/content-types"
+import { focusEntryField } from "./block-builder"
 import { ContentTypeFieldsPanel } from "./content-type-fields-panel"
 import {
   EditionPageWorkflow,
@@ -961,6 +967,7 @@ function PageEditorSession({
     return !!t && slugify(t) === slugVal
   }
 
+  const pendingTags = usePendingTags()
   // One draft authority across locale, field and inline activation changes.
   const draftRevisionRef = useRef(0)
   const [draftRevision, setDraftRevision] = useState(0)
@@ -1468,7 +1475,8 @@ function PageEditorSession({
     // Heading counts and block gaps follow the unsaved blocks of this language,
     // and its name blocker follows the unsaved name. A language with no saved
     // version gets no added blocker: its tab names the missing language instead.
-    const currentChecklist = withCurrentHeading(
+    const hasSavedVersion = page.content?.[currentLocale] !== undefined
+    const headingChecklist = withCurrentHeading(
       withCurrentBlockGaps(
         withCurrentH1Warnings(
           prePublishChecklist,
@@ -1489,78 +1497,27 @@ function PageEditorSession({
         defaultLocale,
         pageType: page.pageType,
         name: title,
-        addMissing: page.content?.[currentLocale] !== undefined,
+        addMissing: hasSavedVersion,
       }
     )
+    const sharedChecklist = withCurrentEntryFields(headingChecklist, {
+      contentType: pageType,
+      scope: "shared",
+      fields: filterOwnedFields(adminContentTypeSharedFields(pageType), SYSTEM_OWNED_SHARED_FIELDS),
+      values: sharedFieldValues,
+    })
+    const currentChecklist = !hasSavedVersion ? sharedChecklist : withCurrentEntryFields(sharedChecklist, {
+      contentType: pageType,
+      scope: { locale: currentLocale },
+      fields: filterOwnedFields(adminContentTypeLocalizedFields(pageType), SYSTEM_OWNED_LOCALIZED_FIELDS),
+      values: localizedFieldValues,
+    })
 
-    // Filter descriptor `missing_required_field` items whose
-    // unsaved editor state already has content. The core-checked fields
-    // (title/meta) have their own filter branch below; descriptor fields
-    // use the same emptiness contract the server checklist used to emit
-    // them (`isPrimitiveValueEmpty`).
-    //
-    // The field format is a top-level descriptor key ± leaf subpath:
-    // - shared: `<fieldKey>` or `<fieldKey>[...][subpath]`
-    // - localized: `content.<locale>.<fieldKey>[...]`
-    const localizedFieldDefs = adminContentTypeLocalizedFields(page.pageType)
-    const sharedFieldDefs = adminContentTypeSharedFields(page.pageType)
-    const descriptorFieldContentPresent = (item: {
-      code: string
-      field?: string
-    }): boolean => {
-      if (item.code !== "missing_required_field") return true
-      const field = item.field ?? ""
-      // Advisor-flagged bug: `isPrimitiveValueEmpty` on a
-      // top-level group/list returns non-empty when ANY child is populated,
-      // so a required nested leaf (e.g. `socials[0].url` empty while
-      // `socials[0].platform` is filled) would have its blocker filtered
-      // away and the Publish button falsely enable. Safe stance: only
-      // filter TOP-LEVEL leaf blockers (path == fieldKey with no subpath).
-      // Nested-leaf blockers pass through unchanged until the user saves;
-      // conservative, honest to the server contract.
-      const localizedMatch = field.match(/^content\.([^.]+)\.(.+)$/)
-      const [locale, tail] = localizedMatch
-        ? [localizedMatch[1], localizedMatch[2]]
-        : [undefined, field]
-      const hasSubpath = /[.[]/.test(tail)
-      if (hasSubpath) return true
-      const fieldKey = tail
-      if (locale) {
-        const def = (localizedFieldDefs as Record<string, Primitive>)[fieldKey]
-        if (!def) return true
-        const bag =
-          locale === currentLocale
-            ? localizedFieldValues
-            : drafts.current[locale as Locale]?.localizedFieldValues
-        return isPrimitiveValueEmpty(def, bag?.[fieldKey])
-      }
-      const def = (sharedFieldDefs as Record<string, Primitive>)[fieldKey]
-      if (!def) return true
-      return isPrimitiveValueEmpty(def, sharedFieldValues[fieldKey])
-    }
-
-    if (currentLocale !== defaultLocale) {
-      const blockers = currentChecklist.blockers.filter(
-        descriptorFieldContentPresent
-      )
-      const warnings = currentChecklist.warnings.filter(
-        descriptorFieldContentPresent
-      )
-      return {
-        ...currentChecklist,
-        canPublish: blockers.length === 0,
-        blockers,
-        warnings,
-      }
-    }
+    if (currentLocale !== defaultLocale) return currentChecklist
 
     const seoDescriptionIsPresent =
       metaDescription.trim().length > 0 || !!page.seo?.metaDescription?.trim()
     const hasContentSections = blocks.length > 0
-    const blockers = currentChecklist.blockers.filter((item) => {
-      if (!descriptorFieldContentPresent(item)) return false
-      return true
-    })
     const warnings = currentChecklist.warnings.filter((item) => {
       if (item.code === "missing_default_locale_content") {
         return !hasContentSections
@@ -1568,16 +1525,10 @@ function PageEditorSession({
       if (item.code === "missing_seo_description") {
         return !seoDescriptionIsPresent
       }
-      if (!descriptorFieldContentPresent(item)) return false
       return true
     })
 
-    return {
-      ...currentChecklist,
-      canPublish: blockers.length === 0,
-      blockers,
-      warnings,
-    }
+    return { ...currentChecklist, warnings }
   })()
   const prePublishWarningKey = visiblePrePublishChecklist
     ? checklistItemsKey(visiblePrePublishChecklist.warnings)
@@ -2274,6 +2225,7 @@ function PageEditorSession({
     resolveRecoveryDraft,
     clearRecoveryDraftState,
     discardRecoveryDraft,
+    flushRecoveryDraft,
     rememberUpdatedAt,
     captureEditorScope,
     isEditorPageMounted,
@@ -2468,6 +2420,7 @@ function PageEditorSession({
       publishBlockerMessage(error, readinessCopy.itemMessage),
     confirmDiscard,
     onSaveConflict: handleSaveConflict,
+    pendingTags: pendingTags.settled,
     router,
   })
 
@@ -2618,10 +2571,17 @@ function PageEditorSession({
     ) => void | Promise<void>
   } | null>(null)
 
+  const latestLocaleChange = useRef<(locale: Locale) => unknown>(() => {})
   // When locale switches, stash the current locale's in-progress edits, then
   // load the target locale from its cached draft (if any) or the saved page.
   function handleLocaleChange(locale: Locale) {
     if (locale === currentLocale || isSaveOrPublishPending()) return false
+    // The fields of this language go: a tag on its way is put in them first.
+    const tags = pendingTags.settled()
+    if (tags) {
+      void tags.then((ready) => ready && latestLocaleChange.current(locale))
+      return false
+    }
     if (repeatedPreviewConflictRef.current) {
       toast.error(t("blockChanged"))
       return
@@ -2686,6 +2646,8 @@ function PageEditorSession({
     })
     if (!attempted) return false
     const { prepared, currentSummary } = attempted.value
+    // A word that was put back must not leave its older browser copy behind.
+    flushRecoveryDraft()
     // Capture before the old text document is torn down. Keep a pending
     // recovery choice intact; otherwise persist this locale's latest buffer.
     if (
@@ -4159,8 +4121,17 @@ function PageEditorSession({
       setAddressFocusRequest((request) => request + 1)
       return true
     }
-    if (!hasChecklistBlockField(item)) return openReadinessReport()
     const target = resolveChecklistTarget(item, currentLocale)
+    const fieldPath = target.fieldPath
+    if (isEntryFieldItem(item) && fieldPath) {
+      if (!switchToChecklistLocale(target.locale)) return openReadinessReport()
+      setActivePanel("blocks")
+      goToFieldRing.current = ringNextFocusedTarget((element) =>
+        element.closest<HTMLElement>("[data-block-field-path]")?.dataset.blockFieldPath === fieldPath)
+      pendingChecklistFocus.current = focusEntryField(fieldPath)
+      return true
+    }
+    if (!hasChecklistBlockField(item)) return openReadinessReport()
     if (!target.blockId || !target.fieldPath) return openReadinessReport()
     // An empty field of the blocks on the screen has its address there. Only an
     // item that the saved page alone knows is compared with the saved page.
@@ -4301,6 +4272,9 @@ function PageEditorSession({
   ) {
     previewEditBufferRef.current = commit
   }
+  useLayoutEffect(() => {
+    latestLocaleChange.current = handleLocaleChange
+  })
 
   function handleDiscardRecoveryDraft() {
     if (isSaveOrPublishPending()) return
@@ -5289,6 +5263,7 @@ function PageEditorSession({
                       )
                     : undefined
                 return (
+                  <PendingTags value={pendingTags.track}>
                   <div
                     hidden={activePanel !== "blocks"}
                     className="w-full space-y-6"
@@ -5301,6 +5276,10 @@ function PageEditorSession({
                         onSharedChange={setSharedFieldValues}
                         onLocalizedChange={setLocalizedFieldValues}
                         currentLocale={currentLocale}
+                        multipleLanguages={
+                          (siteConfig?.enabledLocales ?? routeEnabledLocales ?? [])
+                            .length > 1
+                        }
                         sourceLocalizedValues={fieldSourceLocalized}
                         translate={fieldTranslate}
                         generate={fieldGenerate}
@@ -5312,8 +5291,10 @@ function PageEditorSession({
                         showChangesSafe={hasUnsaved}
                       />
                     )}
-                    {capabilities.blockBody && (
+                    {(capabilities.blockBody ||
+                      supportsLivePreviewFrame(page.pageType)) && (
                       <BlocksPanel
+                        previewOnly={!capabilities.blockBody}
                         hasUnsaved={hasUnsaved}
                         pageId={page._id}
                         pageType={pageType}
@@ -5379,6 +5360,7 @@ function PageEditorSession({
                       />
                     )}
                   </div>
+                  </PendingTags>
                 )
               })()}
 

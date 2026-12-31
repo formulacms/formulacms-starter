@@ -3,19 +3,20 @@ import { ConvexError } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
 import { blockDefs } from "../blocks"
-import { isActiveContentType, type ContentType } from "../contentTypes"
+import { contentTypeDefs, isActiveContentType, type ContentType } from "../contentTypes"
 import {
   projectPublicPage,
   projectPublicReferenceCard,
   type PublicPage,
+  projectPublicListCard,
 } from "../contentTypes/publicProjection"
 import {
   isRoutableContentType,
   futurePageAddress,
   pathPrefixForContentType,
-  reservedFirstSegments,
   type FuturePageAddressInput,
 } from "../contentTypes/routing"
+import { SYSTEM_FIRST_SEGMENTS } from "../definitions/common"
 import { SUPPORTED_LOCALES } from "../../../lib/i18n/config"
 import { v } from "convex/values"
 import {
@@ -268,6 +269,8 @@ export type PageAddressInput = FuturePageAddressInput & {
   path?: string
   cache?: AddressReadCache
   proposed?: Map<string, NonNullable<PageAddressCheck["holder"]>>
+  /** The address becomes public now: between a Page and an entry the first one wins; a draft holds only an address that visitors know. */
+  publishing?: boolean
 }
 export const PAGE_ADDRESS_UNPUBLISHED_STATE_LIMIT = 1_000
 
@@ -339,6 +342,16 @@ async function snapshotDraftAddressHolders(
     }
   )
 }
+/** The address at which visitors last saw this page in this language. */
+const lastPublicPath = (ctx: PublicationReadCtx, pageId: Id<"pages">, locale: string, cache: AddressReadCache) =>
+  addressRead(cache, `last-public:${pageId}:${locale}`, async () => {
+    const last = await ctx.db
+      .query("pagePublishedSnapshots")
+      .withIndex("by_pageId_and_locale_and_generation", (q) => q.eq("pageId", pageId).eq("locale", locale))
+      .order("desc")
+      .first()
+    return last && (await readFrozenSnapshotProjection(ctx, last._id, pageId, locale))?.path
+  })
 /** The sole comparison owner for live, historical and saved-draft claims. */
 export async function checkPageAddress(
   ctx: PublicationReadCtx,
@@ -388,11 +401,7 @@ export async function checkPageAddress(
   // Existing selected locale-prefix claims may be republished in place (M05 D1).
   if (reservedLocale && !ownsCurrentPath)
     return { ...free, kind: "language", reservedLocale }
-  const prefix = pathPrefixForContentType(input.pageType)
-  if (
-    reservedFirstSegments().includes(first) &&
-    !(prefix && prefix === first)
-  )
+  if ((SYSTEM_FIRST_SEGMENTS as readonly string[]).includes(first))
     return { ...free, kind: "system", segment: first }
   const proposed = input.proposed?.get(`${input.locale}:${path}`)
   if (proposed && proposed.pageId !== input.pageId)
@@ -431,6 +440,13 @@ export async function checkPageAddress(
       canRedirect: Boolean(projection),
     }
   }
+  // A draft never stops the public holder of an address from publishing there again.
+  if (ownsCurrentPath && (await addressPageLifecycle(ctx, input.pageId!, cache)).lifecycleState === "active")
+    return free
+  const prefix = pathPrefixForContentType(input.pageType, input.locale)
+  const holdsNothing = async (draft: { pageId: Id<"pages">; pageType: ContentType }, lifecycleState: string) =>
+    input.publishing === true && lifecycleState === "active" && pathPrefixForContentType(draft.pageType, input.locale) !== prefix &&
+    (await lastPublicPath(ctx, draft.pageId, input.locale, cache)) !== path
   // Identifiers retain slashes: each literal split can produce the same path.
   const draftSlugs = new Set<string>()
   if (path === "/") draftSlugs.add(input.slug)
@@ -465,7 +481,7 @@ export async function checkPageAddress(
         parentId,
         homePageId,
       })
-      if (holderPath === path)
+      if (holderPath === path && !(await holdsNothing(draft, state.lifecycleState)))
         return {
           ...free,
           kind: state.lifecycleState === "archived" ? "archived" : "taken",
@@ -485,7 +501,7 @@ export async function checkPageAddress(
       parentId: holder.parentId,
       homePageId,
     })
-    if (holderPath === path)
+    if (holderPath === path && !(await holdsNothing(holder, holder.lifecycleState)))
       return {
         ...free,
         kind: holder.lifecycleState === "archived" ? "archived" : "taken",
@@ -594,7 +610,7 @@ export async function allocateCopyAddress(
         const parentId = await addressSharedParent(ctx, row.pageId, cache)
         if (
           parentId === input.parentId &&
-          pathPrefixForContentType(row.pageType) === pathPrefixForContentType(input.pageType)
+          pathPrefixForContentType(row.pageType, locale) === pathPrefixForContentType(input.pageType, locale)
         ) occupied.add(n)
       }
     }
@@ -715,6 +731,26 @@ export function currentSnapshotIndexFields(
   }
 }
 
+/**
+ * The day that visitors see on a page without a date of its own: its first
+ * publication in this language. The public page and every preview read it here.
+ * Each publication keeps its row until the page is deleted for good, so the
+ * oldest row is the first one.
+ */
+export async function readFirstPublishedAt(
+  ctx: QueryCtx | MutationCtx,
+  pageId: Id<"pages">,
+  locale: string
+): Promise<number | undefined> {
+  const first = await ctx.db
+    .query("pagePublishedSnapshots")
+    .withIndex("by_pageId_and_locale_and_generation", (q) =>
+      q.eq("pageId", pageId).eq("locale", locale)
+    )
+    .first()
+  return first?.publishedAt
+}
+
 /** Both page and card projectors receive this immutable snapshot adapter. */
 function snapshotPageSource(
   pageId: Id<"pages">,
@@ -781,13 +817,26 @@ function projectPayload(
   )
 }
 
+const sourceOf = ({ publicPage, payload }: SnapshotPayload) =>
+  snapshotPageSource(publicPage._id, payload, publicPage.publishedAt!)
+
+/** The card for a list, from public fields only. */
+export function projectSnapshotListCard(projection: SnapshotPayload) {
+  return projectPublicListCard(sourceOf(projection), projection.payload.locale)
+}
+
+/**
+ * The card from all fields, for the stored rows of lists (`syncListRows`): the
+ * tick "Featured" is not public. Never send this card to a visitor.
+ */
+export function projectAllFieldsReferenceCard(projection: SnapshotPayload) {
+  const source = sourceOf(projection)
+  return contentTypeDefs[source.pageType as ContentType].referenceCard(source, projection.payload.locale)
+}
+
 /** Descriptor card fields, never a mutable Page or a second title algorithm. */
 export function projectSnapshotReferenceCard(projection: SnapshotPayload) {
-  const source = snapshotPageSource(
-    projection.publicPage._id,
-    projection.payload,
-    projection.publicPage.publishedAt!
-  )
+  const source = sourceOf(projection)
   const card = projectPublicReferenceCard(source, projection.payload.locale)
   if (!card) return null
   // The system card image applies to every Type, including descriptors that

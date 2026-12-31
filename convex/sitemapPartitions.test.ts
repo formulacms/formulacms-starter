@@ -1050,6 +1050,147 @@ describe("M05 P22 sitemap partitions: build, publication and children", () => {
   })
 })
 
+describe("a sitemap file that grew is split after a publish, not only at night", () => {
+  /** Every child the index lists: its answer, and the English and French addresses. */
+  async function readIndexedFiles(t: T) {
+    const version = await languageVersion(t)
+    const index = await t.query(api.cms.pages.getSitemapIndex, {
+      languageVersion: version,
+    })
+    const statuses: string[] = []
+    const addresses: Record<string, string[]> = {}
+    for (const { locale, partitions } of index.locales) {
+      addresses[locale] = []
+      for (let ordinal = 0; ordinal < partitions; ordinal += 1) {
+        const file = await child(t, {
+          languageVersion: version,
+          manifestVersion: index.manifestVersion,
+          locale,
+          ordinal,
+        })
+        statuses.push(file.status)
+        if (file.status === "ok")
+          addresses[locale]!.push(...file.entries.map((entry) => entry.url))
+      }
+    }
+    return { statuses: [...new Set(statuses)], addresses }
+  }
+  const numbered = (count: number, prefix = "entry") =>
+    Array.from({ length: count }, (_, index) => `${prefix}-${index}`)
+
+  test.each([{ locales: ["en"] }, { locales: ["en", "fr"] }])(
+    "40 entries published in a row are all readable, once each, in $locales",
+    { ...blockProfile([]), timeout: 120_000 },
+    async ({ locales }) => {
+      const site = await snapshotSite(locales)
+      const slugs = numbered(40)
+      const pageIds: Id<"pages">[] = []
+      for (const slug of slugs)
+        pageIds.push(await createPage(site.owner, slug, locales))
+      for (const pageId of pageIds)
+        for (const locale of locales) await publish(site, pageId, locale)
+      await drain(site.t)
+
+      const { statuses, addresses } = await readIndexedFiles(site.t)
+      expect(statuses).toEqual(["ok"])
+      for (const locale of locales) {
+        const listed = addresses[locale]!.filter((path) =>
+          path.includes("entry-")
+        )
+        expect(listed).toHaveLength(40)
+        expect(new Set(listed).size).toBe(40)
+      }
+      // One burst asks for one build, whatever the number of publishes.
+      expect(await manifests(site.t)).toHaveLength(1)
+    }
+  )
+
+  test("5 publishes into a file that has room start no build", blockProfile([]), async () => {
+    const site = await snapshotSite(["en"])
+    await requestBuild(site.t)
+    await drain(site.t)
+    for (const slug of numbered(5)) await publishedPage(site, slug, ["en"])
+    expect(await manifests(site.t)).toHaveLength(1)
+    expect((await readIndexedFiles(site.t)).statuses).toEqual(["ok"])
+  })
+
+  test("older drafts published late split the file in the middle that they fill", { ...blockProfile([]), timeout: 120_000 }, async () => {
+    const site = await snapshotSite(["en"])
+    const drafts: Id<"pages">[] = []
+    for (const slug of numbered(24, "draft"))
+      drafts.push(await createPage(site.owner, slug, ["en"]))
+    // The first files close around the drafts that stay unpublished.
+    for (const pageId of [drafts[0]!, ...drafts.slice(-3)])
+      await publish(site, pageId, "en")
+    await requestBuild(site.t)
+    await drain(site.t)
+    for (const pageId of drafts.slice(1, -3)) await publish(site, pageId, "en")
+    await drain(site.t)
+    const { statuses, addresses } = await readIndexedFiles(site.t)
+    expect(statuses).toEqual(["ok"])
+    expect(new Set(addresses.en).size).toBe(1 + 24)
+  })
+
+  test("publishes while a build runs are not lost: older drafts fill a file it closed, new entries fill the last one", { ...blockProfile([]), timeout: 120_000 }, async () => {
+    const site = await snapshotSite(["en"])
+    const { t } = site
+    const drafts: Id<"pages">[] = []
+    for (const slug of numbered(30, "draft"))
+      drafts.push(await createPage(site.owner, slug, ["en"]))
+    const first = [0, 10, 20, 29]
+    for (const index of first) await publish(site, drafts[index]!, "en")
+    await drain(t)
+    await requestBuild(t)
+    // Every file is closed; the manifest is not published yet.
+    while ((await manifests(t))[0]!.buildLocale !== undefined)
+      await t.run((ctx) => stepSitemapManifestBuildInTransaction(ctx, 1))
+    for (const [index, pageId] of drafts.entries())
+      if (!first.includes(index)) await publish(site, pageId, "en")
+    for (const slug of numbered(14, "new"))
+      await publish(site, await createPage(site.owner, slug, ["en"]), "en")
+
+    // A look during the build asks for no second build and comes back.
+    const looks = () =>
+      t.run(async (ctx) =>
+        (await ctx.db.system.query("_scheduled_functions").collect()).filter(
+          (job) => job.name.includes("checkSitemapFile")
+        )
+      )
+    const before = await looks()
+    await t.mutation(
+      internal.cms.publication.checkSitemapFile,
+      before.at(-1)!.args[0]
+    )
+    expect(await looks()).toHaveLength(before.length + 1)
+    expect(await manifests(t)).toHaveLength(1)
+
+    await drain(t)
+    const { statuses, addresses } = await readIndexedFiles(t)
+    expect(statuses).toEqual(["ok"])
+    expect(addresses.en).toHaveLength(1 + 30 + 14)
+    expect(new Set(addresses.en).size).toBe(1 + 30 + 14)
+    expect(await manifests(t)).toHaveLength(2)
+  })
+
+  test("a first publish leaves the look at the file to a later transaction; a re-publish asks for none", blockProfile([]), async () => {
+    const site = await snapshotSite(["en"])
+    for (const slug of numbered(8)) await publishedPage(site, slug, ["en"])
+    const pageId = await createPage(site.owner, "last", ["en"])
+    const looks = () =>
+      site.t.run(async (ctx) =>
+        (await ctx.db.system.query("_scheduled_functions").collect()).filter(
+          (job) => job.name.includes("checkSitemapFile") && job.state.kind === "pending"
+        )
+      )
+    const before = await manifests(site.t)
+    await publish(site, pageId, "en")
+    expect(await looks()).toHaveLength(1)
+    await publish(site, pageId, "en")
+    expect(await looks()).toHaveLength(1)
+    expect(await manifests(site.t)).toEqual(before)
+  })
+})
+
 describe("M05 P19d lifecycle intents: sitemap", () => {
   beforeEach(() => {
     vi.stubEnv("REVALIDATE_SECRET", "test-revalidation-secret")

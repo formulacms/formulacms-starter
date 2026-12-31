@@ -997,7 +997,7 @@ describe("unique page address: transactional policies", () => {
       })
     ).rejects.toThrow("UNAUTHENTICATED")
   })
-  // A type prefix is reserved too: see pageAddress.types.test.ts.
+  // The word of a type is open: see pageAtTypeAddress.types.test.ts.
   test.each(["admin", "setup", "sign-in", "api", "fr"])(
     "reserved first segment %s numbers on create and refuses typed",
     async (slug) => {

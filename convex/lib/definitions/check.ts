@@ -1,4 +1,5 @@
 import type { GenericValidator } from "convex/values"
+import { SUPPORTED_LOCALES } from "../../../lib/i18n/config"
 import type { ContentTypeDescriptor, DescriptorField } from "../contentTypes/types"
 import {
   LIVE_ROW_FIELD_NAMES,
@@ -8,6 +9,7 @@ import {
 import {
   describe,
   repeated,
+  SYSTEM_FIRST_SEGMENTS,
   type DefinitionProblem,
   type DefinitionRule,
 } from "./common"
@@ -17,9 +19,10 @@ import {
  * lives in `blocks.ts`).
  *
  * Pure: no `node:` imports, no file system, no backend. It imports types and
- * the storage-field leaf only, so the registries can call it while they load
- * without an import cycle. It returns every problem instead of stopping at the
- * first, so an owner or a coding agent fixes the whole set in one edit.
+ * leaves only (storage fields, language codes), so the registries can call it
+ * while they load without an import cycle. It returns every problem instead of
+ * stopping at the first, so an owner or a coding agent fixes the whole set in
+ * one edit.
  *
  * Prior art: Payload validates its whole config once at start
  * (`sanitizeConfig`), and Sanity lists every schema problem with its type and
@@ -74,6 +77,34 @@ function collectRelations(
  * remove it when the stored shape narrows.
  */
 const STORED_ONLY_SHARED_FIELDS: Readonly<Record<string, readonly string[]>> = {}
+
+/**
+ * First URL segments where no entry can reach a visitor: `proxy.ts` gives them
+ * to the app or reads them as a language.
+ */
+const RESERVED_PATH_PREFIXES: readonly string[] = [
+  ...SYSTEM_FIRST_SEGMENTS,
+  "recover",
+  "auth",
+  "block-sim",
+  ...SUPPORTED_LOCALES,
+]
+
+/** Why a type cannot take this URL prefix, or null when it can. */
+export function reservedPathPrefixProblem(prefix: string): string | null {
+  if (!RESERVED_PATH_PREFIXES.includes(prefix.split("/")[0]!)) return null
+  return `formulacms uses the URL prefix "${prefix}" itself, so visitors cannot open an entry there; use a different prefix. Taken words: ${RESERVED_PATH_PREFIXES.join(", ")}.`
+}
+
+/** Why a type cannot have this first word in this language, or null when it can. */
+export function localeWordProblem(prefix: string | undefined, locale: string, word: unknown): string | null {
+  if (!(SUPPORTED_LOCALES as readonly string[]).includes(locale))
+    return `"${locale}" is not a language of formulacms; use one of ${SUPPORTED_LOCALES.join(", ")}.`
+  if (!prefix) return `give the type a pathPrefix first; "${locale}" can then have another word.`
+  if (typeof word !== "string" || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(word))
+    return `the word "${String(word)}" for ${locale} can have only small letters without accents, numbers and hyphens.`
+  return reservedPathPrefixProblem(word)
+}
 
 export function contentTypeDefinitionProblems(input: {
   definitions: Readonly<Record<string, ContentTypeDescriptor>>
@@ -332,20 +363,30 @@ export function contentTypeDefinitionProblems(input: {
       }
     }
 
-    // Non-empty URL prefixes must be unique; the wildcard router dispatches
-    // by prefix. Several types may share the empty prefix.
+    // Non-empty URL prefixes must be unique in each language; the wildcard
+    // router dispatches by prefix. Several types may share the empty prefix.
     const prefix = descriptor.routing?.pathPrefix
+    const words = descriptor.routing?.pathPrefixByLocale ?? {}
+    for (const [locale, word] of Object.entries(words)) {
+      const wrong = localeWordProblem(prefix, locale, word)
+      if (wrong) add(key, undefined, "reserved-path-prefix", wrong)
+    }
     if (prefix) {
-      const first = seenPrefixes.get(prefix)
-      if (first !== undefined) {
-        add(
-          key,
-          undefined,
-          "duplicate-path-prefix",
-          `the URL prefix "${prefix}" is already used by "${first}"; use a different prefix.`
-        )
-      } else {
-        seenPrefixes.set(prefix, key)
+      const reserved = reservedPathPrefixProblem(prefix)
+      if (reserved) add(key, undefined, "reserved-path-prefix", reserved)
+      const clashes = new Map<string, string[]>()
+      for (const locale of SUPPORTED_LOCALES) {
+        const word = words[locale] ?? prefix
+        const first = seenPrefixes.get(`${locale}/${word}`)
+        if (first === undefined) seenPrefixes.set(`${locale}/${word}`, key)
+        else {
+          const clash = `the URL prefix "${word}" is already used by "${first}"`
+          clashes.set(clash, [...(clashes.get(clash) ?? []), locale])
+        }
+      }
+      for (const [clash, locales] of clashes) {
+        const where = locales.length === SUPPORTED_LOCALES.length ? "" : ` in ${locales.join(", ")}`
+        add(key, undefined, "duplicate-path-prefix", `${clash}${where}; use a different prefix.`)
       }
     }
   }

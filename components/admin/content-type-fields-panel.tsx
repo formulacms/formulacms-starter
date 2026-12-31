@@ -2,6 +2,7 @@
 
 import { adminFieldMetadata } from "@/lib/i18n/admin-metadata"
 
+import { useId, type ReactNode } from "react"
 import { Check, Pin, Star } from "lucide-react"
 import { useLocale, useTranslations } from "next-intl"
 import {
@@ -10,6 +11,7 @@ import {
   type FieldGenerate,
   type FieldTranslate,
 } from "./fields/field-editor"
+import { RequiredMark } from "./fields/required-mark"
 import type { Primitive } from "@/convex/lib/blocks"
 import type { AdminContentType } from "@/lib/admin/content-types"
 import {
@@ -23,29 +25,21 @@ import {
   filterOwnedFields,
 } from "./page-editor/lib/system-owned-fields"
 
-const LOCALIZED_FIELDS_HEADING_ID = "content-type-localized-heading"
-
 /**
  * Descriptor-generic Content panel.
  *
- * Renders two sections:
+ * The descriptor's `sharedFields` come first, then its `localizedFields`, both
+ * minus the keys that a system panel owns (title/metaTitle/metaDescription).
+ * No heading stands above either part. On a site with several languages one
+ * short line under each shared field says that it is the same in every
+ * language; with one language there is no such line (owner, 2026-12-30).
  *
- *   1. **All locales** — descriptor `sharedFields`, minus keys already
- *      surfaced by a system panel (e.g. `post.tags` via Internal Labels).
- *   2. **Active locale** — descriptor `localizedFields`, minus keys
- *      already owned by a system panel (title/metaTitle/metaDescription).
- *
- * The **All locales** section is rendered as a compact single-row chip
- * toolbar (2026-07-17 density redesign, prototype variant C): short text
- * fields become inline chips and booleans become toggle-pills, so a handful
- * of classification/flag fields no longer eat a tall stack of double-labelled
- * checkbox rows before the block body. It is a presentation-only change — the
- * chip still carries the field's AI Write/Refine/Translate affordances, and
- * any field that isn't a short-text or a plain boolean (rich text, image,
- * list, relation, multiline text, a boolean carrying a `description`) falls
- * back to the full-width {@link FieldsEditor} widget below the toolbar, so no
- * capability is dropped. The per-language section keeps the full stacked form
- * — its fields (meta, prose) don't belong in tiny chips.
+ * Short shared text fields become inline chips and plain booleans become
+ * toggle-pills in one row (2026-07-17 density redesign, prototype variant C).
+ * It is a presentation-only change: the chip still carries the field's AI
+ * Write/Refine/Translate affordances, and any other shared field (rich text,
+ * image, list, relation, multiline text, a boolean carrying a `description`)
+ * falls back to the full-width {@link FieldsEditor} widget below the row.
  *
  * The block zone is composed by the host (page-editor `content-panel.tsx`)
  * and appears below this panel when `descriptor.capabilities.blockBody`
@@ -71,6 +65,8 @@ export type ContentTypeFieldsPanelProps = {
   onSharedChange(next: Record<string, unknown>): void
   onLocalizedChange(next: Record<string, unknown>): void
   currentLocale: string
+  /** The site has more than one enabled language: say which fields are shared. */
+  multipleLanguages?: boolean
   /** Source-locale shared/localized bags, for per-field AI translate pulls. */
   sourceSharedValues?: Record<string, unknown>
   sourceLocalizedValues?: Record<string, unknown>
@@ -92,6 +88,7 @@ export function ContentTypeFieldsPanel({
   onSharedChange,
   onLocalizedChange,
   currentLocale,
+  multipleLanguages = false,
   sourceSharedValues,
   sourceLocalizedValues,
   translate,
@@ -99,7 +96,6 @@ export function ContentTypeFieldsPanel({
   dir = "ltr",
   descriptorOverride,
 }: ContentTypeFieldsPanelProps) {
-  const t = useTranslations("editor.contentFields")
   const rawShared: DescriptorFieldMap =
     descriptorOverride?.sharedFields ??
     adminContentTypeSharedFields(contentType.type)
@@ -118,7 +114,7 @@ export function ContentTypeFieldsPanel({
   if (!hasShared && !hasLocalized) return null
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {hasShared && (
         <SharedFieldsToolbar
           fields={shared}
@@ -128,44 +124,29 @@ export function ContentTypeFieldsPanel({
           translate={translate}
           generate={generate}
           locale={currentLocale}
+          multipleLanguages={multipleLanguages}
         />
       )}
 
       {hasLocalized && (
-        <section
-          aria-labelledby={LOCALIZED_FIELDS_HEADING_ID}
-          className="space-y-3"
-        >
-          <div>
-            <h3
-              id={LOCALIZED_FIELDS_HEADING_ID}
-              className="text-sm font-medium"
-            >
-              {currentLocale.toUpperCase()}
-            </h3>
-            <p className="text-xs text-muted-foreground">
-              {t("localizedDescription")}
-            </p>
-          </div>
-          <FieldsEditor
-            fields={localized}
-            value={localizedValues}
-            onChange={onLocalizedChange}
-            basePath={`localized.${currentLocale}`}
-            locale={currentLocale}
-            sourceValues={sourceLocalizedValues}
-            translate={translate}
-            generate={generate}
-            dir={dir}
-          />
-        </section>
+        <FieldsEditor
+          fields={localized}
+          value={localizedValues}
+          onChange={onLocalizedChange}
+          basePath={`localized.${currentLocale}`}
+          locale={currentLocale}
+          sourceValues={sourceLocalizedValues}
+          translate={translate}
+          generate={generate}
+          dir={dir}
+        />
       )}
     </div>
   )
 }
 
 /**
- * The **All locales** shared-fields section as a compact chip toolbar.
+ * The shared fields, the short ones as a compact chip toolbar.
  *
  * Splits the descriptor's shared fields into three lanes:
  * - plain booleans → {@link BooleanPill} (single-line toggle, no double label)
@@ -184,6 +165,7 @@ function SharedFieldsToolbar({
   translate,
   generate,
   locale,
+  multipleLanguages,
 }: {
   fields: DescriptorFieldMap
   values: Record<string, unknown>
@@ -192,8 +174,10 @@ function SharedFieldsToolbar({
   translate?: FieldTranslate
   generate?: FieldGenerate
   locale: string
+  multipleLanguages: boolean
 }) {
   const t = useTranslations("editor.contentFields")
+  const tSeo = useTranslations("editor.seo")
   const tMetadata = useTranslations("metadata")
   const adminLocale = useLocale()
   const entries = Object.entries(fields) as [string, Primitive][]
@@ -207,47 +191,49 @@ function SharedFieldsToolbar({
 
   const set = (key: string, value: unknown) =>
     onChange({ ...values, [key]: value })
+  const note = multipleLanguages
+    ? (def: Primitive) =>
+        def.kind === "date" || def.kind === "datetime"
+          ? t("sameDateEverywhere")
+          : tSeo("sameEverywhere")
+    : undefined
 
   return (
-    <section aria-label={t("allLocales")} className="space-y-3">
-      {hasToolbar ? (
+    <div className="space-y-3">
+      {hasToolbar && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-2">
-          <span
-            className="mr-1 text-xs font-medium text-muted-foreground"
-            title={t("sharedDescription")}
-          >
-            {t("allLocales")}
-          </span>
           {chips.map(([key, def]) => (
-            <TextFieldChip
-              key={key}
-              label={adminFieldMetadata(def, key, tMetadata, adminLocale).label}
-              def={adminFieldMetadata(def, key, tMetadata, adminLocale).def}
-              value={values[key]}
-              sourceValue={sourceValueFor(sourceValues, key)}
-              translate={translate}
-              generate={generate}
-              locale={locale}
-              onChange={(v) => set(key, v)}
-            />
+            <WithNote key={key} note={note?.(def)}>
+              {(noteId) => (
+                <TextFieldChip
+                  fieldPath={`shared.${key}`}
+                  label={adminFieldMetadata(def, key, tMetadata, adminLocale).label}
+                  def={adminFieldMetadata(def, key, tMetadata, adminLocale).def}
+                  value={values[key]}
+                  sourceValue={sourceValueFor(sourceValues, key)}
+                  translate={translate}
+                  generate={generate}
+                  locale={locale}
+                  noteId={noteId}
+                  onChange={(v) => set(key, v)}
+                />
+              )}
+            </WithNote>
           ))}
           {pills.map(([key, def]) => (
-            <BooleanPill
-              key={key}
-              fieldKey={key}
-              label={adminFieldMetadata(def, key, tMetadata, adminLocale).label}
-              def={adminFieldMetadata(def, key, tMetadata, adminLocale).def}
-              value={values[key]}
-              onChange={(v) => set(key, v)}
-            />
+            <WithNote key={key} note={note?.(def)}>
+              {(noteId) => (
+                <BooleanPill
+                  fieldKey={key}
+                  label={adminFieldMetadata(def, key, tMetadata, adminLocale).label}
+                  def={adminFieldMetadata(def, key, tMetadata, adminLocale).def}
+                  value={values[key]}
+                  noteId={noteId}
+                  onChange={(v) => set(key, v)}
+                />
+              )}
+            </WithNote>
           ))}
-        </div>
-      ) : (
-        <div>
-          <h3 className="text-sm font-medium">{t("allLocales")}</h3>
-          <p className="text-xs text-muted-foreground">
-            {t("sharedDescription")}
-          </p>
         </div>
       )}
 
@@ -261,14 +247,36 @@ function SharedFieldsToolbar({
           sourceValues={sourceValues}
           translate={translate}
           generate={generate}
+          fieldNote={note}
         />
       )}
-    </section>
+    </div>
+  )
+}
+
+/** A chip or pill with its line under it; without a line it stands alone. */
+function WithNote({
+  note,
+  children,
+}: {
+  note?: string
+  children(noteId?: string): ReactNode
+}) {
+  const id = useId()
+  if (!note) return children()
+  return (
+    <div className="space-y-1">
+      {children(id)}
+      <p id={id} className="px-3 text-xs text-muted-foreground">
+        {note}
+      </p>
+    </div>
   )
 }
 
 /** Single-line text field as a toolbar chip, keeping its AI action row. */
 function TextFieldChip({
+  fieldPath,
   label,
   def,
   value,
@@ -276,8 +284,10 @@ function TextFieldChip({
   translate,
   generate,
   locale,
+  noteId,
   onChange,
 }: {
+  fieldPath: string
   label: string
   def: Primitive
   value: unknown
@@ -286,6 +296,7 @@ function TextFieldChip({
   generate?: FieldGenerate
   /** The language being edited; a late AI answer is dropped if it changes. */
   locale: string
+  noteId?: string
   onChange(value: unknown): void
 }) {
   const t = useTranslations("editor.contentFields")
@@ -294,8 +305,11 @@ function TextFieldChip({
   const optional = isOptional(def)
   const set = (s: string) => onChange(optional ? s || undefined : s)
   return (
-    <div className="inline-flex items-center gap-2 rounded-full border bg-background py-1 pr-2.5 pl-3 text-sm">
-      <span className="shrink-0 text-muted-foreground">{label}</span>
+    <div data-block-field-path={fieldPath} className="inline-flex items-center gap-2 rounded-full border bg-background py-1 pr-2.5 pl-3 text-sm">
+      <span className="shrink-0 text-muted-foreground">
+        {label}
+        {!optional && <RequiredMark />}
+      </span>
       <input
         type="text"
         value={str}
@@ -303,6 +317,8 @@ function TextFieldChip({
         placeholder={cfg.placeholder ?? t("addPlaceholder")}
         maxLength={cfg.maxLength}
         aria-label={label}
+        aria-required={!optional || undefined}
+        aria-describedby={noteId}
         size={Math.max(6, str.length || 6)}
         className="min-w-20 rounded-full bg-transparent px-1.5 py-0.5 focus:ring-1 focus:ring-ring focus:outline-none"
       />
@@ -326,12 +342,14 @@ function BooleanPill({
   label,
   def,
   value,
+  noteId,
   onChange,
 }: {
   fieldKey: string
   label: string
   def: Primitive
   value: unknown
+  noteId?: string
   onChange(value: boolean): void
 }) {
   const cfg = def.config as { label?: string; default?: boolean }
@@ -342,6 +360,7 @@ function BooleanPill({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-describedby={noteId}
       onClick={() => onChange(!checked)}
       className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors ${
         checked

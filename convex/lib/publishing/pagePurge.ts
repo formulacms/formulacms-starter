@@ -49,6 +49,7 @@ export type PageKeyedRole =
 
 export const PAGE_PURGE_PHASES = [
   "redirects",
+  "listRows",
   "presence",
   "previews",
   "intents",
@@ -87,6 +88,16 @@ export const PAGE_KEYED_TABLES: Record<string, PageKeyedRole> = {
     role: "owned",
     phase: "localeDrafts",
     reason: "Working drafts.",
+  },
+  cmsListRows: {
+    role: "owned",
+    phase: "listRows",
+    reason: "The places of the Page in lists. Trash removes them already; this is the last check.",
+  },
+  cmsTags: {
+    role: "kept",
+    reason:
+      "The order of featured entries in a tag. A list reads only `cmsListRows`, so a purged Page never shows; `featuredOrder` leaves it out and the next `setOrder` drops it.",
   },
   pageSearch: { role: "owned", phase: "legacy", reason: "Search rows." },
   pageRevisions: {
@@ -876,6 +887,16 @@ async function runPhase(
 ): Promise<boolean> {
   const take = pagePurgeTuning.rowsPerRead
   switch (phase) {
+    case "listRows":
+      return drain(
+        budget,
+        () =>
+          ctx.db
+            .query("cmsListRows")
+            .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId))
+            .take(take),
+        async (row) => ctx.db.delete("cmsListRows", row._id)
+      )
     case "presence":
       return drainEditorRows(ctx, pageId, budget)
     case "previews":

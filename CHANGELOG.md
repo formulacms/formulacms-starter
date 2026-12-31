@@ -7,6 +7,41 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.2
+
+Run `pnpm site:update` in a site of 0.6.1 to get this version. After it, entries that
+are public already can take about an hour to come into your lists. You cannot go back
+to 0.6.1 while a page has a list that entries fill.
+
+### Added
+
+- Your entries can fill a list in a block, also in a block of your own. In the page
+  editor, choose the content type under "Filled by", then a tag, newest or featured,
+  and how many (up to 12). Each language has its own choice. "By hand" brings your
+  own rows back.
+- Tags on an entry, with a name for each language, or hidden from visitors. In a list
+  with a tag, drag the featured entries into your order. Save and Publish wait for a
+  tag that you just typed.
+- A new site has the content type Post. To add it to your site, or to give your own
+  content type tags, see `docs/starter/content-model-authoring.md`.
+
+### Changed
+
+- The first word of the addresses of a content type can differ in each language, and a
+  page can stand at that word, such as `/blog`.
+- A date with a time follows the timezone of your site, also while you edit it.
+
+### Fixed
+
+- An entry of a content type without blocks has its own page and a live preview.
+- The sitemap stays readable when you publish many pages in one day.
+- Rich text: table heads stand above their columns, and code has no added backticks. To
+  write below a table at the end, press Arrow down or Arrow right in its last cell; a
+  click below it does not do it.
+- From code keeps a link around a whole card, a picture or a title.
+- Security updates for ws (GHSA-rx28-c24h-x234, GHSA-w7p6-25gg-jppr) and js-yaml
+  (GHSA-2xrw-5p2q-h55j).
+
 ## 0.6.1
 
 Run `pnpm site:update` in a site of 0.6.0 to get this version. See "Update your

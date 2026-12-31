@@ -76,10 +76,25 @@ test("a site without a lock file gets one: our packages have the version of the 
   expect(locked(site)).toEqual({ next: "2.0.0", react: "2.0.0", zod: "1.0.0", sharp: "1.0.0", form: "1.2.0(react@2.0.0)", nanoid: "6.1.0", "is-odd": "3.0.1" })
 })
 
+// The whole answer of a real run of check:factories with a type at /setup; only the name of the type is another one.
+const RESERVED_WORD = `$ tsx scripts/check-factories-source.ts
+The content-type and block definitions have problems:
+Definition check found 1 problem:
+- Content type "event": reserved-path-prefix — formulacms uses the URL prefix "setup" itself, so visitors cannot open an entry there; use a different prefix. Taken words: admin, setup, sign-in, api, recover, auth, block-sim, en, fr, es, it, pt, pt-br, nl, sv, pl, ru, tr, hi, zh, ja, ko.
+Each line names the type, the field and the rule. To fix it:
+  1. Fix the descriptor in convex/lib/contentTypes/ or convex/lib/blocks/, or remove the extra manifest row.
+  2. Run pnpm check:factories again.
+
+1 of 8 factory checks failed: Content-type and block definitions.
+[ELIFECYCLE] Command failed with exit code 1.
+`
+
 test("a red check names itself, the file and the first error, and goes on from there once the owner has repaired it", () => {
   const { site, work } = shop()
   solve(work)
   const reds: [string, string, string, string, null?][] = [
+    // Below the headings stands what the owner has to do.
+    ["factories", "check:factories", RESERVED_WORD, RESERVED_WORD.split("\n")[3]!.slice(2), null],
     ["lint", "lint --quiet", "[ELIFECYCLE] Command failed.\nFATAL ERROR: heap out of memory\n", "FATAL ERROR: heap out of memory", null],
     ["lint", "lint --quiet", `${work}/lib/a.ts\n  3:1  error  Unexpected any  no-any\n\n✖ 1 problem (1 error, 0 warnings)\n`, "3:1  error  Unexpected any  no-any"],
     ["type check", "typecheck", "lib/a.ts(3,1): error TS2322: Type 'x'.\nlib/b.ts(1,1): error TS1: Other.\n", "lib/a.ts(3,1): error TS2322: Type 'x'."],

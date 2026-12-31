@@ -1,4 +1,5 @@
 import type { StoredBlock } from "./keptFields"
+import type { ListSetting } from "./listSettings"
 import type { GenericValidator } from "convex/values"
 import type { Primitive } from "./primitives"
 import type { AIHint, Block } from "."
@@ -179,6 +180,7 @@ export type BlockStructure = {
   primary: Record<string, unknown>
   items?: unknown[]
   presentationIdV1?: string
+  lists?: ListSetting[]
 }
 
 export type BlockDescriptorStructure = {

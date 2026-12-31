@@ -80,6 +80,7 @@ async function urlForPageInLocale(
     ""
   const body = buildLocaleRelativePath({
     pageType: page.pageType,
+    locale: targetLocale,
     slug,
     ancestry,
   })

@@ -25,6 +25,7 @@ import {
   text,
   richText,
 } from "@/convex/lib/blocks/primitives"
+import { formatSiteDate } from "@/lib/i18n/site-date"
 import { isStructuralListOperation } from "@/lib/editor-structure"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
@@ -36,10 +37,11 @@ import { blockDefs, installedBlockDefs } from "@/convex/lib/blocks"
 
 const mocks = vi.hoisted(() => ({
   useQuery: vi.fn(),
+  readSite: vi.fn((): unknown => ({ status: "pending" })),
   reorder: null as ((from: number, to: number) => void) | null,
 }))
 
-vi.mock("convex/react", () => ({ useQuery: mocks.useQuery }))
+vi.mock("convex/react", () => ({ useQuery: mocks.useQuery, useQuery_experimental: mocks.readSite }))
 vi.mock("@/lib/use-drag-reorder", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/use-drag-reorder")>()),
   useDragReorder: (reorder: (from: number, to: number) => void) => {
@@ -609,7 +611,7 @@ it.each(["-", "1.", "NaN", "Infinity"])("number treats native-sanitized incomple
 
 
 it("R6/R7 fields link stable native labels, selects and the rich-text editable name", async () => {
-  const fields = { headline: text(), summary: text({ multiline: true }), amount: number({ default: 0 }), date: date(), timestamp: datetime(), choice: select({ options: ["one", "two"], default: "one" }), destination: link(), body: richText({ profile: "basic" }) }
+  const fields = { headline: text().optional(), summary: text({ multiline: true }), amount: number({ default: 0 }), date: date(), timestamp: datetime(), choice: select({ options: ["one", "two"], default: "one" }), destination: link().optional(), body: richText({ profile: "basic" }).optional() }
   const value = { headline: "Text", summary: "Summary", amount: 1, date: "2026-11-08", timestamp: "2026-11-08T12:00:00Z", choice: "one", destination: { type: "none" }, body: "" }
   const view = render(<ConfirmProvider><FieldsEditor fields={fields} value={value} onChange={() => {}} basePath="primary" locale="en" /></ConfirmProvider>)
   const input = view.getByRole("textbox", { name: "Headline" })
@@ -634,7 +636,7 @@ it("R6/R7 fields link stable native labels, selects and the rich-text editable n
 
 
 it("R7 both native select surfaces reuse their visible field names", () => {
-  const view = render(<FieldsEditor fields={{ choice: select({ options: ["one", "two"], default: "one" }), destination: link() }} value={{ choice: "one", destination: { type: "none" } }} onChange={() => {}} basePath="primary" locale="en" />)
+  const view = render(<FieldsEditor fields={{ choice: select({ options: ["one", "two"], default: "one" }), destination: link().optional() }} value={{ choice: "one", destination: { type: "none" } }} onChange={() => {}} basePath="primary" locale="en" />)
   expect(view.getByRole("combobox", { name: "Choice" })).toBeInTheDocument()
   expect(view.getByRole("combobox", { name: "Destination" })).toBeInTheDocument()
 })
@@ -849,23 +851,26 @@ describe("Required mark on block fields", () => {
     expect(required).toEqual(["Body"])
   })
 
-  it("fields outside a block are never marked", () => {
+  it("a field of a content type is marked by its own definition", () => {
     const { container } = render(
       <FieldsEditor
-        fields={{ headline: text() }}
-        value={{ headline: "" }}
+        fields={{ headline: text(), note: text().optional(), featured: booleanField({ default: false }) }}
+        value={{ headline: "", note: "", featured: false }}
         onChange={vi.fn()}
         basePath="test"
         locale="en"
       />
     )
-    expect(container.querySelector("label [aria-hidden]")).toBeNull()
+    expect(marks(container)).toMatchObject({ Headline: "required", Note: null })
+    expect(container.querySelectorAll("label [aria-hidden]")).toHaveLength(1)
   })
 })
 
-// A site owner in Montreal typed 14:00, changed only the day, and visitors read 19:00.
+// The clock is that of the site: visitors read the date there, wherever the owner sits.
 describe("a date with a time stays what the person typed", () => {
-  afterEach(() => { vi.unstubAllEnvs() })
+  const siteIn = (timezone: string | null) => mocks.readSite.mockReturnValue({ status: "success", data: { timezone } })
+  beforeEach(() => { vi.stubEnv("TZ", "Europe/Paris") })
+  afterEach(() => { vi.unstubAllEnvs(); mocks.readSite.mockReset().mockReturnValue({ status: "pending" }) })
   function Host({ stored, writes, field = datetime() }: {
     stored: string; writes: (value: unknown) => void; field?: Primitive
   }) {
@@ -873,49 +878,66 @@ describe("a date with a time stays what the person typed", () => {
     return <FieldsEditor fields={{ when: field }} value={value} basePath="primary" locale="en"
       onChange={(next) => { writes(next.when); setValue(next) }} />
   }
+  const when = () => screen.getByLabelText("When", { selector: "input" })
+  const typeIn = (value: string) => fireEvent.change(when(), { target: { value } })
+
+  it.each(["Europe/Paris", "America/Montreal", "Asia/Tokyo"])("a site in Montreal, its owner in %s: 2:00 on March 1 stays 2:00 on March 1, for visitors too", (browser) => {
+    vi.stubEnv("TZ", browser)
+    siteIn("America/Montreal")
+    const writes = vi.fn()
+    render(<Host stored="" writes={writes} />)
+    typeIn("2025-03-01T02:00")
+    const written = writes.mock.lastCall![0] as string
+    expect(written).toBe("2025-03-01T07:00:00.000Z")
+    expect(when()).toHaveValue("2025-03-01T02:00")
+    expect(formatSiteDate(written, { locale: "en", timeZone: "America/Montreal" }, { dateStyle: "long" })).toBe("March 1, 2025")
+  })
   it.each([
     ["America/Montreal", "2027-02-07T19:00:00.000Z", "2027-02-07T14:00", "2027-02-09T14:00", "2027-02-09T19:00:00.000Z"],
-    ["America/Montreal in the night", "2027-02-08T00:30:00.000Z", "2027-02-07T19:30", "2027-02-08T19:30", "2027-02-09T00:30:00.000Z"],
-    ["America/Montreal into summer time", "2027-03-13T19:00:00.000Z", "2027-03-13T14:00", "2027-03-14T14:00", "2027-03-14T18:00:00.000Z"],
-    ["Europe/Paris in winter", "2027-01-16T18:30:00.000Z", "2027-01-16T19:30", "2027-01-17T19:30", "2027-01-17T18:30:00.000Z"],
-    ["Europe/Paris in summer", "2027-07-16T17:30:00.000Z", "2027-07-16T19:30", "2027-07-17T19:30", "2027-07-17T17:30:00.000Z"],
-  ])("%s: a change of the day keeps the time", (name, stored, shown, typed, written) => {
+    ["America/Montreal", "2027-02-08T00:30:00.000Z", "2027-02-07T19:30", "2027-02-08T19:30", "2027-02-09T00:30:00.000Z"],
+    ["America/Montreal", "2027-03-13T19:00:00.000Z", "2027-03-13T14:00", "2027-03-14T14:00", "2027-03-14T18:00:00.000Z"],
+    ["Europe/Paris", "2027-01-16T18:30:00.000Z", "2027-01-16T19:30", "2027-07-17T19:30", "2027-07-17T17:30:00.000Z"],
+    [null, "2027-07-16T19:30:00.000Z", "2027-07-16T19:30", "2027-07-17T19:30", "2027-07-17T19:30:00.000Z"],
+    ["not/a-zone", "2027-07-16T19:30:00.000Z", "2027-07-16T19:30", "2027-07-17T19:30", "2027-07-17T19:30:00.000Z"],
+  ])("a site in %s: %s shows as %s, and a change of the day keeps the time", (timezone, stored, shown, typed, written) => {
+    siteIn(timezone)
     const writes = vi.fn()
-    vi.stubEnv("TZ", name.split(" ")[0]!)
     render(<Host stored={stored} writes={writes} />)
-    const input = screen.getByLabelText("When", { selector: "input" })
-    expect(input).toHaveValue(shown)
-    fireEvent.change(input, { target: { value: typed } })
+    expect(when()).toHaveValue(shown)
+    typeIn(typed)
     expect(writes).toHaveBeenLastCalledWith(written)
-    expect(input).toHaveValue(typed)
+    expect(when()).toHaveValue(typed)
   })
-  it.each(["America/Montreal", "Europe/Paris"])("the year is typed digit by digit and the time stays in %s", (timeZone) => {
-    vi.stubEnv("TZ", timeZone)
+  it("the year is typed digit by digit and the time stays", () => {
+    siteIn("America/Montreal")
     const writes = vi.fn()
-    render(<Host stored={new Date("2027-02-07T14:00").toISOString()} writes={writes} />)
-    const input = screen.getByLabelText("When", { selector: "input" })
+    render(<Host stored="2027-02-07T19:00:00.000Z" writes={writes} />)
     // Chrome sends each step. Five digits are too many: the last good value stays.
     for (const [year, shown] of [["0002", "0002"], ["0020", "0020"], ["0202", "0202"], ["2028", "2028"], ["20281", "2028"]]) {
-      fireEvent.change(input, { target: { value: `${year}-02-07T14:00` } })
-      expect(input).toHaveValue(`${shown}-02-07T14:00`)
+      typeIn(`${year}-02-07T14:00`)
+      expect(when()).toHaveValue(`${shown}-02-07T14:00`)
     }
-    expect(writes).toHaveBeenLastCalledWith(timeZone === "Europe/Paris" ? "2028-02-07T13:00:00.000Z" : "2028-02-07T19:00:00.000Z")
+    expect(writes).toHaveBeenLastCalledWith("2028-02-07T19:00:00.000Z")
   })
   it.each(["", "soon", "soonZ"])("a stored value %j shows an empty field that can be filled in", (stored) => {
-    vi.stubEnv("TZ", "America/Montreal")
+    siteIn("America/Montreal")
     const writes = vi.fn()
     render(<Host stored={stored} writes={writes} />)
-    const input = screen.getByLabelText("When", { selector: "input" })
-    expect(input).toHaveValue("")
-    fireEvent.change(input, { target: { value: "2027-02-07T14:00" } })
+    expect(when()).toHaveValue("")
+    typeIn("2027-02-07T14:00")
     expect(writes).toHaveBeenLastCalledWith("2027-02-07T19:00:00.000Z")
-    fireEvent.change(input, { target: { value: "" } })
+    typeIn("")
     expect(writes).toHaveBeenLastCalledWith("")
   })
   it("a time that a program stored without a zone is shown as written", () => {
-    vi.stubEnv("TZ", "America/Montreal")
+    siteIn("America/Montreal")
     render(<Host stored="2026-11-27T12:00" writes={vi.fn()} />)
-    expect(screen.getByLabelText("When", { selector: "input" })).toHaveValue("2026-11-27T12:00")
+    expect(when()).toHaveValue("2026-11-27T12:00")
+  })
+  it("until the time zone of the site is known, the field is closed", () => {
+    mocks.readSite.mockReturnValue({ status: "pending" })
+    render(<Host stored="2027-02-07T19:00:00.000Z" writes={vi.fn()} />)
+    expect(when()).toBeDisabled()
   })
   it.each(["America/Montreal", "Pacific/Auckland"])("a date without a time does not move by a day in %s", (timeZone) => {
     vi.stubEnv("TZ", timeZone)

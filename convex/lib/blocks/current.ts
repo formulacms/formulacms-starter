@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values"
 import { readBlockDefinition, type Block } from "./index"
 import type { BlockStructure } from "./identity"
 import { acceptBlocks, currentBlock, strangeFields, unseenPaths, withoutPaths, type StoredBlock } from "./keptFields"
+import { withoutHandRows } from "./listSettings"
 import { openRemovals, withoutFields } from "./removedFields"
 import type { Doc } from "../../_generated/dataModel"
 
@@ -80,7 +81,10 @@ export const privateFields = (content: object, lastPublic: object = {}): string[
     return def ? unseenPaths(block, last, def).map((path) => [block.id, ...path]) : []
   })
 
-/** What of a version is public: all of it, except the listed values. */
+/**
+ * What of a version is public: all of it, except the listed values and the
+ * rows by hand of a list that posts fill. The version itself keeps both.
+ */
 export const publicPart = <C extends object>(content: C, list: readonly string[][] = []): C =>
-  list.length === 0 ? content : { ...content, blocks: blocksOf(content).map((block) =>
-    withoutPaths(block, list.filter(([id]) => id === block.id).map(([, ...path]) => path))) }
+  list.length === 0 && !blocksOf(content).some(({ lists }) => lists?.length) ? content : { ...content, blocks: blocksOf(content).map((block) =>
+    withoutHandRows(withoutPaths(block, list.filter(([id]) => id === block.id).map(([, ...path]) => path)) as StoredBlock)) }

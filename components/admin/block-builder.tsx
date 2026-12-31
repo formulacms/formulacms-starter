@@ -55,6 +55,7 @@ import {
   type BlockMetadata,
   type BlockType,
 } from "@/lib/blocks/builder"
+import { KeptWhileTagsPending } from "./pending-tags"
 import { SNAPSHOT_UPDATED_EVENT, type SnapshotUpdatedDetail } from "@/components/admin/blocks/block-sim-events"
 import { thumbnailUrl } from "@/lib/blocks/thumbnails"
 import { createSampleBlock } from "@/lib/blocks/sample"
@@ -186,6 +187,20 @@ function focusWhenReady(
     cancelAnimationFrame(frame)
     stopWaiting()
   }
+}
+
+/** Puts the cursor in a field of the entry form, which may still be mounting. */
+export function focusEntryField(path: string) {
+  return focusWhenReady(document.body, () => {
+    const field = document.querySelector<HTMLElement>(`[data-block-field-path="${path}"]`)
+    if (!field || field.querySelector("[data-block-field-loading]")) return false
+    const control =
+      field.querySelector<HTMLElement>(`[data-field-focus]${ENABLED_CONTROL}`) ??
+      field.querySelector<HTMLElement>(TEXT_CONTROL) ??
+      field.querySelector<HTMLElement>(`button${ENABLED_CONTROL}`)
+    control?.focus()
+    return control !== null && document.activeElement === control
+  })
 }
 
 /**
@@ -971,7 +986,7 @@ export function BlockBuilder({
               </p>
             )}
             <div id={regionId} className="border-t p-4" hidden={!isOpen}>
-              {isOpen && (
+              <KeptWhileTagsPending open={isOpen}>
                 <ImageFieldLocaleProvider locale={currentLocale}>
                   <BlockEditor
                     block={block}
@@ -997,7 +1012,7 @@ export function BlockBuilder({
                     }}
                   />
                 </ImageFieldLocaleProvider>
-              )}
+              </KeptWhileTagsPending>
             </div>
           </div>
         )

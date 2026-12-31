@@ -1086,48 +1086,6 @@ function uniqueAddressReadDeltas(state: string): AllowedDelta[] {
       addReads: [range(table!, index!, fields!, 101)],
       reason: `Unique address: Publish checks the complete exact ${table}.${index} bucket before selection in single-language operation too`,
     })
-  deltas.push({
-    path: ["operations", "publish"],
-    addReads: [
-      range(
-        "pageLocaleDrafts",
-        "by_locale_and_slug",
-        'locale Eq "en", slug Eq "about"',
-        101
-      ),
-    ],
-    reason:
-      "Unique address: Publish refuses another page's saved future path from the bounded same-identifier draft bucket, independently of Multilingual",
-  })
-  deltas.push({
-    path: ["operations", "publish"],
-    addReads: [
-      range(
-        "pageLocalePublicationStates",
-        "by_hasCurrentSnapshot_and_locale",
-        'hasCurrentSnapshot Eq false, locale Eq "en"',
-        1000
-      ),
-    ],
-    reason:
-      "the address check reads unpublished language states so a withdrawn language keeps its address without a draft row",
-  })
-  for (const read of [
-    "get pages",
-    "get pagePublishedSnapshots",
-    "get pageLocalePublicationCandidates",
-    "get pageLocalePublicationReleases",
-    `query pageLocaleDrafts.by_pageId_and_locale [pageId Eq ${PAGE_ID}, locale Eq "en"] asc +operators [{"limit":2}]`,
-    `query pageSharedDrafts.by_pageId [pageId Eq ${PAGE_ID}] asc +operators [{"limit":2}]`,
-    `query pagePublishedSnapshots.by_candidateId [candidateId Eq "<id:pageLocalePublicationCandidates>"] asc +operators [{"limit":2}]`,
-    `query pagePublishedSnapshots.by_releaseId [releaseId Eq "<id:pageLocalePublicationReleases>"] asc +operators [{"limit":2}]`,
-    `query pagePublishedSnapshots.by_pageId_and_locale_and_generation [pageId Eq ${PAGE_ID}, locale Eq "en", generation Eq 2] asc +operators [{"limit":2}]`,
-  ])
-    deltas.push({
-      path: ["operations", "withdraw"],
-      addReads: [read],
-      reason: `Unique address: Withdraw validates the frozen draft-base future address and authoritative shared parent before clearing the live selection; required core read ${read} with Multilingual off`,
-    })
   return deltas
 }
 
@@ -1159,6 +1117,16 @@ function allowedDeltas(key: string): AllowedDelta[] {
       reason:
         "the Publish checklist reads which modules are on, so a contact form that visitors cannot see does not count in the H1 warning",
     },
+    ...["publish", "withdraw"].map((operation) => ({
+      path: ["operations", operation],
+      addReads: [
+        'query cmsListRows.by_pageId_and_locale [pageId Eq "<id:pages>", locale Eq "en"] asc',
+        'query pageLocalePublicationStates.by_pageId_and_locale [pageId Eq "<id:pages>", locale Eq "en"] asc +operators [{"limit":2}]',
+        'query pagePublicationPageStates.by_pageId [pageId Eq "<id:pages>"] asc +operators [{"limit":2}]',
+      ],
+      reason:
+        "both keep the rows that lists of posts read; a Page has none, and the published version is not read a second time",
+    })),
     ...(state === "S1" ? [{
       path: ["gates", "bootstrapInstallationResume"],
       addReads: [
@@ -1654,6 +1622,7 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/cms/language.ts#readRetainedTargetState#readAuthorityRows": 1,
   "convex/cms/language.ts#setPageDisposition#assertNoLanguageTransitionConflicts": 1,
   // Version-pin consumers; menus also consumes Language-owned public facts.
+  "convex/cms/listRows.ts#postsForList#assertPublicLanguageVersion": 1,
   "convex/cms/menus.ts#getWithResolvedLinks#assertPublicLanguageVersion": 1,
   "convex/cms/menus.ts#getWithResolvedLinks#publicLocaleEligibility": 1,
   // M05 C6: menu text only for an enabled locale or the F09 target (P14).

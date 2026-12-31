@@ -104,7 +104,7 @@ export function renderSiteStyles(root: string): string {
     ...(readPlace(root) === "child" && existsSync(join(root, SHADCN_CSS)) ? [`@import "../${SHADCN_CSS}";`] : []),
     ...styles.map((path) => `@import "../site/${path}" layer(site-public);`),
     "/* A part is a class source at its place in site/. A template is one only while the site uses it. */",
-    ...["ui", ...replaced].map((name) => `@source not "../lib/site/templates/${name}";`),
+    ...["ui", "post", ...replaced].map((name) => `@source not "../lib/site/templates/${name}";`),
     ...templates.map((path) => `@source "../${path}";`),
     "",
   ].join("\n")

@@ -5,6 +5,8 @@ import {
   adminFieldMetadata,
   type AdminMetadataTranslator,
 } from "@/lib/i18n/admin-metadata"
+import { humanizeFieldPath } from "@/lib/humanize"
+import { isEntryFieldItem } from "./checklist"
 import { parseFieldPath } from "./field-path"
 import type { PrePublishChecklistItem } from "./types"
 
@@ -27,6 +29,15 @@ export function resolveChecklistTarget(
   fallbackLabel: string
 ): ChecklistTarget {
   const locale = item.locales?.[0] ?? fallbackLocale
+  if (item.field && isEntryFieldItem(item)) {
+    // The form of the content type names its fields this way.
+    const path = parseFieldPath(item.field).join(".")
+    return {
+      locale,
+      fieldPath: item.locales ? path.replace(/^content\./, "localized.") : `shared.${path}`,
+      label: humanizeFieldPath(item.params!.fieldName!),
+    }
+  }
   const type = item.params?.blockType
   const definition = type ? readBlockDefinition(type) : undefined
   const blockLabel = type ? adminBlockMetadata(type, adminLocale)?.label : undefined
@@ -40,16 +51,22 @@ export function resolveChecklistTarget(
   // two names ("Button 1 › Link", "Button 2 › Link"), other rows "Label 2".
   let row: number | undefined
   let buttonRow = false
+  // A place on the cards of posts has no row: its label names the field, and the way to it stops at the list.
+  let listPath: string | undefined
   if (definition && fieldPath) {
     const [root, ...parts] = parseFieldPath(fieldPath)
     descriptor = root === "primary" ? definition.primary : root === "items" ? definition.items : undefined
     name = root ?? ""
-    for (const part of parts) {
+    for (const [at, part] of parts.entries()) {
       const index = /^\d+$/.test(part)
       if (!index) name = part
       else if (descriptor?.kind === "list") {
         row = Number(part) + 1
         buttonRow = descriptor.config.item === button
+      }
+      if (descriptor?.kind === "list" && !index) {
+        listPath ??= [root, ...parts.slice(0, at)].join(".")
+        descriptor = descriptor.config.item as Primitive
       }
       descriptor = descriptor?.kind === "group"
         ? (descriptor.config.fields as Record<string, Primitive>)[part]
@@ -71,7 +88,7 @@ export function resolveChecklistTarget(
         : `${blockLabel} › ${metadata("rowField", { field, index: row })}`
   return {
     locale,
-    ...(item.params?.blockId && fieldPath ? { blockId: item.params.blockId, fieldPath } : {}),
+    ...(item.params?.blockId && fieldPath ? { blockId: item.params.blockId, fieldPath: listPath ?? fieldPath } : {}),
     label: fieldLabel ?? blockLabel ?? fallbackLabel.replace(/[.!?]+$/u, ""),
     ...(fieldLabel ? { fieldLabel } : {}),
   }

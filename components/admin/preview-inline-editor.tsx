@@ -6,6 +6,7 @@ import type {
 } from "@/convex/lib/richtext/contracts"
 
 import { useLayoutEffect, useRef, useState, type RefObject } from "react"
+import { Gapcursor } from "@tiptap/extensions/gap-cursor"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import { CharacterCount } from "@tiptap/extensions/character-count"
 import { Editor, Extension, getSchema, type JSONContent } from "@tiptap/core"
@@ -431,6 +432,7 @@ export function PreviewInlineEditor({
           },
         })] : []),
         ...(contract === "basic" ? [BasicTextPaste] : []),
+        ...(block ? [Gapcursor] : []),
         ...(titleInput ? [TitleInput] : []),
         ...(sim ? [] : [UndoRedo, PendingHistory.configure({ isPending: isHistoryPending })]),
         ...(initialAttributes.maxLength

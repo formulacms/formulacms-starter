@@ -217,9 +217,11 @@ for (const locale of ["en", "fr"] as const) {
       await owner.getByLabel(messages.pages.newForm.nameLabel).fill(`Editor keys ${locale} ${Date.now()}`)
       await owner.getByRole("button", { name: t("pages.newForm.create", { type }), exact: true }).click()
       await expect(owner).toHaveURL(CREATED_PAGE_URL)
-      await owner.getByRole("button", { name: messages.editor.blockBuilder.sample }).first().click()
+      const addExample = (type: Field["type"]) =>
+        owner.getByRole("button", { name: `${messages.editor.blockBuilder.sample} — ${blockLabel(type, locale)}`, exact: true }).click()
+      await addExample("hero")
       await owner.getByRole("button", { name: messages.editor.blockBuilder.add, exact: true }).click()
-      await owner.getByRole("button", { name: messages.editor.blockBuilder.sample }).last().click()
+      await addExample("rich-text")
       await save(owner, locale)
     })
 

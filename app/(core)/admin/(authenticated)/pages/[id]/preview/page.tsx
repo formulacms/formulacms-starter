@@ -6,10 +6,16 @@ import { api } from "@/convex/_generated/api"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { Block } from "@/convex/lib/blocks"
-import { getContentTypeRenderer } from "@/components/content-types"
+import {
+  getContentTypeRenderer,
+  type BlockBodyRendererProps,
+  type PureFormRendererProps,
+} from "@/components/content-types"
 import { buildBlockRenderContext } from "@/lib/blocks/render-context"
 import { holdBlocks } from "@/components/blocks/block-place.server"
+import { applyFreshImageUrls, collectImageStorageIds } from "@/lib/blocks/media-urls"
 import { readInIdGroups } from "@/lib/cms/batched-read"
+import { fillPageLists } from "@/lib/cms/fill-page-lists"
 import { currentPage, hasBlockBody } from "@/convex/lib/pages/blockBodyContent"
 import { isRoutableContentType } from "@/convex/lib/contentTypes/routing"
 import type { ContentType } from "@/convex/lib/contentTypes"
@@ -23,9 +29,8 @@ import type { ContentType } from "@/convex/lib/contentTypes"
  * public path, so the "public renderer never reads pageStaging" invariant
  * stays intact.
  *
- * Non-routable / non-block-body types render a message rather than the
- * public renderer — those pages have no public web presence and their
- * preview surface is a Deploy-2 concern.
+ * Non-routable types render a message rather than the public renderer —
+ * those pages have no public web presence.
  */
 
 export const dynamic = "force-dynamic"
@@ -33,46 +38,6 @@ export const dynamic = "force-dynamic"
 type PreviewProps = {
   params: Promise<{ id: string }>
   searchParams: Promise<{ locale?: string }>
-}
-
-function collectImageStorageIds(
-  value: unknown,
-  ids: Set<Id<"_storage">>
-): void {
-  if (Array.isArray(value)) {
-    for (const item of value) collectImageStorageIds(item, ids)
-    return
-  }
-  if (value === null || typeof value !== "object") return
-  const record = value as Record<string, unknown>
-  const storageId = record.storageId
-  if (typeof storageId === "string" && storageId.length > 0) {
-    ids.add(storageId as Id<"_storage">)
-  }
-  for (const child of Object.values(record)) {
-    collectImageStorageIds(child, ids)
-  }
-}
-
-function applyFreshImageUrls(
-  value: unknown,
-  urls: Record<string, string | null>
-): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => applyFreshImageUrls(item, urls))
-  }
-  if (value === null || typeof value !== "object") return value
-  const record = value as Record<string, unknown>
-  const next: Record<string, unknown> = {}
-  for (const [key, child] of Object.entries(record)) {
-    next[key] = applyFreshImageUrls(child, urls)
-  }
-  if (typeof record.storageId === "string") {
-    const fresh = urls[record.storageId]
-    if (fresh === null) delete next.url
-    else if (fresh) next.url = fresh
-  }
-  return next
 }
 
 export default async function AdminPreviewPage({
@@ -121,21 +86,12 @@ export default async function AdminPreviewPage({
     )
   }
 
-  if (!hasBlockBody(page)) {
-    return (
-      <PreviewShell
-        title={pickAnyTitle(page, t("untitled"))}
-        hasStaging={hasStaging}
-        stagingUpdatedAt={stagingUpdatedAt}
-        locale={requestedLocale}
-      >
-        <PreviewNotice>{t("formOnly")}</PreviewNotice>
-      </PreviewShell>
-    )
-  }
-
-  const localeContent = page.content?.[requestedLocale]
-  const content = localeContent ?? page.content?.[config.defaultLocale]
+  // Only a type with a block body has blocks.
+  const contentByLocale:
+    | Record<string, { title: string; blocks?: Block[] }>
+    | undefined = page.content
+  const localeContent = contentByLocale?.[requestedLocale]
+  const content = localeContent ?? contentByLocale?.[config.defaultLocale]
   if (!content) {
     return (
       <PreviewShell
@@ -151,12 +107,29 @@ export default async function AdminPreviewPage({
     )
   }
   const renderLocale = localeContent ? requestedLocale : config.defaultLocale
+  // The date that visitors see in this language, not the latest publication in any.
+  const publishedAt = await fetchAuthQuery(api.cms.pages.getFirstPublishedAt, {
+    id: page._id,
+    locale: renderLocale,
+  })
+  const dated = { ...page, publishedAt: publishedAt ?? undefined }
 
   // Resolve storageId → URL so image fields reflect fresh media. Same
   // shape as the public renderer's `refreshBlockImageUrls`.
-  const rawBlocks = content.blocks ?? []
+  const rawBlocks = await fillPageLists(content.blocks ?? [], {
+    locale: renderLocale,
+    languageVersion: config.languageVersion,
+    timeZone: config.timezone,
+    fresh: true,
+  })
+  const shownContent = { ...content, blocks: rawBlocks }
   const storageIds = new Set<Id<"_storage">>()
   collectImageStorageIds(rawBlocks, storageIds)
+  // A type with fields only has its pictures and links in its fields.
+  const rawEntry = hasBlockBody(page)
+    ? undefined
+    : { ...dated, content: { [renderLocale]: content } }
+  collectImageStorageIds(rawEntry, storageIds)
   const freshUrls =
     storageIds.size > 0
       ? await readInIdGroups([...storageIds], (group) =>
@@ -169,8 +142,11 @@ export default async function AdminPreviewPage({
       : rawBlocks
   ) as Block[]
 
+  const entry = applyFreshImageUrls(rawEntry, freshUrls) as typeof rawEntry
+
   const ctx = await buildBlockRenderContext({
     blocks,
+    entry,
     renderLocale,
     presentationLocale: requestedLocale,
     defaultLocale: config.defaultLocale,
@@ -180,7 +156,7 @@ export default async function AdminPreviewPage({
   })
 
   const renderer = getContentTypeRenderer(page.pageType as ContentType)
-  if (renderer.kind !== "blockBody") {
+  if ((renderer.kind === "blockBody") !== hasBlockBody(page)) {
     return (
       <PreviewShell
         title={pickAnyTitle(page, t("untitled"))}
@@ -192,7 +168,6 @@ export default async function AdminPreviewPage({
       </PreviewShell>
     )
   }
-  const RenderContentType = renderer.Component
 
   return (
     <PreviewShell
@@ -209,15 +184,25 @@ export default async function AdminPreviewPage({
           })}
         </p>
       )}
-      <RenderContentType
-        page={page}
-        content={content}
-        blocks={blocks}
-        ctx={holdBlocks(ctx, RenderContentType, `/admin/pages/${page._id}/preview`, await getLocale())}
-        locale={requestedLocale}
-        renderLocale={renderLocale}
-        defaultLocale={config.defaultLocale}
-      />
+      {renderer.kind === "pureForm" ? (
+        <renderer.Component
+          page={entry as PureFormRendererProps["page"]}
+          ctx={ctx}
+          locale={requestedLocale}
+          renderLocale={renderLocale}
+          defaultLocale={config.defaultLocale}
+        />
+      ) : (
+        <renderer.Component
+          page={{ ...dated, content: { [renderLocale]: shownContent } } as BlockBodyRendererProps["page"]}
+          content={shownContent as BlockBodyRendererProps["content"]}
+          blocks={blocks}
+          ctx={holdBlocks(ctx, renderer.Component, `/admin/pages/${page._id}/preview`, await getLocale())}
+          locale={requestedLocale}
+          renderLocale={renderLocale}
+          defaultLocale={config.defaultLocale}
+        />
+      )}
     </PreviewShell>
   )
 }

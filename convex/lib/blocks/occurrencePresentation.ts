@@ -1,5 +1,6 @@
 import { v, type GenericValidator, type VObject } from "convex/values"
 import { hasUniqueBlockIds } from "./identity"
+import { listSettingsValidator, type ListSetting } from "./listSettings"
 
 /**
  * Version-one, Type-scoped occurrence metadata. Absence means the legacy
@@ -104,6 +105,7 @@ export function extractBlockOccurrenceIdentities(
 
 const occurrencePresentationFields = {
   presentationIdV1: v.optional(v.string()),
+  lists: v.optional(listSettingsValidator),
 }
 
 /**
@@ -147,12 +149,13 @@ export function hasValidBlockOccurrencePresentation(value: unknown): boolean {
 export function separateBlockOccurrencePresentation<Type extends object>(
   occurrence: Type
 ): {
-  descriptorValue: Omit<Type, "presentationIdV1">
+  descriptorValue: Omit<Type, "presentationIdV1" | "lists">
   presentationId?: string
 } | null {
   if (!hasValidBlockOccurrencePresentation(occurrence)) return null
-  const { presentationIdV1, ...descriptorValue } = occurrence as Type & {
+  const { presentationIdV1, lists: _lists, ...descriptorValue } = occurrence as Type & {
     presentationIdV1?: string
+    lists?: ListSetting[]
   }
   return {
     descriptorValue,

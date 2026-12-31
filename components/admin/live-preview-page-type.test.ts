@@ -6,13 +6,14 @@ import {
   isActiveContentType,
   type ContentType,
 } from "@/convex/lib/contentTypes"
+import { isRoutableContentType } from "@/convex/lib/contentTypes/routing"
 import { supportsLivePreviewFrame } from "./live-preview-page-type"
 
 /**
- * Owner rule, 2026-11-20: every content type has a live preview. A form-only
- * type (no block body) has no public page to preview, so the frame refuses
- * it. That every previewed type has a block-body renderer is checked in
- * `live-preview-frame-runtime.test.tsx` (renderers need a DOM test runner).
+ * Owner rule, 2026-11-20: every content type has a live preview. A type
+ * without a block body and without an address has no page to preview, so the
+ * frame refuses it. That every previewed type has the renderer of its kind is
+ * checked in `live-preview-frame-runtime.test.tsx` (it needs a DOM runner).
  */
 const hasBlockBody = (type: ContentType) =>
   contentTypeDefs[type].capabilities.blockBody
@@ -26,10 +27,11 @@ describe("live preview gate covers the content-type registry", () => {
   )
 
   it.each(REGISTERED_CONTENT_TYPES)(
-    "matches selection and block body for registered type %s",
+    "matches selection, block body and address for registered type %s",
     (type) => {
       expect(supportsLivePreviewFrame(type)).toBe(
-        isActiveContentType(type) && hasBlockBody(type)
+        isActiveContentType(type) &&
+          (hasBlockBody(type) || isRoutableContentType(type))
       )
     }
   )

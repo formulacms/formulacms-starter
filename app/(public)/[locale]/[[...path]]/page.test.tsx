@@ -801,7 +801,10 @@ describe("public localized Page route", () => {
           getFunctionName(reference),
           args,
         ])
-      ).toEqual([["cms/pages:getStagedPreviewById", { id: page._id }]])
+      ).toEqual([
+        ["cms/pages:getStagedPreviewById", { id: page._id }],
+        ["cms/pages:getFirstPublishedAt", { id: page._id, locale: renderLocale }],
+      ])
       expect(
         mocks.fetchQuery.mock.calls.map(([reference, args]) => [
           getFunctionName(reference),

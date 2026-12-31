@@ -7,7 +7,7 @@ import type { Id } from "@/convex/_generated/dataModel"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { renderPublicSiteChrome } from "@/lib/blocks/public-site-chrome.server"
 import { withVersionPinnedConfig } from "@/lib/cms/versioned-read"
-import { isLivePreviewPage } from "@/components/admin/live-preview-page-type"
+import { supportsLivePreviewFrame } from "@/components/admin/live-preview-page-type"
 import { LivePreviewFrameRuntime } from "@/components/admin/live-preview-frame-runtime"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 
@@ -27,7 +27,7 @@ export default async function LiveFramePage({
   const view = await fetchAuthQuery(api.cms.pages.getForEdit, {
     id: id as Id<"pages">,
   })
-  if (!view || !isLivePreviewPage(view.page)) notFound()
+  if (!view || !supportsLivePreviewFrame(view.page.pageType)) notFound()
   const page = view.page
   return withVersionPinnedConfig({
     loadConfig: () => fetchAuthQuery(api.cms.settings.getSiteConfig, {}),

@@ -5,6 +5,7 @@ import type { Primitive } from "../blocks/primitives"
 import { contentTypeDefs, type ContentType } from "."
 import { publicFieldsOf } from "./exposure"
 import type { PublicPage, PublicSeo } from "./publicValidator"
+import type { ReferenceCard } from "./types"
 
 export type {
   PublicGenericPage,
@@ -162,25 +163,34 @@ export function projectPublicPage(
 }
 
 /**
- * Descriptor-specific public card input/output. The descriptor receives only
- * public field values for the requested locale, so a fallback in an individual
- * descriptor cannot expose an admin-only field.
+ * The whole card of the descriptor, for a list that entries fill. The
+ * descriptor receives only public field values for the requested locale, so a
+ * fallback in an individual descriptor cannot expose an admin-only field.
  */
-export function projectPublicReferenceCard(
+export function projectPublicListCard(
   page: Doc<"pages">,
   locale: string
-): PublicDescriptorCard | null {
+): ReferenceCard | null {
   const projected = projectPublicDescriptorDocument(page, locale)
   if (!projected) return null
   const card = projected.descriptor.referenceCard(
     projected.document as unknown as Doc<"pages">,
     locale
   )
-  if (!card || !card.title) return null
+  return card?.title ? card : null
+}
+
+/** The small public card of menus and relations, from the same public values. */
+export function projectPublicReferenceCard(
+  page: Doc<"pages">,
+  locale: string
+): PublicDescriptorCard | null {
+  const card = projectPublicListCard(page, locale)
+  if (!card) return null
 
   return {
     pageId: page._id,
-    pageType: projected.document.pageType,
+    pageType: page.pageType as ContentType,
     title: card.title,
     ...(card.subtitle ? { excerpt: card.subtitle } : {}),
     ...(card.imageMediaId ? { imageMediaId: card.imageMediaId } : {}),

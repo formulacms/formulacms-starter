@@ -135,6 +135,8 @@ function sampleValue(def: Primitive, key: string, seed: number): unknown {
       return "2026-01-15T14:30:00.000Z"
     case "icon":
       return def.config.showsPlaceholder === true ? "" : SAMPLE_ICON_NAME
+    case "tags":
+      return []
     case "geopoint":
       return { lat: 45.5017, lng: -73.5673 }
     case "embed":

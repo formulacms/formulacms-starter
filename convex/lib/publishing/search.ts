@@ -2,6 +2,7 @@ import { currentBlocks } from "@/convex/lib/blocks/current"
 import type { StoredBlock } from "@/convex/lib/blocks/keptFields"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { readBlock } from "@/convex/lib/blocks/identity"
+import { withoutHandRows } from "@/convex/lib/blocks/listSettings"
 import type { Doc } from "../../_generated/dataModel"
 import type { MutationCtx } from "../../_generated/server"
 import { contentTypeDefs, type ContentType } from "../contentTypes"
@@ -76,7 +77,8 @@ export const MAX_SEARCH_TEXT_LENGTH = 50_000
 /** Flatten the human-readable text of a locale's blocks, in document order. */
 export function extractBlockText(blocks: Block[]): string {
   const parts: string[] = []
-  for (const block of blocks) {
+  for (const stored of blocks) {
+    const block = withoutHandRows(stored)
     if (!readBlock(block).enabled) continue
     const def = readBlockDefinition(readBlock(block).type as BlockType)
     if (!def) continue

@@ -26,8 +26,9 @@ export type BlockBodyRendererProps = {
 
 /**
  * Props for a pure-form renderer — a type whose descriptor sets
- * `blockBody: false`, so there is no block canvas, no `ctx`, and no
- * pre-resolved `content`.
+ * `blockBody: false`, so there is no block canvas and no pre-resolved
+ * `content`. The images in the fields of `page` have fresh addresses, and
+ * `ctx` holds the addresses of the pages that its links go to.
  *
  * `page` is the whole `Doc<"pages">` union rather than one arm, and the
  * renderer narrows it with `if (page.pageType !== "<type>") return null` the
@@ -39,6 +40,7 @@ export type BlockBodyRendererProps = {
  */
 export type PureFormRendererProps = {
   page: Doc<"pages"> | PublicPage
+  ctx: BlockRenderContext
   locale: string
   renderLocale: string
   defaultLocale: string

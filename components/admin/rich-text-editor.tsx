@@ -19,6 +19,7 @@ import {
   EditorContent,
   type Editor,
 } from "@tiptap/react"
+import { Gapcursor } from "@tiptap/extensions/gap-cursor"
 import { UndoRedo } from "@tiptap/extensions/undo-redo"
 import {
   Bold,
@@ -962,6 +963,7 @@ export function RichTextEditor({
     extensions: [
       ...extensionsFor(profile, contract),
       ...((contract ?? profile) === "basic" ? [BasicTextPaste] : []),
+      Gapcursor,
       UndoRedo,
       PendingHistory.configure({ isPending: isHistoryPending }),
     ],

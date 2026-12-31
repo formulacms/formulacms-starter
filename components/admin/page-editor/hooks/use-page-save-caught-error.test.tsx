@@ -121,11 +121,10 @@ it.each([
       ...draft,
       title: blankFrench ? "" : "Changed title",
       blocks: kind === "validator" ? formulacmsBlockTypes.map((type) => {
-        const block = createSampleBlock(type)
-        // Stored repeated items already have stable identities (strictBlockProfile).
-        if ("items" in block)
-          block.items.forEach((item, index) => { item.itemId = `${type}-${index}` })
-        return block
+        // Stored rows already have stable identities, in each list of the block (strictBlockProfile).
+        let row = 0
+        return JSON.parse(JSON.stringify(createSampleBlock(type)), (_key, value) =>
+          Array.isArray(value) ? value.map((item) => typeof item === "object" && item ? { ...item, itemId: `${type}-${row++}` } : item) : value)
       }) : [],
     }
     hook.rerender({ draft: edited })

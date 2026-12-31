@@ -1,6 +1,8 @@
 import type { GenericValidator, ObjectType, VObject } from "convex/values"
 import type { Id } from "../../_generated/dataModel"
+import type { ImageField } from "../blocks/fields"
 import type { Primitive } from "../blocks/primitives"
+import type { KnownLocale } from "../../../lib/i18n/config"
 
 /**
  * Content-type descriptor registry.
@@ -47,6 +49,12 @@ export type ReferenceCard = {
   subtitle?: string
   href?: string
   imageMediaId?: Id<"media">
+  /** What a list that entries fill shows and chooses by; leave out what the type does not have. */
+  date?: string
+  shortText?: string
+  picture?: ImageField
+  tagIds?: Id<"cmsTags">[]
+  featured?: boolean
 }
 
 /**
@@ -254,6 +262,12 @@ export type ContentTypeDescriptor<
      * `[[...path]]` catch-all.
      */
     pathPrefix: string
+    /**
+     * Another first word in some languages: `{ fr: "blogue" }` puts French
+     * entries at `/fr/blogue/<slug>`. A language that is not here uses
+     * `pathPrefix`. Read it only through `pathPrefixForContentType`.
+     */
+    pathPrefixByLocale?: Readonly<Partial<Record<KnownLocale, string>>>
   }
 
   /**

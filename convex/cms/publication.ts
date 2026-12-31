@@ -3,6 +3,7 @@ import { knownRemovals, openRemovals, withoutFields } from "../lib/blocks/remove
 import type { StoredBlock } from "../lib/blocks/keptFields"
 import { assertRequiredBlockContent } from "../lib/blocks/requiredContent"
 import { refreshLocaleStateSummary } from "../lib/publishing/localeStateSummary"
+import { syncListRows } from "../lib/publishing/listRows"
 import {
   occurrenceUsageWrites,
   occurrenceUsageInternalMutation as internalMutation,
@@ -264,6 +265,7 @@ export async function projectAdminPageLocales(
         if (!args.parentId) {
           path = buildLocaleRelativePath({
             pageType: args.page.pageType,
+            locale: state.locale,
             slug: source.slug,
           })
         } else {
@@ -290,6 +292,7 @@ export async function projectAdminPageLocales(
           ) {
             path = buildLocaleRelativePath({
               pageType: args.page.pageType,
+              locale: state.locale,
               slug: source.slug,
               ancestry: parent.currentPath,
             })
@@ -896,15 +899,22 @@ export const addressAvailability = query({
 })
 
 
-/** Address-only moves never read a descendant's Working Draft. */
+/**
+ * Address-only moves never read a descendant's Working Draft. A page follows its
+ * parent only while its public address is the one that its type gives today. After
+ * a change of the type's first word it stays, until it is published itself.
+ */
 export function publishedDescendantTargetPath(
-  state: Pick<Doc<"pageLocalePublicationStates">, "currentSlug" | "currentParentId">,
+  state: Pick<Doc<"pageLocalePublicationStates">, "locale" | "currentSlug" | "currentPath" | "currentParentId" | "currentParentPath">,
   pageType: Doc<"pages">["pageType"],
   parent: Pick<Doc<"pageLocalePublicationStates">, "pageId" | "currentPath">
 ): string | null {
-  if (!state.currentSlug || state.currentParentId !== parent.pageId || !parent.currentPath)
+  const slug = state.currentSlug
+  if (!slug || !state.currentPath || state.currentParentId !== parent.pageId || !parent.currentPath)
     return null
-  return buildLocaleRelativePath({ pageType, slug: state.currentSlug, ancestry: parent.currentPath })
+  const under = (ancestry?: string) => buildLocaleRelativePath({ pageType, locale: state.locale, slug, ancestry })
+  const before = under(state.currentParentPath)
+  return before === null || before === state.currentPath ? under(parent.currentPath) : state.currentPath
 }
 
 /** Direct-current-parent readiness. Preview/remaining work also includes its closure. */
@@ -1057,7 +1067,7 @@ export async function admitPublishedDescendantMoves(
   const proposed = new Map<string, NonNullable<PageAddressCheck["holder"]>>()
   for (const move of moves) {
     const check = await checkPageAddress(ctx, { pageId: move.page._id, pageType: move.page.pageType, locale,
-      slug: move.state.currentSlug!, parentId: move.state.currentParentId, path: move.newPath, homePageId, cache, proposed })
+      slug: move.state.currentSlug!, parentId: move.state.currentParentId, path: move.newPath, homePageId, cache, proposed, publishing: true })
     if (check.kind !== "free") throw new ConvexError({ code: "PUBLISHED_CHILD_ROUTE_TAKEN", source: "publish", locale, path,
       parentTitle, childTitle: move.state.currentTitle ?? move.page.slug, childPath: check.path, check })
     proposed.set(`${locale}:${move.newPath}`, { pageId: move.page._id, pageType: move.page.pageType, title: move.state.currentTitle ?? move.page.slug })
@@ -1292,7 +1302,7 @@ export const movePublishedDescendants = internalMutation({
       }
       const path = publishedDescendantTargetPath(move.state, move.page.pageType, parent)!
       const check = await checkPageAddress(ctx, { pageId: move.page._id, pageType: move.page.pageType, locale,
-        slug: move.state.currentSlug!, parentId: move.state.currentParentId, path, cache: addressCache })
+        slug: move.state.currentSlug!, parentId: move.state.currentParentId, path, cache: addressCache, publishing: true })
       if (check.kind !== "free") {
         blocked.add(move.page._id)
         failure ??= { code: "PAGE_ADDRESS_TAKEN", path, ...(check.holder ? { pageId: check.holder.pageId } : {}) }
@@ -3967,6 +3977,7 @@ export async function publishLocaleInTransaction(
         homePageId: settings.homePageId,
         path: path ?? undefined,
         cache: addressCache,
+        publishing: true,
       }),
       "publish"
     )
@@ -4183,13 +4194,23 @@ export async function publishLocaleInTransaction(
       createdAt: publishedAt,
       updatedAt: publishedAt,
     })
+    if (!localeState.hasCurrentSnapshot) {
+      // The page joins its language's sitemap; the look at the file runs later,
+      // in its own transaction, so a publish never waits for it.
+      await scheduleSitemapFileCheck(ctx, {
+        locale: args.locale,
+        creationTime: localeState._creationTime,
+      })
+    }
     // The source draft is the exact candidate generation, so this cleanup
     // cannot touch another locale or a later save.
     if (draftRows[0]) {
       await clearSourceReferences(ctx, "locale_draft", draftRows[0]._id)
       await occurrenceUsageWrites(ctx).delete("pageLocaleDrafts", draftRows[0]._id)
     }
-    await refreshLocaleStateSummary(ctx, localeState._id)
+    const current = await readFrozenSnapshotProjection(ctx, snapshotId, args.pageId, args.locale)
+    await refreshLocaleStateSummary(ctx, localeState._id, current ? { current } : undefined)
+    await syncListRows(ctx, args.pageId, args.locale, current)
     // Step 10: optional History/Search run last; a throw rolls back all of it.
     await runPublicationContributions(
       ctx,
@@ -4386,28 +4407,7 @@ export const withdrawLocale = mutation({
         throw new ConvexError("PAGE_ANCESTRY_IN_USE")
       }
     }
-    const page = await ctx.db.get("pages", args.pageId)
-    const drafts = await ctx.db
-      .query("pageLocaleDrafts")
-      .withIndex("by_pageId_and_locale", (q) =>
-        q.eq("pageId", args.pageId).eq("locale", args.locale)
-      )
-      .take(2)
-    if (drafts.length > 1) throw new ConvexError("PAGE_LOCALE_DRAFT_INVALID")
-    if (page && !drafts.some((row) => row.locale === args.locale)) {
-      const base = await verifiedDraftBase(ctx, page, args.locale, state)
-      if (base)
-        await preflightPageDraftAddresses(ctx, {
-          page,
-          drafts,
-          localeState: state,
-          homePageId: settings.homePageId,
-          cache: new Map([
-            [`lifecycle:${args.pageId}`, Promise.resolve(pageStateRows[0]!)],
-          ]),
-          localized: { locale: args.locale, slug: base.payload.localized.slug },
-        })
-    }
+    // The draft that stays asks for its address at the next publish, never here.
     if (state.currentPath && await historicalPathNeedsReservation(ctx, args.pageId, args.locale, state.currentPath)) {
       await ctx.db.insert("pageHistoricalLocaleRoutes", {
         pageId: args.pageId, locale: args.locale, fromPath: state.currentPath,
@@ -4427,6 +4427,7 @@ export const withdrawLocale = mutation({
       updatedAt: now,
     })
     await refreshLocaleStateSummary(ctx, state._id)
+    await syncListRows(ctx, args.pageId, args.locale)
     await insertRevalidationIntent(ctx, {
       operationId: `withdraw:${args.expectedSnapshotId}`,
       operationKind: "withdraw",
@@ -5138,6 +5139,7 @@ async function transitionLifecycle(
     patch.restoreLifecycleState = "active"
   else patch.restoreLifecycleState = undefined
   await occurrenceUsageWrites(ctx).patch("pagePublicationPageStates", state._id, patch)
+  for (const { locale } of localeStates) await syncListRows(ctx, pageId, locale)
   const cancelledReleaseLocales = new Set<string>()
   if (next === "trashed") {
     for (const localeState of localeStates) {
@@ -5811,6 +5813,7 @@ async function selectFrozenPublication(
     pageId: page._id, pageType: page.pageType, locale, slug: payload.localized.slug,
     parentId: payload.shared.system.parentId as Id<"pages"> | undefined,
     path: path ?? undefined,
+    publishing: true,
   }), addressOnly ? "publish" : "transition")
   assertRequiredBlockContent(locale, payload.localized.content)
   if (input.arm === "draft") {
@@ -6004,6 +6007,7 @@ async function selectFrozenPublication(
   const current = await readFrozenSnapshotProjection(ctx, snapshotId, page._id, locale)
   if (!current) throw new ConvexError("PUBLISHED_SNAPSHOT_INTEGRITY_INVALID")
   await refreshLocaleStateSummary(ctx, localeState._id, { current })
+  await syncListRows(ctx, page._id, locale, current)
   await runPublicationContributions(ctx, INSTALLED_PUBLICATION_CONTRIBUTIONS, {
     kind: "publish",
     pageId: page._id,
@@ -6278,6 +6282,7 @@ export async function publishPreparedTargetLocale(
       homePageId: settings.homePageId,
       path: path ?? undefined,
       cache: addressCache,
+      publishing: true,
     }),
     "transition"
   )
@@ -6399,6 +6404,7 @@ export async function withdrawPreparedTargetLocale(
     updatedAt: now,
   })
   await refreshLocaleStateSummary(ctx, state._id)
+  await syncListRows(ctx, input.pageId, locale)
   await insertRevalidationIntent(ctx, {
     operationId: `withdraw:${input.expectedSnapshotId}`,
     operationKind: "withdraw",
@@ -6767,6 +6773,11 @@ export const SITEMAP_PARTITION_TARGET = Math.floor(
 export const SITEMAP_MANIFEST_RETENTION_MS = 24 * 60 * 60 * 1000
 /** A building manifest untouched this long is abandoned by the sweep. */
 export const SITEMAP_BUILD_STALL_MS = 60 * 60 * 1000
+/**
+ * Wait between a publish and the look at its sitemap file, and the least time
+ * between two builds that publishes ask for: a burst shares one build.
+ */
+export const SITEMAP_PUBLISH_CHECK_MS = 30 * 1000
 /** Partitions the nightly sweep checks for drift per step (one page). */
 export const SITEMAP_SWEEP_PARTITION_PAGE = 8
 /** Partition rows the nightly sweep deletes per collection step. */
@@ -6917,8 +6928,9 @@ async function readSitemapManifestsWithStatus(
  * schedules its first step. Idempotent: nothing happens while a manifest is
  * `building` for the live language version, and, unless `rebuild`, while one
  * is already `ready` for it, so each language version is built once (P19d).
- * Only the nightly sweep's drift and oversized checks rebuild. Two
- * concurrent requests read the same highest version and conflict.
+ * Only the check after a publish and the nightly sweep's drift and oversized
+ * checks rebuild. Two concurrent requests read the same highest version and
+ * conflict.
  */
 export async function requestSitemapManifestBuildInTransaction(
   ctx: MutationCtx,
@@ -7079,6 +7091,91 @@ export const stepSitemapManifestBuild = internalMutation({
   },
 })
 
+/** Whether a range holds more than `2 × TARGET` rows; reads one row past it. */
+async function sitemapFileOutgrown(
+  ctx: QueryCtx,
+  file: Pick<
+    Doc<"siteSitemapPartitions">,
+    "locale" | "lowCreationTime" | "highCreationTime"
+  >
+): Promise<boolean> {
+  const rows = await ctx.db
+    .query("pageLocalePublicationStates")
+    .withIndex("by_hasCurrentSnapshot_and_locale", (q) => {
+      const prefix = q.eq("hasCurrentSnapshot", true).eq("locale", file.locale)
+      const low = file.lowCreationTime
+      const high = file.highCreationTime
+      if (low !== null && high !== null)
+        return prefix.gte("_creationTime", low).lt("_creationTime", high)
+      if (low !== null) return prefix.gte("_creationTime", low)
+      if (high !== null) return prefix.lt("_creationTime", high)
+      return prefix
+    })
+    .take(2 * SITEMAP_PARTITION_TARGET + 1)
+  return rows.length > 2 * SITEMAP_PARTITION_TARGET
+}
+
+type PublishedSitemapRow = { locale: string; creationTime: number }
+
+async function scheduleSitemapFileCheck(
+  ctx: MutationCtx,
+  row: PublishedSitemapRow
+): Promise<void> {
+  await ctx.scheduler.runAfter(
+    SITEMAP_PUBLISH_CHECK_MS,
+    internal.cms.publication.checkSitemapFile,
+    row
+  )
+}
+
+/**
+ * After a page became public: looks at the one sitemap file that holds
+ * its row and requests a build when the file is outgrown. The row is older
+ * than the publish, so that is not always the last file. While a build runs,
+ * or a manifest is younger than the wait, it looks again later: the build may
+ * have closed the file before the row was public, and a build per publish
+ * would follow a burst. The nightly sweep stays the safety net, also for a
+ * stalled build and an oversized file, which a rebuild cannot split.
+ */
+export const checkSitemapFile = internalMutation({
+  args: { locale: v.string(), creationTime: v.number() },
+  returns: v.null(),
+  handler: async (ctx, row) => {
+    const version = await readLiveLanguageVersion(ctx)
+    if (version === null) return null
+    const now = Date.now()
+    const [building] = await readSitemapManifestsWithStatus(ctx, "building", version)
+    if (building) {
+      if (building.updatedAt >= now - SITEMAP_BUILD_STALL_MS)
+        await scheduleSitemapFileCheck(ctx, row)
+      return null
+    }
+    const [ready] = await readSitemapManifestsWithStatus(ctx, "ready", version)
+    let file: Parameters<typeof sitemapFileOutgrown>[1] | null = null
+    if (!ready) {
+      // Without a manifest the whole language is one file (version 0).
+      file = { locale: row.locale, lowCreationTime: null, highCreationTime: null }
+    } else {
+      // Newest file first: a new post is in it, an older draft further back.
+      for await (const partition of ctx.db
+        .query("siteSitemapPartitions")
+        .withIndex("by_manifestVersion_and_locale_and_ordinal", (q) =>
+          q.eq("manifestVersion", ready.manifestVersion).eq("locale", row.locale)
+        )
+        .order("desc")) {
+        if ((partition.lowCreationTime ?? 0) > row.creationTime) continue
+        if (!partition.oversized) file = partition
+        break
+      }
+    }
+    if (!file || !(await sitemapFileOutgrown(ctx, file))) return null
+    if (ready && ready.updatedAt > now - SITEMAP_PUBLISH_CHECK_MS)
+      await scheduleSitemapFileCheck(ctx, row)
+    else await requestSitemapManifestBuildInTransaction(ctx, { rebuild: true })
+    return null
+  },
+})
+
 const sitemapSweepPhaseValidator = v.union(
   v.literal("converge"),
   v.literal("drift"),
@@ -7163,22 +7260,7 @@ export async function runSitemapSweepStep(
     for (const partition of page.page) {
       let drifted = partition.oversized
       if (!drifted) {
-        const rows = await ctx.db
-          .query("pageLocalePublicationStates")
-          .withIndex("by_hasCurrentSnapshot_and_locale", (q) => {
-            const prefix = q
-              .eq("hasCurrentSnapshot", true)
-              .eq("locale", partition.locale)
-            const low = partition.lowCreationTime
-            const high = partition.highCreationTime
-            if (low !== null && high !== null)
-              return prefix.gte("_creationTime", low).lt("_creationTime", high)
-            if (low !== null) return prefix.gte("_creationTime", low)
-            if (high !== null) return prefix.lt("_creationTime", high)
-            return prefix
-          })
-          .take(2 * SITEMAP_PARTITION_TARGET + 1)
-        drifted = rows.length > 2 * SITEMAP_PARTITION_TARGET
+        drifted = await sitemapFileOutgrown(ctx, partition)
       }
       if (drifted) {
         await requestSitemapManifestBuildInTransaction(ctx, { rebuild: true })

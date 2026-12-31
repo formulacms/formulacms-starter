@@ -32,7 +32,7 @@ async function fixture() {
   await write(".formulacms/place.json", JSON.stringify({ format: 1, place: "mother" }))
   await symlink(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir")
   await copyLibraryPaths(root, [
-    "package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/blocks/keptFields.ts",
+    "package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/blocks/keptFields.ts", "convex/lib/blocks/listSettings.ts",
     "convex/lib/richtext", "convex/lib/blocks/index.ts", "lib/blocks/builder.ts",
     "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx",
     "components/blocks/block-styles.css",

@@ -126,7 +126,7 @@ describe("late AI answer, page-level localized fields (test 1)", () => {
     const { generate, answer, seenRef } = mount(
       {
         sharedFields: {},
-        localizedFields: { alpha: text(), beta: text() },
+        localizedFields: { alpha: text().optional(), beta: text().optional() },
       },
       { shared: {}, localized: { alpha: "", beta: "" } }
     )
@@ -150,7 +150,7 @@ describe("late AI answer, shared chip toolbar (test 1, chip path)", () => {
   it("keeps a sibling chip typed during the request", async () => {
     const { generate, answer, seenRef } = mount(
       {
-        sharedFields: { alpha: text(), beta: text() },
+        sharedFields: { alpha: text().optional(), beta: text().optional() },
         localizedFields: {},
       },
       { shared: { alpha: "", beta: "" }, localized: {} }
@@ -173,7 +173,7 @@ describe("late AI answer, shared chip toolbar (test 1, chip path)", () => {
 describe("late AI answer, page-level list (test 2)", () => {
   const fields = {
     sharedFields: {},
-    localizedFields: { highlights: list(group({ label: text() })) },
+    localizedFields: { highlights: list(group({ label: text().optional() })) },
   }
   const initial = (): Bags => ({
     shared: {},
@@ -279,7 +279,7 @@ function LocaleHost({
         generate={generate}
         descriptorOverride={{
           sharedFields: {},
-          localizedFields: { alpha: text(), beta: text() },
+          localizedFields: { alpha: text().optional(), beta: text().optional() },
         }}
       />
     </>
@@ -310,7 +310,7 @@ describe("late AI answer, language switch (phase B)", () => {
 describe("late AI answer, guards (phase B)", () => {
   it("drops the answer with a toast when the owner edited the same field", async () => {
     const { generate, answer, seenRef } = mount(
-      { sharedFields: {}, localizedFields: { alpha: text(), beta: text() } },
+      { sharedFields: {}, localizedFields: { alpha: text().optional(), beta: text().optional() } },
       { shared: {}, localized: { alpha: "", beta: "" } }
     )
     await clickWriteAndWait(
@@ -327,7 +327,7 @@ describe("late AI answer, guards (phase B)", () => {
 
   it("applies the answer with no toast when nothing else changed", async () => {
     const { generate, answer, seenRef } = mount(
-      { sharedFields: {}, localizedFields: { alpha: text(), beta: text() } },
+      { sharedFields: {}, localizedFields: { alpha: text().optional(), beta: text().optional() } },
       { shared: {}, localized: { alpha: "", beta: "" } }
     )
     await clickWriteAndWait(
@@ -364,7 +364,7 @@ describe("late AI answer, guards (phase B)", () => {
     const { generate, answer, seenRef } = mount(
       {
         sharedFields: {},
-        localizedFields: { highlights: list(group({ label: text() })) },
+        localizedFields: { highlights: list(group({ label: text().optional() })) },
       },
       {
         shared: {},
@@ -392,7 +392,7 @@ describe("late AI answer, guards (phase B)", () => {
   it.each([
     [
       "group items with equal values",
-      list(group({ label: text() })),
+      list(group({ label: text().optional() })),
       [
         { itemId: "i0", label: "same" },
         { itemId: "i1", label: "same" },

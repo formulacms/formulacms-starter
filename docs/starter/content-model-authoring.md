@@ -117,18 +117,41 @@ Write a JSON file, for example `my-type.json`. Event is only an example here:
 - `routing` gives each item its own address, here `/events/...`. Such a type
   gets a Heading by itself. Do not add `heading` to the file. It also gets
   `title`, `metaTitle` and `metaDescription`; the plain `title` for lists and
-  cards comes from the Heading.
+  cards comes from the Heading. A page may stand at `/events`, and other pages
+  under it, such as `/events/about`: each address has one holder. Words that
+  formulacms uses itself, such as `admin` or a language code, are refused.
+- The first word can differ in each language. Write only the languages that
+  differ; the others use `pathPrefix`:
+
+  ```json
+  "routing": { "pathPrefix": "blog", "pathPrefixByLocale": { "fr": "blogue" } }
+  ```
+
+  One entry then stands at `/blog/my-post` and `/fr/blogue/mon-article`. For a
+  type that you have already, add the same to `routing` in its `descriptor.ts`:
+  `routing: { pathPrefix: "blog", pathPrefixByLocale: { fr: "blogue" } }`. An
+  entry that is public keeps its address until you publish that language again;
+  then its old address leads to the new one. Two types cannot have the same word
+  in one language. Use small letters without accents, numbers and hyphens.
 - Without `routing`, the type has no address. It then needs a `title` text
   field in `localizedFields` that is not optional.
 - `referenceCard` says which fields stand on the card of the item, when a page
   points to it.
 - Fields use the same kinds as blocks: text, rich text, image, link, boolean,
   select, number, date, datetime, geopoint, embed, table, relation, group and
-  list.
+  list. A content type can also have `tags`: the owner types them on the
+  entry, with a name for each language. The renderer reads their names from
+  `ctx.tagNames`; a tag without a name there is hidden from visitors.
+- A boolean and a number need a start value: `"config": { "default": false }` or
+  `"config": { "default": 0 }`.
 - A field stays private until you add `"public": true`. Do that only when
   visitors, search and exports may see it.
-- To show the type's own fields on its page, add `"renderer": "custom"`. The
-  command then also writes `site/content-types/<type>/renderer.tsx`.
+- The page of a type with an address and blocks shows the Heading and the
+  blocks. To show the type's own fields there too, add `"renderer": "custom"`:
+  the command then also writes `site/content-types/<type>/renderer.tsx`.
+- A type with an address but without blocks (`"blockBody": false`) always gets
+  that `renderer.tsx`; you do not have to ask for it. A type without an address
+  gets one only with `"renderer": "custom"`.
 
 Look at the result first, then make the type:
 
@@ -163,9 +186,10 @@ it.
 ### Finish the type
 
 Add what your type really needs: its own queries or indexes, its own page
-layout, rules for deletion, migrations, first content and tests. A type with an
-address but without blocks (`routing` with `"blockBody": false`) needs its own
-`renderer.tsx`.
+layout, rules for deletion, migrations, first content and tests. The
+`renderer.tsx` from the command is a start: it lists the public fields and names
+in a TODO those that it leaves out. When you write a type with an address but
+without blocks by hand, write its `renderer.tsx` too.
 
 A type with `pageHeading` has a Heading and a Title in each language. The page
 prints the Heading as an h1; it supports emphasis. The shipped `page`
@@ -197,6 +221,148 @@ The first command writes the TypeScript types of your data again.
 Then run `pnpm content-type:verify -- <type>`. It checks the fields, the labels,
 the address and the generated files. It only warns when two types have similar
 fields or when there are more than twelve types.
+
+## Change Post, or add it to an older site
+
+A new site has the content type Post. A post stands at `/blog/my-post` and
+`/fr/blogue/mon-article`. It has a Heading, a date, a picture, a short text and
+one long text. Its files are yours, and an update never changes them:
+
+- `site/content-types/post/descriptor.ts`: the fields and the first word of the
+  address;
+- `site/content-types/post/renderer.tsx`: the page that visitors see;
+- the entry `post` in `site/content-types.manifest.json`: its names in the admin.
+
+**Change the look.** Edit `renderer.tsx`. With `pnpm dev` running, the page
+follows when you save the file. The colours and fonts come from
+`site/styles/tokens.css` and `site/fonts.ts`.
+
+**Add a field.** This adds the name of a track, one for each language:
+
+1. In `descriptor.ts`, add two lines, each under the line of `shortText`:
+
+   ```ts
+   track: text().optional().public(),
+   ```
+
+   ```ts
+   track: localizedFields.track.validator,
+   ```
+
+2. In `site/content-types.manifest.json`, add `"track"` to `localizedFieldKeys`
+   of the entry `post`.
+3. In `renderer.tsx`, show it where you want it:
+
+   ```jsx
+   {post.track && <p className="text-on-surface-muted">{post.track}</p>}
+   ```
+
+4. Run `pnpm content-types:sync` and `pnpm content-type:verify -- post`.
+
+For one value for all languages, use `sharedFields`, `sharedValidator` and
+`sharedFieldKeys` in place of the localized ones, and read it from `shared`.
+Keep `.optional()`: the posts that you have do not have the field yet.
+
+**Another name for a field, or no such field.** The editor makes the name of a
+field from the code: `shortText` shows as "Short Text". Change such a name, or
+take a field out of `descriptor.ts`, only while no entry has words in it. This is
+so for every content type. When an entry has words in that field:
+
+- the editor cannot open an entry that is published ("Something went wrong");
+- with a saved draft, or with a field for all languages, `pnpm dev` says
+  `Schema validation failed` and the site keeps the old fields. The editor opens,
+  but do not save there: a Save takes the old words out of the draft.
+
+In both cases put the old name back. The words are there again, as long as
+nobody saved the entry in between. To stop showing a field that is in use, take
+it out of `renderer.tsx` only.
+
+**Add Post to an older site.** An update does not add it: `pnpm dev` only says
+`Available, not copied: post`. When you have a type named `post` already, keep
+yours and do not copy these files: they would replace yours. To have it:
+
+1. Copy the two files:
+
+   ```sh
+   mkdir -p site/content-types/post
+   cp lib/site/templates/post/descriptor.ts lib/site/templates/post/renderer.tsx site/content-types/post/
+   ```
+
+2. Copy everything in `lib/site/templates/post/content-type.json` into the list
+   `contentTypes` in `site/content-types.manifest.json`, as a new entry after a
+   comma.
+3. Run `pnpm content-types:sync` and `pnpm content-type:verify -- post`, then
+   stop `pnpm dev` and start it again.
+
+When a content type of yours already uses the word `blog` or `blogue`, choose
+other words first: change `pathPrefix` and `pathPrefixByLocale` in
+`descriptor.ts`, the same words in `href` at the end of that file, and
+`pathPrefix` in the new entry.
+
+## Show your entries in a list
+
+A list in a block can take its rows from the entries of a content type with an
+address. It reads them from `referenceCard`, at the end of `descriptor.ts`. An
+update does not change your files, so an older type, and a Post that you copied
+earlier, need these values once. Add the ones that you have fields for; here the
+fields are named `date`, `summary`, `photo`, `tags` and `featured`:
+
+```ts
+// at the top of the file
+import type { Id } from "@/convex/_generated/dataModel"
+import type { ImageField } from "@/convex/lib/blocks/fields"
+
+// in referenceCard, above "return"
+const entry = doc as {
+  content?: Record<string, { summary?: string }>
+  date?: string
+  photo?: ImageField
+  tags?: Id<"cmsTags">[]
+  featured?: boolean
+}
+
+// in what it returns, after id, type, title and href
+date: entry.date,
+shortText: entry.content?.[locale]?.summary,
+picture: entry.photo,
+tagIds: entry.tags,
+featured: entry.featured,
+```
+
+- `date` puts the newest entry first. A `datetime()` field gives a day with hour
+  and minute. A `date()` field gives a day only: it counts as 00:00 of that day in
+  the time zone of the site (**Settings**). Without a date, the moment of the
+  first publication counts. It also decides between two entries with the same date.
+- Visitors get a value only when its field is `.public()`. `featured` can stay
+  private: it chooses and orders, and is never shown.
+
+Entries that are published already keep their old place until you publish them
+again. To do all of them at once after a change of `referenceCard`, run this, and
+add `--prod` for your live site:
+
+```sh
+npx convex run lib/publishing/listRowsBackfill:restartListRows
+```
+
+**Choose the entries in code.** Your own query can ask for the same entries, for
+example three with a tag of this one:
+
+```ts
+// convex/related.ts
+import { v } from "convex/values"
+import { query } from "./_generated/server"
+import { readPosts } from "./site/posts"
+
+export const forPost = query({
+  args: { pageId: v.id("pages"), locale: v.string() },
+  handler: (ctx, { pageId, locale }) =>
+    readPosts(ctx, { type: "post", locale, sameTagsAs: pageId, count: 3 }),
+})
+```
+
+It gives only what visitors may see, newest first, at most 12. Without
+`sameTagsAs` it takes `tagId` and `show`: `"newest"`, `"featuredFirst"` or
+`"featuredOnly"`.
 
 ## Create a Block Type
 

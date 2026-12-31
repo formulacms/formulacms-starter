@@ -291,7 +291,7 @@ test.each([
     // Mounting the real editor did not re-emit a normalized value.
     await act(async () => {})
     expect(seenRef.current.story).toBe(story)
-    const group = screen.getByRole("group", { name: "Story" })
+    const group = screen.getByRole("group", { name: "Story required" })
     await act(async () => {
       fireEvent.click(within(group).getByRole("button", { name: "Write" }))
     })

@@ -1,0 +1,35 @@
+{
+  "type": "post",
+  "module": "post",
+  "exportName": "postContentType",
+  "labels": {
+    "en": {
+      "singular": "Post",
+      "plural": "Posts"
+    },
+    "fr": {
+      "singular": "Article",
+      "plural": "Articles"
+    }
+  },
+  "selected": true,
+  "blockBody": false,
+  "pathPrefix": "blog",
+  "renderer": "custom-pure-form",
+  "rendererModule": "./post",
+  "rendererExport": "PostRenderer",
+  "sharedFieldKeys": [
+    "date",
+    "tags",
+    "featured"
+  ],
+  "localizedFieldKeys": [
+    "heading",
+    "title",
+    "picture",
+    "shortText",
+    "text",
+    "metaTitle",
+    "metaDescription"
+  ]
+}

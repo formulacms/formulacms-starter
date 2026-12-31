@@ -9,11 +9,13 @@ import { Loader2, RotateCcw, Trash2 } from "lucide-react"
 import { toast } from "@/lib/toast"
 import { api } from "@/convex/_generated/api"
 import type { Doc } from "@/convex/_generated/dataModel"
+import type { PageAddressCheck } from "@/convex/lib/publishing/snapshots"
 import {
   adminContentTypeLabel,
   adminContentTypeSingularMessageKey,
 } from "@/lib/admin/content-types"
 import { destructiveRefusalMessage } from "@/lib/admin/destructive-refusal"
+import { addressErrorData, usePageAddressMessages } from "@/lib/admin/page-address-messages"
 import {
   usePageLifecycleDialogs,
   type LifecycleConfirm,
@@ -104,6 +106,7 @@ function ArchiveListContent() {
   const homeReasonId = useId()
   const siteConfig = useQuery(api.cms.settings.getSiteConfig)
   const homePageId = siteConfig?.homePageId
+  const addressMessages = usePageAddressMessages(siteConfig?.defaultLocale ?? "en")
   const authority = useQuery(api.cms.publication.getAdminAuthority)
   const restoreSnapshot = useMutation(api.cms.publication.restorePage)
   const trashSnapshot = useMutation(api.cms.publication.softDeletePage)
@@ -177,7 +180,12 @@ function ArchiveListContent() {
         await restoreOne(page)
         restored.push(page)
       } catch (error) {
-        toast.error(displayError(error, t("restoreFailed")))
+        // A refused address says which one, and who holds it.
+        const data = addressErrorData(error)
+        const reason = data?.kind && data.path
+          ? addressMessages.field(data as unknown as PageAddressCheck, page.pageType)
+          : null
+        toast.error(displayError(error, t("restoreFailed")), reason ? { description: reason } : undefined)
       }
     }
     markPending(ids, null)

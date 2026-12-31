@@ -3,14 +3,14 @@ import {
   isActiveContentType,
   type ContentType,
 } from "@/convex/lib/contentTypes"
-import type { BlockBodyDoc } from "@/convex/lib/pages/blockBodyContent"
+import { isRoutableContentType } from "@/convex/lib/contentTypes/routing"
 
 /**
  * Content types that reach the private live preview frame: every active
- * content type with a block body, derived from the content-type registry so
+ * content type with a block body or a public address, derived from the registry so
  * no second list can drift (owner, 2026-11-20: every content type has a live
- * preview). The enforcement test in `live-preview-page-type.test.ts` fails when
- * a registered type is refused or lacks a block-body renderer.
+ * preview). A type with neither has no page to show. The enforcement test in
+ * `live-preview-page-type.test.ts` fails when a registered type is refused.
  *
  * This module imports descriptors only, never the renderers, so the parent
  * editor bundle stays free of the child document's renderers. The client
@@ -25,17 +25,7 @@ export function supportsLivePreviewFrame(
     typeof pageType === "string" &&
     // Active implies registered: the active set is checked against the registry.
     isActiveContentType(pageType) &&
-    contentTypeDefs[pageType as ContentType].capabilities.blockBody === true
+    (contentTypeDefs[pageType as ContentType].capabilities.blockBody ||
+      isRoutableContentType(pageType))
   )
-}
-
-/**
- * Narrows a stored page row to the types that have a live preview frame. The
- * gate requires the block-body capability, so the row is a block-body arm.
- */
-export function isLivePreviewPage(page: {
-  pageType: string
-  content?: Record<string, unknown>
-}): page is BlockBodyDoc {
-  return supportsLivePreviewFrame(page.pageType)
 }

@@ -1,5 +1,6 @@
 import type { Block } from "@/convex/lib/blocks"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
+import type { ReactNode } from "react"
 import { useTranslations } from "next-intl"
 import type { Locale } from "@/lib/i18n/config"
 import { BlockBuilder } from "../../block-builder"
@@ -19,6 +20,8 @@ import type {
 import type { FieldGenerate, FieldTranslate } from "../../fields/field-editor"
 
 type BlocksPanelProps = {
+  /** A content type with fields only has a page to show and no blocks to edit. */
+  previewOnly?: boolean
   /** Unsaved input exists: a pane's local error says the changes are safe. */
   hasUnsaved?: boolean
   pageId?: string
@@ -64,6 +67,7 @@ type BlocksPanelProps = {
 }
 
 export function BlocksPanel({
+  previewOnly = false,
   hasUnsaved = false,
   pageId,
   pageType,
@@ -103,6 +107,39 @@ export function BlocksPanel({
   onSave,
 }: BlocksPanelProps) {
   const t = useTranslations("editor.blocksPanel")
+  const preview = (toolbarEnd?: ReactNode) => (
+    <PartErrorBoundary showChangesSafe={hasUnsaved}>
+      <aside className="min-w-0">
+        <PageLivePreview
+          pageId={pageId}
+          pageType={pageType}
+          languageVersion={languageVersion}
+          contentEpoch={contentEpoch}
+          draftRevision={draftRevision}
+          getDraftRevision={getDraftRevision}
+          catalogRevision={presentationCatalog?.revision}
+          inlineEditingBlocked={inlineEditingBlocked}
+          title={title}
+          blocks={blocks}
+          sharedFieldValues={sharedFieldValues}
+          localizedFieldValues={localizedFieldValues}
+          locale={currentLocale}
+          defaultLocale={defaultLocale}
+          selectedBlockId={selectedBlockId}
+          onSelectBlock={onPreviewSelectBlock}
+          onSelectBlockFallback={onPreviewSelectBlockFallback}
+          onSelectField={onPreviewSelectField}
+          onInlineEditCommit={onPreviewInlineEditCommit}
+          onActiveEditHandleChange={onPreviewActiveEditHandleChange}
+          onActiveEditChange={onPreviewActiveEditChange}
+          onActiveEditConflict={onPreviewActiveEditConflict}
+          onSave={onSave}
+          toolbarEnd={toolbarEnd}
+        />
+      </aside>
+    </PartErrorBoundary>
+  )
+  if (previewOnly) return preview()
   return (
     <div className="w-full space-y-4">
       {previewInlineRefusal && (
@@ -148,38 +185,7 @@ export function BlocksPanel({
             />
           </PartErrorBoundary>
         }
-        preview={(hidePreviewButton) => (
-          <PartErrorBoundary showChangesSafe={hasUnsaved}>
-            <aside className="min-w-0">
-              <PageLivePreview
-                pageId={pageId}
-                pageType={pageType}
-                languageVersion={languageVersion}
-                contentEpoch={contentEpoch}
-                draftRevision={draftRevision}
-                getDraftRevision={getDraftRevision}
-                catalogRevision={presentationCatalog?.revision}
-                inlineEditingBlocked={inlineEditingBlocked}
-                title={title}
-                blocks={blocks}
-                sharedFieldValues={sharedFieldValues}
-                localizedFieldValues={localizedFieldValues}
-                locale={currentLocale}
-                defaultLocale={defaultLocale}
-                selectedBlockId={selectedBlockId}
-                onSelectBlock={onPreviewSelectBlock}
-                onSelectBlockFallback={onPreviewSelectBlockFallback}
-                onSelectField={onPreviewSelectField}
-                onInlineEditCommit={onPreviewInlineEditCommit}
-                onActiveEditHandleChange={onPreviewActiveEditHandleChange}
-                onActiveEditChange={onPreviewActiveEditChange}
-                onActiveEditConflict={onPreviewActiveEditConflict}
-                onSave={onSave}
-                toolbarEnd={hidePreviewButton}
-              />
-            </aside>
-          </PartErrorBoundary>
-        )}
+        preview={preview}
       />
     </div>
   )

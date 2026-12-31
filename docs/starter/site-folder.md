@@ -19,6 +19,7 @@ When the folder is not there yet, `pnpm dev` makes it with copies that work. The
 | Buttons, cards and other small parts | `site/parts/ui/` |
 | Parts of your own | `site/parts/` |
 | A block | the [Block editor](#blocks-and-content-types), or `site/blocks/<type>/` |
+| The page of a post | `site/content-types/post/renderer.tsx` |
 | A content type | `site/content-types/<type>/` |
 | Your own data tables | `site/tables/<name>.ts`, see [Your own data](#your-own-data) |
 

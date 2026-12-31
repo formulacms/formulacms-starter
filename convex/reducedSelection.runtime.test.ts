@@ -19,11 +19,16 @@ const readJson = <T>(path: string): T =>
 // generated starter (package name `formulacms-starter`) holds the curated list.
 const isStarterPackage =
   readJson<{ name?: string }>("package.json").name === "formulacms-starter"
+// A site cloned from the starter keeps that name. After its first copies, its
+// content types are its own list, not the list of the release.
+const hasFirstCopies = existsSync(
+  join(starterRoot, "site/.formulacms/first-copies.json")
+)
 
 describe("generated starter — curated content-type selection", () => {
   generatedTest("surfaces exactly the curated content types", () => {
     const curated: readonly string[] = STARTER_CONTENT_TYPES
-    if (isStarterPackage) {
+    if (isStarterPackage && !hasFirstCopies) {
       expect(curated).toEqual(
         readJson<{ contentTypes: string[] }>("starter.selection.json")
           .contentTypes

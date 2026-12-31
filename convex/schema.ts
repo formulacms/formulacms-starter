@@ -765,6 +765,48 @@ export default defineSchema({
     id: v.string(), block: v.string(), path: v.string(), date: v.string(), done: v.boolean(),
   }),
 
+  // Tags of posts and of other entries. A post stores the id. `names` holds the
+  // name in each language; without one, `firstName` shows. A `hidden` tag chooses
+  // entries for a list like any other, but its name never leaves the server for
+  // a visitor.
+  cmsTags: defineTable({
+    firstName: v.string(),
+    names: v.record(v.string(), v.string()),
+    hidden: v.boolean(),
+    // The places that the owner gave to featured entries by dragging, one order
+    // for each content type and for all languages: the first id is place 1.
+    // Written only by `entryTags.setOrder`. An entry that is not public now, or
+    // lost the tag or Featured, keeps its place here and has no row in a list.
+    orders: v.array(v.object({ pageType: pageTypeValidator, version: v.number(), pageIds: v.array(v.id("pages")) })),
+    createdAt: v.number(),
+  }),
+
+  // Which entries stand in a list: for each published language one row without
+  // a tag, and one for each tag. Convex cannot index an array. Every setting of
+  // a list is one ordered read of one of the first two indexes. `by_pageId_and_locale`
+  // finds the old rows of one entry. Only `syncListRows` (convex/lib/publishing/
+  // listRows.ts) writes here, in the mutation that changes the published version.
+  cmsListRows: defineTable({
+    pageId: v.id("pages"),
+    pageType: pageTypeValidator,
+    locale: v.string(),
+    tagId: v.union(v.id("cmsTags"), v.null()),
+    featured: v.boolean(),
+    // The place of a featured entry in `cmsTags.orders`: minus the place (-1 is
+    // first), so a read from the end starts with it. Null, which comes after
+    // every number in such a read, means no place. Always null for an entry that
+    // is not featured, and in the row without a tag.
+    positionKey: v.union(v.number(), v.null()),
+    // Both are moments. The typed date, else the first publication; for the same
+    // typed minute the first publication in this language decides, which a later
+    // publication does not change.
+    date: v.number(),
+    firstPublished: v.number(),
+  })
+    .index("by_locale_and_pageType_and_tagId_and_date_and_firstPublished", ["locale", "pageType", "tagId", "date", "firstPublished"])
+    .index("by_locale_pageType_tagId_featured_position_date_firstPublished", ["locale", "pageType", "tagId", "featured", "positionKey", "date", "firstPublished"])
+    .index("by_pageId_and_locale", ["pageId", "locale"]),
+
   // Denormalized full-text search rows — one per (page, locale). Convex
   // search indexes read a single top-level string field, so the localized
   // titles + block text inside `pages.content` are flattened here by

@@ -517,6 +517,13 @@ export const updateSettings = mutation({
       ([locale, description]) =>
         (readSiteDescription(existing, locale) ?? "") !== description.trim()
     )
+    if (args.timezone !== undefined && args.timezone !== existing.timezone) {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.lib.publishing.listRowsBackfill.restartListRows,
+        {}
+      )
+    }
     if (routingChanged || publicChromeChanged || publicDescriptionChanged) {
       await ctx.scheduler.runAfter(
         0,

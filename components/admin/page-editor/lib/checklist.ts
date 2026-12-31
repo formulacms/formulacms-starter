@@ -9,7 +9,9 @@ import {
 import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
 import { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
 import { countPageHeadings } from "@/lib/blocks/count-page-h1"
-import { humanize } from "@/lib/humanize"
+import { missingFieldItem, type EntryFieldScope } from "@/convex/lib/publishing/entryFields"
+import { walkFieldMap } from "@/convex/lib/blocks/walk"
+import { humanize, humanizeFieldPath } from "@/lib/humanize"
 import { ConvexError } from "convex/values"
 import { parseFieldPath } from "./field-path"
 import type { PrePublishChecklist } from "./types"
@@ -75,6 +77,10 @@ const CHECKLIST_MESSAGE_KEYS = {
   placeholder_image: "placeholderImage",
   placeholder_icon: "placeholderIcon",
   optional_empty: "optionalEmpty",
+  list_without_posts: "listWithoutPosts",
+  list_not_fillable: "listNotFillable",
+  list_without_title: "listWithoutTitle",
+  list_place_empty: "listPlaceEmpty",
 } as const satisfies Record<KnownChecklistCode, ChecklistMessageKey>
 
 /** The missing text is a page name; other types miss a title. */
@@ -171,10 +177,12 @@ export function translateChecklistItem(
   if (item.code === "placeholder_image" || item.code === "placeholder_icon" || item.code === "missing_link_address") {
     const resolved = labels.block && params?.blockType ? labels.block(item) : undefined
     return t(key, {
-      label: resolved ?? (labels.field?.(params?.fieldName ?? item.field ?? "") ?? params?.fieldName ?? item.field ?? t("field")),
+      label: resolved ?? (isEntryFieldItem(item)
+        ? humanizeFieldPath(item.params!.fieldName!)
+        : labels.field?.(params?.fieldName ?? item.field ?? "") ?? params?.fieldName ?? item.field ?? t("field")),
     })
   }
-  if (item.code === "optional_empty") {
+  if (item.code === "optional_empty" || item.code.startsWith("list_")) {
     // The resolved label is "Block › Field"; the sentence names the two apart.
     const field = labels.block?.(item)?.slice(`${blockType} › `.length)
     return t(key, { block: blockType, field: field ?? params?.fieldName ?? t("field") })
@@ -193,7 +201,9 @@ export function translateChecklistItem(
   const translatedField = rawField ? (labels.field?.(rawField) ?? rawField) : t("field")
   const field = imageField && params?.blockType && translatedField === rawField
     ? humanize(imageField.split(".").at(-1) ?? imageField)
-    : translatedField
+    : params?.contentType && rawField && translatedField === rawField
+      ? humanizeFieldPath(rawField)
+      : translatedField
   const context = params?.contentType
     ? contentType
     : params?.blockType
@@ -291,7 +301,8 @@ function blockGapFieldName(locale: string, block: Pick<BlockStructure, "type">, 
  * acknowledgement match: a grey placeholder image is the warning
  * `placeholder_image` (owner 2026-11-30) and an empty icon that shows a
  * placeholder the warning `placeholder_icon`, an empty optional field the
- * warning `optional_empty`; every other gap is the blocker
+ * warning `optional_empty`, what the cards of posts miss a `list_` warning;
+ * every other gap is the blocker
  * `missing_required_block_field`. Its codes are known, so the shown text
  * always comes from the dictionary (translateChecklistItem); the server's
  * English fallback `message` is left empty.
@@ -378,7 +389,7 @@ function checklistBlockFieldKind(item: PrePublishChecklistItem, locale: string):
 /** Whether `blockChecklistItems` owns (and so can recompute) a server item of `locale`. */
 function isBlockGapItem(item: PrePublishChecklistItem, locale: string): boolean {
   if (!item.locales?.includes(locale) || !item.field?.startsWith(`content.${locale}.blocks.`)) return false
-  if (item.code === "missing_required_block_field" || item.code === "placeholder_icon" || item.code === "optional_empty") return true
+  if (item.code === "missing_required_block_field" || (item.code !== "placeholder_image" && isWarningGap(item.code))) return true
   // A grey box inside rich text shares the code but is not a block gap: the
   // server keeps reporting it until Save.
   return item.code === "placeholder_image" && checklistBlockFieldKind(item, locale) === "image"
@@ -429,6 +440,45 @@ export function withCurrentBlockGaps(
   const blockers = replace(checklist.blockers, "blocker")
   const warnings = replace(checklist.warnings, "warning")
   return { ...checklist, canPublish: blockers.length === 0, blockers, warnings }
+}
+
+/** An item about a field of the content type itself, not of a block. */
+export function isEntryFieldItem(item: PrePublishChecklistItem): boolean {
+  return (item.code === "missing_required_field" || item.code === "placeholder_image") &&
+    !!item.params?.contentType && !!item.params.fieldName && !item.params.blockType && !item.params.variant
+}
+
+/**
+ * Readiness follows the unsaved fields of the content type: the server's items
+ * for `fields` are replaced by the server's own check on the words in the editor.
+ */
+export function withCurrentEntryFields(
+  checklist: PrePublishChecklist,
+  { contentType, scope, fields, values }: {
+    contentType: string
+    scope: EntryFieldScope
+    fields: Record<string, Primitive>
+    values: Record<string, unknown>
+  }
+): PrePublishChecklist {
+  const isOwn = (item: PrePublishChecklistItem) =>
+    isEntryFieldItem(item) &&
+    Object.hasOwn(fields, item.params!.fieldName!.split(/[.[]/)[0]) &&
+    (scope === "shared" ? !item.locales : item.locales?.includes(scope.locale) === true)
+  const current: PrePublishChecklistItem[] = []
+  walkFieldMap(fields, values, (leaf) => {
+    const item = missingFieldItem(leaf, { scope, contentType, severity: "blocker", typeLabel: contentType })
+    if (item) current.push(item)
+  })
+  // As the server orders them: before the blocks and the links to other pages.
+  const replace = (items: PrePublishChecklistItem[], severity: PrePublishChecklistItem["severity"]) => {
+    const others = items.filter((item) => !isOwn(item))
+    const next = others.findIndex((item) =>
+      item.params?.blockType || item.code === "broken_internal_link" || item.code === "archived_relation_target")
+    return others.toSpliced(next < 0 ? others.length : next, 0, ...current.filter((item) => item.severity === severity))
+  }
+  const blockers = replace(checklist.blockers, "blocker")
+  return { ...checklist, canPublish: blockers.length === 0, blockers, warnings: replace(checklist.warnings, "warning") }
 }
 
 /**

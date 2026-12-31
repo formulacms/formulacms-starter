@@ -11,13 +11,19 @@ export type PublicLocaleContentSelection<T> = {
  * deliberately retains the former default-locale fallback so editors can
  * inspect an incomplete locale in the surrounding public layout.
  */
-export function selectPublicLocaleContent<T>(
-  contentByLocale: Readonly<Partial<Record<string, T>>> | undefined,
+export function selectPublicLocaleContent<
+  ByLocale extends Readonly<Record<string, unknown>>,
+>(
+  contentByLocale: ByLocale | undefined,
   requestedLocale: string,
   defaultLocale: string,
   allowPreviewFallback: boolean
-): PublicLocaleContentSelection<T> | null {
-  const requestedContent = contentByLocale?.[requestedLocale]
+): PublicLocaleContentSelection<ByLocale[string]> | null {
+  // The content types differ in their fields: one name for "any of them".
+  const contents = contentByLocale as
+    | Record<string, ByLocale[string] | undefined>
+    | undefined
+  const requestedContent = contents?.[requestedLocale]
   if (requestedContent !== undefined) {
     return {
       content: requestedContent,
@@ -28,7 +34,7 @@ export function selectPublicLocaleContent<T>(
 
   if (!allowPreviewFallback) return null
 
-  const fallbackContent = contentByLocale?.[defaultLocale]
+  const fallbackContent = contents?.[defaultLocale]
   if (fallbackContent === undefined) return null
 
   return {

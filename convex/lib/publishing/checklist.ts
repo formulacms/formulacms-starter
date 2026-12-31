@@ -11,16 +11,18 @@ import { pageNameKind, readPageHeading, storedPageHeading } from "../contentType
 import { currentPage, hasBlockBody } from "../pages/blockBodyContent"
 import { type Block } from "../blocks"
 import { walkFieldMap, walkValue } from "../blocks/walk"
+import { formatDescriptorField, missingFieldItem } from "./entryFields"
+import { withoutHandRows, type ListSetting } from "../blocks/listSettings"
 import { visitPageLeaves } from "../mediaReferences"
+import { isTypeHiddenByTranslationSwitch } from "./translationSwitch"
 import { visitProseMirrorNodes } from "@/lib/blocks/links"
 import { richTextImageSources } from "../media/richTextImages"
 import { readBlockModuleAvailability } from "../modules/state"
 import {
-  isPrimitiveValueEmpty,
   isPlaceholderImage,
   type Primitive,
 } from "../blocks/primitives"
-import { blockFieldGaps, fieldPath, isOptionalField, isWarningGap, type WarningGapCode } from "../blocks/requiredFields"
+import { blockFieldGaps, fieldPath, isWarningGap, type WarningGapCode } from "../blocks/requiredFields"
 import {
   createPublicSnapshotProjectionReader,
   isPageHiddenInLocaleOrAncestry,
@@ -67,6 +69,12 @@ export const prePublishChecklistCodeValidator = v.union(
   v.literal("placeholder_image"),
   // An icon that shows a placeholder is not chosen yet: a warning only.
   v.literal("placeholder_icon"),
+  // A list that posts fill, all warnings: no post to show yet, a list that posts
+  // cannot fill, cards without a place for the title, a place that stays empty.
+  v.literal("list_without_posts"),
+  v.literal("list_not_fillable"),
+  v.literal("list_without_title"),
+  v.literal("list_place_empty"),
   // A field that the site owner marked as optional is empty: a warning only.
   v.literal("optional_empty")
 )
@@ -135,6 +143,10 @@ export type PrePublishChecklistItem = {
     | "placeholder_image"
     | "placeholder_icon"
     | "optional_empty"
+    | "list_without_posts"
+    | "list_not_fillable"
+    | "list_without_title"
+    | "list_place_empty"
   severity: "blocker" | "warning"
   message: string
   params?: PrePublishChecklistParams
@@ -207,20 +219,6 @@ const CORE_CHECKED_LOCALIZED_FIELDS: ReadonlySet<string> = new Set([
   "metaDescription",
 ])
 
-function formatDescriptorField(
-  fieldKey: string,
-  leafPath: string,
-  scope: "shared" | { locale: string }
-): string {
-  const absolute =
-    leafPath.length > 0
-      ? leafPath.startsWith("[")
-        ? `${fieldKey}${leafPath}`
-        : leafPath
-      : fieldKey
-  return scope === "shared" ? absolute : `content.${scope.locale}.${absolute}`
-}
-
 interface DescriptorRelationSpec {
   targetId: Id<"pages">
   allowedTypes: readonly string[]
@@ -263,43 +261,10 @@ function walkDescriptorFieldMapForChecklist(
     ) {
       return
     }
-    const required = !isOptionalField(leaf.def)
     const field = formatDescriptorField(leaf.fieldKey, leaf.path, opts.scope)
-
-    if (required && isPrimitiveValueEmpty(leaf.def, leaf.value)) {
-      // One placeholder meaning (as in blockFieldGaps): a required image that
-      // still holds the grey box warns, never blocks (owner 2026-11-30). A
-      // truly missing image (undefined or null) stays a required-field item.
-      if (
-        leaf.def.kind === "image" &&
-        leaf.value !== null &&
-        typeof leaf.value === "object" &&
-        isPlaceholderImage(leaf.value)
-      ) {
-        warnings.push({
-          code: "placeholder_image",
-          severity: "warning",
-          message: `${scopeLabel}${opts.typeLabel} still shows the grey placeholder image in ${leaf.path || leaf.fieldKey}.`,
-          params: {
-            contentType: opts.contentType,
-            fieldName: leaf.path || leaf.fieldKey,
-          },
-          field,
-          locales: opts.scope === "shared" ? undefined : [opts.scope.locale],
-        })
-        return
-      }
-      out.push({
-        code: "missing_required_field",
-        severity: opts.severity,
-        message: `${scopeLabel}${opts.typeLabel} is missing required ${leaf.path || leaf.fieldKey}.`,
-        params: {
-          contentType: opts.contentType,
-          fieldName: leaf.path || leaf.fieldKey,
-        },
-        field,
-        locales: opts.scope === "shared" ? undefined : [opts.scope.locale],
-      })
+    const missing = missingFieldItem(leaf, opts)
+    if (missing) {
+      ;(missing.severity === "warning" ? warnings : out).push(missing)
       return
     }
 
@@ -405,10 +370,20 @@ function blockFieldName(locale: string, block: Block, path: string): string {
   return field.slice(formatBlockField(locale, block, root).length).replace(/^\./, "") || root
 }
 
+const WARNING_TEXTS = {
+  placeholder_image: "still shows the grey placeholder image",
+  placeholder_icon: "has a missing icon",
+  optional_empty: "has an empty optional field",
+  list_without_posts: "has no post to show yet",
+  list_not_fillable: "has a list that posts cannot fill",
+  list_without_title: "has no place for the title of a post",
+  list_place_empty: "has a place that stays empty on the cards of posts",
+} as const satisfies Record<WarningGapCode | "list_without_posts", string>
+
 /** A required image or icon still showing its placeholder, or an empty optional
  * field: a warning, never a blocker. */
 function warningBlockField(
-  block: Block, locale: string, path: string, code: WarningGapCode = "placeholder_image"
+  block: Block, locale: string, path: string, code: keyof typeof WARNING_TEXTS = "placeholder_image"
 ): PrePublishChecklistItem {
   const { type: blockType, id: blockId } = readBlock(block)
   const fieldName = blockFieldName(locale, block, path)
@@ -416,11 +391,32 @@ function warningBlockField(
   return {
     code,
     severity: "warning",
-    message: `${locale.toUpperCase()} ${blockType} ${image ? "still shows the grey placeholder image" : code === "placeholder_icon" ? "has a missing icon" : "has an empty optional field"} in ${fieldName}.`,
+    message: `${locale.toUpperCase()} ${blockType} ${WARNING_TEXTS[code]} in ${fieldName}.`,
     params: { ...(image ? { variant: "image" as const } : {}), blockType, blockId, fieldName },
     field: formatBlockField(locale, block, path),
     locales: [locale],
   }
+}
+
+/** The page as visitors get it: nobody sees the rows by hand of a list that posts fill, so no check may read them. */
+function publicView(stored: Doc<"pages">) {
+  const page = currentPage(stored)
+  return hasBlockBody(page) && page.content ? { ...page, content: Object.fromEntries(Object.entries(page.content).map(([locale, content]) =>
+    [locale, content.blocks ? { ...content, blocks: content.blocks.map(withoutHandRows) } : content])) } : page
+}
+
+async function hasPosts(ctx: QueryCtx | MutationCtx, setting: ListSetting, locale: string): Promise<boolean> {
+  // As on the page: a type in one language keeps its rows in the others, and no visitor sees them.
+  if (isTypeHiddenByTranslationSwitch(await ctx.db.query("siteSettings").first(), setting.pageType, locale)) return false
+  if (setting.source === "picked") return setting.pageIds.length > 0
+  const { pageType, tagId = null, show } = setting
+  const row = await (show === "featuredOnly"
+    ? ctx.db.query("cmsListRows").withIndex("by_locale_pageType_tagId_featured_position_date_firstPublished", (q) =>
+        q.eq("locale", locale).eq("pageType", pageType as ContentType).eq("tagId", tagId).eq("featured", true))
+    : ctx.db.query("cmsListRows").withIndex("by_locale_and_pageType_and_tagId_and_date_and_firstPublished", (q) =>
+        q.eq("locale", locale).eq("pageType", pageType as ContentType).eq("tagId", tagId))
+  ).first()
+  return row !== null
 }
 
 function inspectBlockForChecklist(
@@ -684,7 +680,7 @@ export function buildPrePublishChecklist(
   cfg: ChecklistLocaleConfig,
   availability?: Readonly<Record<string, boolean>>
 ): PrePublishChecklist {
-  const page = currentPage(stored)
+  const page = publicView(stored)
   const blockers: PrePublishChecklistItem[] = []
   const warnings: PrePublishChecklistItem[] = []
   const defaultContent = page.content?.[cfg.defaultLocale]
@@ -867,7 +863,7 @@ export async function buildPrePublishChecklistWithReferences(
   cfg: ChecklistLocaleConfig,
   intent: PrePublishIntent = "edit"
 ): Promise<PrePublishChecklist> {
-  const page = currentPage(stored)
+  const page = publicView(stored)
   const checklist = buildPrePublishChecklist(
     stored,
     cfg,
@@ -958,6 +954,9 @@ export async function buildPrePublishChecklistWithReferences(
           checklist.warnings,
           referencedPageLocales
         )
+        for (const setting of readBlock(block).lists ?? [])
+          if (!(await hasPosts(ctx, setting, locale)))
+            checklist.warnings.push(warningBlockField(block, locale, setting.list, "list_without_posts"))
       }
     }
   }

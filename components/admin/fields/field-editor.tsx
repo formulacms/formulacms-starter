@@ -5,9 +5,10 @@ import { markStructuralListOperation } from "@/lib/editor-structure"
 
 import dynamic from "next/dynamic"
 import { useQuery } from "convex/react"
+import { useResilientQuery } from "@/components/admin/use-resilient-query"
 import { api } from "@/convex/_generated/api"
 import { isUploadedIconValue } from "@/convex/lib/blocks/primitives"
-import { useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react"
+import { createContext, use, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
 import {
@@ -28,7 +29,7 @@ import type {
   Block,
 } from "@/convex/lib/blocks"
 import { readBlockDefinition } from "@/convex/lib/blocks"
-import { isRequiredField } from "@/convex/lib/blocks/requiredFields"
+import { isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import type { RichTextProfile } from "@/convex/lib/richtext/profiles"
 import { buildFieldDoc } from "@/convex/lib/richtext/build"
 import {
@@ -42,6 +43,8 @@ import {
   type HeadingRole,
 } from "@/convex/lib/richtext/contracts"
 import { toFieldShape } from "@/convex/lib/richtext/shape"
+import { siteClock, siteDateMoment } from "@/lib/i18n/site-date"
+import { EntryTagsField } from "../entry-tags-field"
 import { ImageFieldEditor } from "./image-field-editor"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
 import { LinkPagePicker } from "./link-page-picker"
@@ -63,6 +66,7 @@ import { isSiteRelativeAddress } from "@/lib/blocks/links"
 import { fieldHasContent, inputClass } from "./field-utils"
 import { RequiredMark } from "./required-mark"
 import type { LeafEditorKind } from "./editable-kinds"
+import { ListFillContext } from "./list-fill-context"
 
 /**
  * Per-field AI translation (pull model). When the page has another locale with
@@ -179,6 +183,10 @@ function RichTextEditor(props: ComponentProps<RichTextEditorComponent>) {
   return <Editor {...props} />
 }
 
+/** The id of the line that `FieldsEditor` shows under a field (`fieldNote`).
+ *  A single control names it in its description, a field of parts on its group. */
+const FieldNoteId = createContext<string | undefined>(undefined)
+
 export function Field({
   label,
   action,
@@ -192,17 +200,18 @@ export function Field({
   fieldPath?: string
   /** The block definition requires this field: the label shows the mark. */
   required?: boolean
-  children: React.ReactNode | ((controlId: string) => React.ReactNode)
+  children: React.ReactNode | ((controlId: string, noteId?: string) => React.ReactNode)
 }) {
+  const noteId = use(FieldNoteId)
   const controlId = useId()
   const labelId = `${controlId}-label`
   return (
-    <div className="space-y-1.5" data-block-field-path={fieldPath} role="group" aria-labelledby={labelId}>
+    <div className="space-y-1.5" data-block-field-path={fieldPath} role="group" aria-labelledby={labelId} aria-describedby={typeof children === "function" ? undefined : noteId}>
       <div className="flex min-h-5 items-center justify-between gap-2">
         <label id={labelId} htmlFor={typeof children === "function" ? controlId : undefined} className="block text-sm font-medium">{label}{required && <RequiredMark />}</label>
         {action}
       </div>
-      {typeof children === "function" ? children(controlId) : children}
+      {typeof children === "function" ? children(controlId, noteId) : children}
     </div>
   )
 }
@@ -614,9 +623,10 @@ function humanize(s: string): string {
     .trim()
 }
 
-/** A block field the block definition requires; other fields are never marked. */
-function isRequiredBlockField(blockType: string | undefined, path: string) {
-  const def = blockType ? readBlockDefinition(blockType) : undefined
+/** The block definition says which fields it requires. Without a block, the field belongs to a content type and `field` says it. */
+function isRequiredBlockField(blockType: string | undefined, path: string, field: Primitive) {
+  if (!blockType) return !isOptionalField(field) && field.kind !== "boolean" && field.kind !== "select"
+  const def = readBlockDefinition(blockType)
   return def ? isRequiredField(def, path) : false
 }
 
@@ -699,10 +709,11 @@ function TextWidget({
         />
       }
     >
-      {(controlId) => (<>
+      {(controlId, noteId) => (<>
       {cfg.multiline || transitionMultiline ? (
         <textarea
           id={controlId}
+          aria-describedby={noteId}
           value={str}
           onChange={(e) => set(e.target.value)}
           rows={3}
@@ -715,6 +726,7 @@ function TextWidget({
       ) : (
         <input
           id={controlId}
+          aria-describedby={noteId}
           type="text"
           value={str}
           onChange={(e) => set(e.target.value)}
@@ -798,9 +810,10 @@ function RichTextWidget({
         />
       }
     >
-      {(controlId) => (<>
+      {(controlId, noteId) => (<>
       <RichTextEditor
         id={controlId}
+        describedBy={noteId}
         value={currentValue}
         onChange={onChange}
         profile={profile}
@@ -828,9 +841,10 @@ function SelectWidget({ label, fieldPath, required, def, value, onChange }: Widg
   const val = (value as string) ?? cfg.default
   return (
     <Field label={label} fieldPath={fieldPath} required={required}>
-      {(controlId) => (<>
+      {(controlId, noteId) => (<>
       <select
         id={controlId}
+        aria-describedby={noteId}
         value={val}
         onChange={(e) => onChange(e.target.value)}
         className={inputClass}
@@ -1005,9 +1019,10 @@ function NumberWidget({
   const [editing, setEditing] = useState<string | null>(null)
   return (
     <Field label={label} fieldPath={fieldPath} required={required}>
-      {(controlId) => (<>
+      {(controlId, noteId) => (<>
       <input
         id={controlId}
+        aria-describedby={noteId}
         type="number"
         min={cfg.min}
         max={cfg.max}
@@ -1036,6 +1051,13 @@ function NumberWidget({
   )
 }
 
+/** A field of parts without a group of its own becomes one when it has a line. */
+function groupWithNote(label: string, noteId: string | undefined) {
+  return noteId
+    ? { role: "group", "aria-label": label, "aria-describedby": noteId }
+    : undefined
+}
+
 function ImageWidget({
   label,
   fieldPath,
@@ -1045,8 +1067,9 @@ function ImageWidget({
   optional,
   onChange,
 }: WidgetProps) {
+  const noteId = use(FieldNoteId)
   return (
-    <div data-block-field-path={fieldPath}>
+    <div data-block-field-path={fieldPath} {...groupWithNote(label, noteId)}>
       <ImageFieldEditor
         label={label}
         required={required}
@@ -1092,10 +1115,11 @@ function LinkWidget({
 
   return (
     <Field label={label} fieldPath={fieldPath} required={required}>
-      {(controlId) => (<>
+      {(controlId, noteId) => (<>
       <div className="space-y-2">
         <select
         id={controlId}
+          aria-describedby={noteId}
           value={link.type}
           onChange={(event) =>
             patch({ type: event.target.value as CMSLinkField["type"] })
@@ -1114,6 +1138,7 @@ function LinkWidget({
             value={link.pageId}
             onChange={(pageId) => patch({ pageId })}
             locale={locale}
+            describedBy={noteId}
           />
         )}
 
@@ -1126,7 +1151,7 @@ function LinkWidget({
             onChange={(event) => patch({ url: event.target.value })}
             placeholder={t("link.externalPlaceholder")}
             aria-label={t("link.externalLabel", { label })}
-            aria-describedby={showSiteAddressHint ? siteAddressHintId : undefined}
+            aria-describedby={[showSiteAddressHint && siteAddressHintId, noteId].filter(Boolean).join(" ") || undefined}
             className={inputClass}
           />
         )}
@@ -1144,6 +1169,7 @@ function LinkWidget({
           <input
             type="text"
             data-field-focus=""
+            aria-describedby={noteId}
             value={link.anchor ?? ""}
             onChange={(event) => patch({ anchor: event.target.value })}
             placeholder={t("link.anchorPlaceholder")}
@@ -1188,16 +1214,6 @@ function LinkWidget({
   )
 }
 
-/** A stored moment on the clock of this browser, which also reads what the person types.
- *  Not the zone of next-intl: that one falls back to the server's when its lookup is slow,
- *  and a change of the day would then write another time. A value without a zone is shown as written. */
-function localDateTime(stored: string): string {
-  const at = new Date(/(?:Z|[+-]\d\d:?\d\d)$/i.test(stored) ? stored : NaN)
-  if (Number.isNaN(at.getTime())) return stored.slice(0, 16)
-  const two = (part: number) => String(part).padStart(2, "0")
-  return `${String(at.getFullYear()).padStart(4, "0")}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`
-}
-
 function DateWidget({
   label,
   fieldPath,
@@ -1209,13 +1225,19 @@ function DateWidget({
 }: WidgetProps) {
   const isDateTime = def.kind === "datetime"
   const str = typeof value === "string" ? value : ""
-  const inputValue = isDateTime ? localDateTime(str) : str
+  // The clock of the site, as visitors read the date. Not the zone of next-intl, which
+  // falls back to that of the server when its lookup is slow: a change of the day would
+  // then write another time. The field is closed until the zone is known.
+  const { data: site } = useResilientQuery(api.cms.settings.getSiteConfig, isDateTime ? {} : "skip")
+  const inputValue = !isDateTime ? str : site ? siteClock(str, site.timezone) : ""
   return (
     <Field label={label} fieldPath={fieldPath} required={required}>
-      {(controlId) => (<>
+      {(controlId, noteId) => (<>
       <input
         id={controlId}
+        aria-describedby={noteId}
         type={isDateTime ? "datetime-local" : "date"}
+        disabled={isDateTime && !site}
         value={inputValue}
         onChange={(event) => {
           const next = event.target.value
@@ -1223,9 +1245,10 @@ function DateWidget({
             onChange(optional ? undefined : "")
             return
           }
+          if (!isDateTime) return onChange(next)
+          const moment = siteDateMoment(next, site?.timezone)
           // A year of five digits cannot be read: the last good value stays.
-          if (isDateTime && Number.isNaN(Date.parse(next))) return
-          onChange(isDateTime ? new Date(next).toISOString() : next)
+          if (moment !== undefined) onChange(new Date(moment).toISOString())
         }}
         placeholder={(def.config as { placeholder?: string }).placeholder}
         aria-label={label}
@@ -1595,6 +1618,22 @@ function RelationWidget({
   )
 }
 
+function TagsWidget({ label, fieldPath, required, value, optional, onChange, locale }: WidgetProps) {
+  return (
+    <Field label={label} fieldPath={fieldPath} required={required}>
+      {(controlId, noteId) => (
+        <EntryTagsField
+          id={controlId}
+          describedBy={noteId}
+          value={Array.isArray(value) ? value : []}
+          locale={locale}
+          onChange={(next) => onChange(next.length === 0 && optional ? undefined : next)}
+        />
+      )}
+    </Field>
+  )
+}
+
 /**
  * The field-editor registry, keyed by primitive `kind`. `satisfies
  * Record<LeafEditorKind, …>` makes this the editor-side source of truth: a leaf
@@ -1617,6 +1656,7 @@ const EDITOR_REGISTRY = {
   geopoint: GeopointWidget,
   embed: EmbedWidget,
   table: TableWidget,
+  tags: TagsWidget,
 } satisfies Record<LeafEditorKind, (props: WidgetProps) => React.ReactNode>
 
 function FieldEditor({
@@ -1720,7 +1760,7 @@ function FieldEditor({
       def={metadata.def}
       value={value}
       optional={def.validator.isOptional === "optional"}
-      required={isRequiredBlockField(blockType, fieldPath)}
+      required={isRequiredBlockField(blockType, fieldPath, def)}
       onChange={onChange}
       locale={locale}
       sourceValue={typeof sourceValue === "string" ? sourceValue : undefined}
@@ -1752,6 +1792,7 @@ export function FieldsEditor({
   translate,
   generate,
   blockType,
+  fieldNote,
   dir = "ltr",
 }: {
   fields: Record<string, Primitive>
@@ -1765,28 +1806,42 @@ export function FieldsEditor({
   translate?: FieldTranslate
   generate?: FieldGenerate
   blockType?: string
+  /** One short line under each field, which its control also describes. */
+  fieldNote?: (def: Primitive) => string
   /** Reading direction of the values (not the admin chrome). Default `"ltr"`. */
   dir?: "ltr" | "rtl"
 }) {
   const obj = (value ?? {}) as Record<string, unknown>
+  const id = useId()
   return (
     <div className="space-y-4" dir={dir}>
       {Object.entries(fields).map(([key, fieldDef]) => {
         const src = sourceValues?.[key]
+        const noteId = fieldNote && `${id}-${key}-note`
+        const field = (
+          <FieldNoteId key={key} value={noteId}>
+            <FieldEditor
+              name={key}
+              fieldPath={`${basePath}.${key}`}
+              def={fieldDef}
+              value={obj[key]}
+              onChange={(v) => onChange({ ...obj, [key]: v })}
+              locale={locale}
+              sourceValue={src}
+              translate={translate}
+              generate={generate}
+              blockType={blockType}
+            />
+          </FieldNoteId>
+        )
+        if (!fieldNote) return field
         return (
-          <FieldEditor
-            key={key}
-            name={key}
-            fieldPath={`${basePath}.${key}`}
-            def={fieldDef}
-            value={obj[key]}
-            onChange={(v) => onChange({ ...obj, [key]: v })}
-            locale={locale}
-            sourceValue={src}
-            translate={translate}
-            generate={generate}
-            blockType={blockType}
-          />
+          <div key={key} className="space-y-1">
+            {field}
+            <p id={noteId} className="text-xs text-muted-foreground">
+              {fieldNote(fieldDef)}
+            </p>
+          </div>
         )
       })}
     </div>
@@ -1860,6 +1915,10 @@ export function ListItemsEditor({
   blockType?: string
 }) {
   const t = useTranslations("editor.fields")
+  const noteId = use(FieldNoteId)
+  const fill = use(ListFillContext)
+  // While a content type fills the list, the rows by hand are kept and not shown.
+  const byHand = !fill?.filled(basePath)
   const cfg = def.config as { item: Primitive; max?: number }
   const itemDef = cfg.item
   const items = Array.isArray(value) ? value : EMPTY_LIST_ITEMS
@@ -1933,17 +1992,23 @@ export function ListItemsEditor({
   }
 
   if (isButtonDefinition(def)) {
-    return <ButtonsEditor value={items as ButtonField[]} onChange={onChange} basePath={basePath} locale={locale} blockType={blockType} max={cfg.max} />
+    const buttons = <ButtonsEditor value={items as ButtonField[]} onChange={onChange} basePath={basePath} locale={locale} blockType={blockType} max={cfg.max} />
+    if (!noteId) return buttons
+    return (
+      <div {...groupWithNote(label, noteId)}>
+        <FieldNoteId value={undefined}>{buttons}</FieldNoteId>
+      </div>
+    )
   }
 
   return (
-    <div className="space-y-2" data-block-field-path={basePath}>
+    <div className="space-y-2" data-block-field-path={basePath} {...groupWithNote(label, noteId)}>
       <div className="flex items-center justify-between">
         <label className="block text-sm font-medium">
           {label}
-          {isRequiredBlockField(blockType, basePath) && <RequiredMark />}
+          {isRequiredBlockField(blockType, basePath, def) && <RequiredMark />}
         </label>
-        <button
+        {byHand && <button
           type="button"
           onClick={addItem}
           disabled={!canAdd}
@@ -1951,15 +2016,16 @@ export function ListItemsEditor({
         >
           <Plus className="size-3.5" />
           {t("list.add")}
-        </button>
+        </button>}
       </div>
+      {fill?.choice(basePath, items.length)}
 
-      {items.length === 0 && (
+      {byHand && items.length === 0 && (
         <p className="text-xs text-muted-foreground">{t("list.empty")}</p>
       )}
 
       <div ref={listRef} className="space-y-2">
-        {items.map((item, index) => (
+        {byHand && items.map((item, index) => (
           <div
             key={keys[index]}
             {...dragHandlers(index)}
@@ -2011,22 +2077,24 @@ export function ListItemsEditor({
                 blockType={blockType}
               />
             ) : (
-              <FieldEditor
-                name={`${label} ${index + 1}`}
-                fieldPath={`${basePath}.${index}`}
-                def={itemDef}
-                value={item}
-                onChange={(next) => updateItem(index, next)}
-                locale={locale}
-                sourceValue={
-                  typeof sourceItems[index] === "string"
-                    ? sourceItems[index]
-                    : undefined
-                }
-                translate={translate}
-                generate={generate}
-                blockType={blockType}
-              />
+              <FieldNoteId value={undefined}>
+                <FieldEditor
+                  name={`${label} ${index + 1}`}
+                  fieldPath={`${basePath}.${index}`}
+                  def={itemDef}
+                  value={item}
+                  onChange={(next) => updateItem(index, next)}
+                  locale={locale}
+                  sourceValue={
+                    typeof sourceItems[index] === "string"
+                      ? sourceItems[index]
+                      : undefined
+                  }
+                  translate={translate}
+                  generate={generate}
+                  blockType={blockType}
+                />
+              </FieldNoteId>
             )}
           </div>
         ))}

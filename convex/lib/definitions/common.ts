@@ -13,6 +13,7 @@ export type DefinitionRule =
   | "relation-target"
   | "validator-parity"
   | "duplicate-path-prefix"
+  | "reserved-path-prefix"
   | "active-type"
   | "duplicate-shared-fields"
   | "duplicate-needs-routing"
@@ -22,6 +23,9 @@ export type DefinitionRule =
   | "coverage-path"
   | "shown-with"
   | "localized-sample"
+
+/** First URL segments that belong to the app itself, never to a page. */
+export const SYSTEM_FIRST_SEGMENTS = ["admin", "setup", "sign-in", "api"] as const
 
 export type DefinitionProblem = {
   kind: "content type" | "block"

@@ -28,6 +28,7 @@ import { RichTextHistoryGuard } from "./rich-text-editor"
 import { supportsLivePreviewFrame } from "./live-preview-page-type"
 import {
   REGISTERED_CONTENT_TYPES,
+  contentTypeDefs,
   isActiveContentType,
 } from "@/convex/lib/contentTypes"
 import type {
@@ -185,7 +186,9 @@ beforeEach(() => {
         ? { page: { pageType: "page" } }
         : name === "cms/settings:getSiteConfig"
           ? configResult
-          : {}
+          : name === "cms/pages:getFirstPublishedAt"
+            ? null
+            : {}
     if (value instanceof Error) throw value
     return value
   })
@@ -797,8 +800,24 @@ describe("query safety", () => {
     expect(activeQueryArgs()).toEqual([
       ["cms/pages:getForEdit", { id: "page" }],
       ["cms/settings:getSiteConfig", {}],
+      ["cms/pages:getFirstPublishedAt", { id: "page", locale: "en" }],
     ])
     expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
+  })
+  // An editor opens a published entry with an empty Date: the article must not
+  // stand there first and move down when its date arrives.
+  it("shows the frame only when the publication date has its answer", blockProfile([]), () => {
+    const dateArgs = { id: "page", locale: "en" }
+    setQuery("cms/pages:getFirstPublishedAt", dateArgs, undefined)
+    const view = setup()
+    expect(view.callbacks.context).toHaveBeenLastCalledWith(false)
+    expect(view.callbacks.unavailable).not.toHaveBeenCalled()
+    // Never published is an answer too.
+    for (const answer of [null, Date.parse("2026-12-28T10:00:00Z")]) {
+      setQuery("cms/pages:getFirstPublishedAt", dateArgs, answer)
+      view.rerender(<LivePreviewFrameRuntime {...view.props} />)
+      expect(view.callbacks.context).toHaveBeenLastCalledWith(true)
+    }
   })
   it("retains the draft and bridge when authenticated access is lost", blockProfile([]), () => {
     const view = setup()
@@ -939,6 +958,7 @@ describe("query safety", () => {
     expect(distinctActiveQueryArgs()).toEqual([
       ["cms/pages:getForEdit", { id: "page" }],
       ["cms/settings:getSiteConfig", {}],
+      ["cms/pages:getFirstPublishedAt", { id: "page", locale: "en" }],
     ])
     expect(title).toHaveAttribute("data-paths", "{}")
     expect(title).toHaveAttribute("data-relations", "{}")
@@ -1086,13 +1106,16 @@ describe("query safety", () => {
     expect(activeQueryArgs()).toEqual([
       ["cms/pages:getForEdit", { id: "page" }],
       ["cms/settings:getSiteConfig", {}],
+      ["cms/pages:getFirstPublishedAt", { id: "page", locale: "en" }],
     ])
   })
 })
 
 it.each(REGISTERED_CONTENT_TYPES.filter(supportsLivePreviewFrame))(
-  "gives the previewed type %s a block-body renderer",
+  "gives the previewed type %s the renderer of its kind",
   (type) => {
-    expect(getContentTypeRenderer(type).kind).toBe("blockBody")
+    expect(getContentTypeRenderer(type).kind).toBe(
+      contentTypeDefs[type].capabilities.blockBody ? "blockBody" : "pureForm"
+    )
   }
 )

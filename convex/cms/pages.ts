@@ -1,3 +1,4 @@
+import { withoutHiddenTags } from "../lib/contentTypes/hiddenTags"
 import { currentContent, savedBlocks } from "../lib/blocks/current"
 import { publicMediaUrl } from "../lib/mediaReferences"
 import { namedFields } from "../lib/namedFields"
@@ -65,6 +66,7 @@ import {
   readPublicationAuthority,
   readPublicSnapshotLocaleAlternates,
   requireSnapshotAuthority,
+  readFirstPublishedAt,
 } from "../lib/publishing/snapshots"
 import { isHiddenByTranslationSwitch } from "../lib/publishing/translationSwitch"
 import { assertPublicLanguageVersion } from "../lib/language/state"
@@ -319,10 +321,11 @@ async function snapshotPagePickerRow(
   if (selected && selected.state === "draft" && path !== "/") {
     if (
       !row.parentId ||
-      pathPrefixForContentType(row.pageType) !== ""
+      pathPrefixForContentType(row.pageType, selected.locale) !== ""
     ) {
       path = buildLocaleRelativePath({
         pageType: row.pageType,
+        locale: selected.locale,
         slug: selected.slug!,
       })
     } else {
@@ -340,6 +343,7 @@ async function snapshotPagePickerRow(
       ) {
         path = buildLocaleRelativePath({
           pageType: row.pageType,
+          locale: selected.locale,
           slug: selected.slug!,
           ancestry: parent.currentPath,
         })
@@ -504,7 +508,7 @@ async function resolveHomePageIdForLocale(
   return null
 }
 
-async function getLocaleConfig(
+export async function getLocaleConfig(
   ctx: QueryCtx | MutationCtx
 ): Promise<LocaleConfig> {
   const settings = await ctx.db.query("siteSettings").first()
@@ -558,6 +562,7 @@ function localizedUrlsForPage(
       ""
     const body = buildLocaleRelativePath({
       pageType: page.pageType,
+      locale,
       slug,
       ancestry,
     })
@@ -575,7 +580,7 @@ function snapshotPublicPage(value: unknown): PublicPage | null {
   return page._id && page.pageType && page.content ? (page as PublicPage) : null
 }
 
-function prefixedSnapshotPath(
+export function prefixedSnapshotPath(
   path: string | null,
   locale: string,
   defaultLocale: string
@@ -756,17 +761,10 @@ export const getPublicPageById = query({
           types: projection.unknownBlockTypes,
         })
       if (!projection) return null
-      // Each publication keeps its row until the page is deleted for good: the oldest one is the first.
-      const first = await ctx.db
-        .query("pagePublishedSnapshots")
-        .withIndex("by_pageId_and_locale_and_generation", (q) =>
-          q.eq("pageId", id).eq("locale", locale)
-        )
-        .first()
-      return {
-        ...projection.publicPage,
-        publishedAt: first?.publishedAt ?? projection.publicPage.publishedAt,
-      }
+      const publishedAt =
+        (await readFirstPublishedAt(ctx, id, locale)) ??
+        projection.publicPage.publishedAt
+      return withoutHiddenTags(ctx, { ...projection.publicPage, publishedAt }, locale)
     }
     if (authority === "invalid") return null
     const page = await ctx.db.get("pages", id)
@@ -774,7 +772,22 @@ export const getPublicPageById = query({
     const cfg = await getLocaleConfig(ctx)
     if (!cfg.enabledLocales.includes(locale)) return null
     if (!isRoutableContentType(page.pageType)) return null
-    return projectPublicPage(page, locale)
+    const publicPage = projectPublicPage(page, locale)
+    return publicPage && withoutHiddenTags(ctx, publicPage, locale)
+  },
+})
+
+/**
+ * The date that visitors see in one language on an entry without a date of its
+ * own, for the previews in the admin. `publishedAt` of the editor queries is
+ * another value: the latest publication in any language.
+ */
+export const getFirstPublishedAt = query({
+  args: { id: v.id("pages"), locale: v.string() },
+  returns: v.union(v.number(), v.null()),
+  handler: async (ctx, { id, locale }) => {
+    await requireOperationAccess(ctx)
+    return (await readFirstPublishedAt(ctx, id, locale)) ?? null
   },
 })
 
@@ -1409,6 +1422,7 @@ async function joinedSnapshotAdminRows(
           if (!parentId)
             path = buildLocaleRelativePath({
               pageType: page.pageType,
+              locale: entry.locale,
               slug: entry.adminSlug,
             })
           else {
@@ -1425,6 +1439,7 @@ async function joinedSnapshotAdminRows(
             ) {
               path = buildLocaleRelativePath({
                 pageType: page.pageType,
+                locale: entry.locale,
                 slug: entry.adminSlug,
                 ancestry: parent.currentPath,
               })
@@ -1504,9 +1519,10 @@ function joinedPickerRow(
   const selected = textLocales.find((entry) => entry.locale === pathLocale)
   let path = selected?.path
   if (selected && selected.state === "draft" && path !== "/") {
-    if (!row.parentId || pathPrefixForContentType(row.pageType) !== "") {
+    if (!row.parentId || pathPrefixForContentType(row.pageType, selected.locale) !== "") {
       path = buildLocaleRelativePath({
         pageType: row.pageType,
+        locale: selected.locale,
         slug: selected.slug!,
       })
     } else {
@@ -1521,6 +1537,7 @@ function joinedPickerRow(
       ) {
         path = buildLocaleRelativePath({
           pageType: row.pageType,
+          locale: selected.locale,
           slug: selected.slug!,
           ancestry: parent.currentPath,
         })
@@ -1663,6 +1680,7 @@ export const listSummaries = query({
       livePaths: {},
       path: page._id === cfg.homePageId ? "/" : buildLocaleRelativePath({
         pageType: page.pageType,
+        locale: cfg.defaultLocale,
         slug: page.localizedSlugs?.[cfg.defaultLocale] ?? page.slug,
         ancestry: page.localizedAncestryPaths?.[cfg.defaultLocale] ?? page.ancestryPath,
       }) ?? undefined,
@@ -1740,6 +1758,7 @@ export const listLinkablePages = query({
         ...(await enrichWithStagingOverlay(ctx, active)).map((page) => {
           const body = page._id === cfg.homePageId ? "/" : buildLocaleRelativePath({
             pageType: page.pageType,
+            locale: pathLocale,
             slug: page.localizedSlugs?.[pathLocale] ?? page.slug,
             ancestry: page.localizedAncestryPaths?.[pathLocale] ?? page.ancestryPath,
           })
@@ -1847,7 +1866,7 @@ const SITEMAP_MAX_ALTERNATES = SUPPORTED_LOCALES.length
  * heavier partition stops here and reports `read_budget` instead of hitting
  * the hard limit.
  */
-async function sitemapReadBudgetCrossed(ctx: QueryCtx): Promise<boolean> {
+export async function sitemapReadBudgetCrossed(ctx: QueryCtx): Promise<boolean> {
   const metrics = await ctx.meta.getTransactionMetrics()
   return (
     [metrics.documentsRead, metrics.bytesRead, metrics.databaseQueries] as const
@@ -2331,6 +2350,7 @@ export const getLocalizedPathsByIds = query({
         ""
       const body = buildLocaleRelativePath({
         pageType: page.pageType,
+        locale,
         slug,
         ancestry,
       })
@@ -2717,6 +2737,7 @@ export const getLocalizedBreadcrumb = query({
           ""
         const body = buildLocaleRelativePath({
           pageType: page.pageType,
+          locale,
           slug,
           ancestry,
         })
@@ -3532,7 +3553,7 @@ export const resolveLocalizedPathQuery = query({
     //   below, where `page` / `post` all share the `""`
     //   prefix and the doc's stored `pageType` decides the type (global slug
     //   uniqueness guarantees at most one match).
-    const routed = resolveContentTypeByPath(segments)
+    const routed = resolveContentTypeByPath(segments, requestedLocale)
     if (routed) {
       const targetType = routed.descriptor.type
       // Non-default locales may carry a per-locale slug — same rule as the

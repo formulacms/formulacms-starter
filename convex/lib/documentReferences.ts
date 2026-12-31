@@ -4,6 +4,7 @@ import { readBlock } from "@/convex/lib/blocks/identity"
 import type { MutationCtx } from "../_generated/server"
 import type { Doc, Id } from "../_generated/dataModel"
 import { type Primitive, type Block } from "./blocks"
+import { withoutHandRows } from "./blocks/listSettings"
 import { walkDef, walkFieldMap, walkValue } from "./blocks/walk"
 import { contentTypeDefs } from "./contentTypes"
 import { type DescriptorFieldMaps, visitPageLeaves } from "./mediaReferences"
@@ -39,10 +40,21 @@ export interface CollectedDocumentReference {
   source: DocumentReferenceSource
 }
 
+/** The page without the rows by hand of lists that posts fill: nobody sees their links and relations. */
+const shownPage = (page: Doc<"pages">): Doc<"pages"> => ({
+  ...page,
+  content: Object.fromEntries(
+    Object.entries(page.content ?? {}).map(([locale, content]) => [
+      locale,
+      "blocks" in content && content.blocks ? { ...content, blocks: content.blocks.map(withoutHandRows) } : content,
+    ])
+  ),
+} as Doc<"pages">)
+
 /** Publication-only link refs use the same source paths and scope as relations. */
 export function collectPublicationPageLinks(page: Doc<"pages">): CollectedDocumentReference[] {
   const refs: CollectedDocumentReference[] = []
-  visitPageLeaves(page, ({ leaf, path, locale, area }) => {
+  visitPageLeaves(shownPage(page), ({ leaf, path, locale, area }) => {
     const ids = new Set<string>()
     if (leaf.def.kind === "richText") {
       collectRichTextPageIds(leaf.value, ids)
@@ -168,7 +180,7 @@ export function collectDocumentReferences(
   // 3. Block content — mirrors mediaReferences.ts. Walks both `primary` and
   //    `items` primitive trees for `relation` leaves. Pure-form arms
   //    (`blockBody: false`) have no block canvas — skip the walk.
-  const current = currentPage(page)
+  const current = currentPage(shownPage(page))
   if (!hasBlockBody(current)) return refs
 
   for (const [locale, localeContent] of Object.entries(current.content ?? {})) {

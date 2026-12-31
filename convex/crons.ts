@@ -80,6 +80,16 @@ crons.hourly(
   {}
 )
 
+// Lists that posts fill: the rows of entries that were published before the site
+// had them. Starts the job when it has not started or has failed; one small
+// status read once done.
+crons.hourly(
+  "list rows of older entries",
+  { minuteUTC: 50 },
+  internal.lib.publishing.listRowsBackfill.startListRowsIfNeeded,
+  {}
+)
+
 // M05 C5a: the nightly sitemap partition check. It requests a first build
 // when the live language version has no ready or building manifest, rebuilds
 // a ready manifest whose partitions drifted or are oversized, and collects

@@ -8,6 +8,7 @@ import { pageDocValidator } from "../schema"
 import { requireOperationAccess } from "../lib/access/policy"
 import { namedFields } from "../lib/namedFields"
 import {
+  readFirstPublishedAt,
   readFrozenSnapshotProjection,
   readPublicationAuthority,
 } from "../lib/publishing/snapshots"
@@ -217,6 +218,9 @@ export const getPreviewPage = mutation({
             ? previewContent.cardExcerpt
             : undefined,
         slug: draft.slug,
+        ...(authority === "snapshot_active"
+          ? { publishedAt: await readFirstPublishedAt(ctx, pageId, renderLocale) }
+          : {}),
         content: { [renderLocale]: currentContent(draft.content) },
       } as CurrentPage,
       requestedLocale: locale,

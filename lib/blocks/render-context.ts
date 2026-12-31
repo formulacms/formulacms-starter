@@ -4,6 +4,7 @@ import { api } from "@/convex/_generated/api"
 import type { Block } from "@/convex/lib/blocks"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { collectRelationIds } from "@/convex/lib/blocks/resolve"
+import { collectTagIds } from "@/lib/content-types/tag-ids"
 import { cachedCmsRead, CMS_TAGS } from "@/lib/cms/cache"
 import { readInIdGroups } from "@/lib/cms/batched-read"
 import { collectPageIds, type BlockRenderContext } from "@/lib/blocks/links"
@@ -24,6 +25,8 @@ import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
  */
 export async function buildBlockRenderContext(opts: {
   blocks: Block[]
+  /** The entry of a content type with fields only: the links in its fields count too. */
+  entry?: { pageType: string; content?: Record<string, object | undefined> }
   renderLocale: string
   presentationLocale?: string
   defaultLocale: string
@@ -43,7 +46,7 @@ export async function buildBlockRenderContext(opts: {
 
   // Batch-resolve internal-link targets to full localized paths so the block
   // renderers emit canonical hrefs directly (no 308 hop).
-  const pageIds = collectPageIds(blocks)
+  const pageIds = collectPageIds([...blocks, opts.entry])
   const relationIds = collectRelationIds(blocks)
   const fetchPreviewQuery =
     isPreview && (pageIds.length > 0 || relationIds.length > 0)
@@ -109,8 +112,15 @@ export async function buildBlockRenderContext(opts: {
           )
       : {}
 
+  const tagIds = opts.entry ? collectTagIds(opts.entry.pageType, [opts.entry, opts.entry.content?.[renderLocale]]) : []
+  const readTagNames = () => fetchQuery(api.cms.entryTags.publicNames, { tagIds, locale: renderLocale })
+  const tagNames = tagIds.length === 0 ? undefined
+    : isPreview ? await readTagNames()
+    : await cachedCmsRead(readTagNames, ["cms-tag-names", renderLocale, ...tagIds], {} as Record<string, string>, [CMS_TAGS.pages])
+
   return {
     isPreview,
+    ...(tagNames ? { tagNames } : {}),
     ...(blocks.some((block) => readBlockDefinition(readBlock(block).type)?.requiresModule)
       ? { moduleAvailability: isPreview
         ? await fetchQuery(api.cms.modules.publicBlockAvailability, {})

@@ -364,8 +364,13 @@ function optionalItemWarnings(root: string, record: FirstCopyRecord): string[] {
       warnings.push(`${start} ${withoutOptionalFile(item)}`)
       continue
     }
-    const how = item.kind === "block" || item.kind === "content-type"
-      ? `use the admin delete for this ${item.kind === "block" ? "block" : "content type"}`
+    if (item.kind === "content-type") {
+      // The admin has no delete for a content type.
+      warnings.push(`${start} It stays removed. If you removed it on purpose, delete its entries in the admin, take it out of site/content-types.manifest.json and run \`pnpm content-types:sync\`. There is nothing else to do.`)
+      continue
+    }
+    const how = item.kind === "block"
+      ? "use the admin delete for this block"
       : `run \`pnpm site:remove ${item.name}\``
     warnings.push(
       `${start} It stays removed. If you removed it on purpose, ${how}, so that the record says so.`

@@ -416,6 +416,7 @@ const primitiveCases = [
   { name: "geopoint", def: primitives.geopoint(), empty: { lat: 0, lng: 0 }, filled: { lat: 1, lng: 1 }, content: false },
   // review1 case 2: schema-valid empty embed/table objects have no rendered content.
   { name: "embed", def: primitives.embed(), empty: { url: "" }, filled: { url: "https://example.test" }, content: true },
+  { name: "tags", def: primitives.tags(), empty: [], filled: ["tag-1"], content: true },
   { name: "table", def: primitives.table(), empty: { rows: [] }, filled: { rows: [["Cell"]] }, content: true },
 ]
 

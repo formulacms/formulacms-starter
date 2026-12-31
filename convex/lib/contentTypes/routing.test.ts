@@ -6,7 +6,6 @@ import {
   buildLocaleRelativePath,
   isRoutableContentType,
   pathPrefixForContentType,
-  reservedFirstSegments,
   resolveContentTypeByPath,
   routableContentTypes,
   seoTypesForContentType,
@@ -107,10 +106,27 @@ describe("routableContentTypes / isRoutableContentType / pathPrefixForContentTyp
   })
 
   test("pathPrefixForContentType returns null for non-routable, string for routable", () => {
-    expect(pathPrefixForContentType("page", defs)).toBe("")
-    expect(pathPrefixForContentType("person", defs)).toBe("people")
-    expect(pathPrefixForContentType("faq-item", defs)).toBeNull()
-    expect(pathPrefixForContentType("unknown", defs)).toBeNull()
+    expect(pathPrefixForContentType("page", "en", defs)).toBe("")
+    expect(pathPrefixForContentType("person", "en", defs)).toBe("people")
+    expect(pathPrefixForContentType("faq-item", "en", defs)).toBeNull()
+    expect(pathPrefixForContentType("unknown", "en", defs)).toBeNull()
+  })
+})
+
+describe("a word for one language", () => {
+  const words = {
+    ...defs,
+    person: { ...defs.person, routing: { pathPrefix: "people", pathPrefixByLocale: { fr: "gens" } } },
+  } as typeof defs
+
+  test("French has its own word; every other language, and every other type, uses the first word", () => {
+    const at = (pageType: string, locale: string) =>
+      buildLocaleRelativePath({ pageType, locale, slug: "jane", ancestry: "/team" }, words)
+    expect(["en", "fr", "es"].map((locale) => at("person", locale))).toEqual(["/people/jane", "/gens/jane", "/people/jane"])
+    expect(["en", "fr", "es"].map((locale) => at("page", locale))).toEqual(["/team/jane", "/team/jane", "/team/jane"])
+    expect(resolveContentTypeByPath(["gens", "jane"], "fr", words)?.descriptor.type).toBe("person")
+    expect(resolveContentTypeByPath(["gens", "jane"], "en", words)).toBeNull()
+    expect(resolveContentTypeByPath(["people", "jane"], "fr", words)).toBeNull()
   })
 })
 
@@ -118,25 +134,25 @@ describe("buildLocaleRelativePath", () => {
   test("empty prefix honors ancestry (today's page shape)", () => {
     expect(
       buildLocaleRelativePath(
-        { pageType: "page", slug: "leadership", ancestry: "/company" },
+        { pageType: "page", locale: "en", slug: "leadership", ancestry: "/company" },
         defs,
       ),
     ).toBe("/company/leadership")
     expect(
-      buildLocaleRelativePath({ pageType: "page", slug: "about" }, defs),
+      buildLocaleRelativePath({ pageType: "page", locale: "en", slug: "about" }, defs),
     ).toBe("/about")
   })
 
   test("the Home page's address \"/\" is no prefix: one slash, never two", () => {
     expect(
       buildLocaleRelativePath(
-        { pageType: "page", slug: "about", ancestry: "/" },
+        { pageType: "page", locale: "en", slug: "about", ancestry: "/" },
         defs,
       ),
     ).toBe("/about")
     expect(
       buildLocaleRelativePath(
-        { pageType: "page", slug: "team", ancestry: "/about" },
+        { pageType: "page", locale: "en", slug: "team", ancestry: "/about" },
         defs,
       ),
     ).toBe("/about/team")
@@ -147,59 +163,59 @@ describe("buildLocaleRelativePath", () => {
     // type opts OUT of parentId hierarchy. Any ancestry passed in is dropped.
     expect(
       buildLocaleRelativePath(
-        { pageType: "person", slug: "jane", ancestry: "/team" },
+        { pageType: "person", locale: "en", slug: "jane", ancestry: "/team" },
         defs,
       ),
     ).toBe("/people/jane")
     expect(
-      buildLocaleRelativePath({ pageType: "person", slug: "jane" }, defs),
+      buildLocaleRelativePath({ pageType: "person", locale: "en", slug: "jane" }, defs),
     ).toBe("/people/jane")
   })
 
   test("non-routable type returns null (caller skips URL emission)", () => {
     expect(
-      buildLocaleRelativePath({ pageType: "faq-item", slug: "shipping" }, defs),
+      buildLocaleRelativePath({ pageType: "faq-item", locale: "en", slug: "shipping" }, defs),
     ).toBeNull()
   })
 
   test("unknown type returns null (defensive against orphan descriptors)", () => {
     expect(
-      buildLocaleRelativePath({ pageType: "gone-type", slug: "x" }, defs),
+      buildLocaleRelativePath({ pageType: "gone-type", locale: "en", slug: "x" }, defs),
     ).toBeNull()
   })
 })
 
 describe("resolveContentTypeByPath", () => {
   test("non-empty prefix match returns the descriptor + slug", () => {
-    const routed = resolveContentTypeByPath(["people", "jane"], defs)
+    const routed = resolveContentTypeByPath(["people", "jane"], "en", defs)
     expect(routed?.descriptor.type).toBe("person")
     expect(routed?.slug).toBe("jane")
     expect(routed?.remainingSegments).toEqual(["jane"])
   })
 
   test("bare non-empty prefix (no slug) returns null — /people alone doesn't route", () => {
-    expect(resolveContentTypeByPath(["people"], defs)).toBeNull()
+    expect(resolveContentTypeByPath(["people"], "en", defs)).toBeNull()
   })
 
   test("flat mount: extra segments after prefix return null (no /people/foo/bar bleed)", () => {
     // The mount is flat: `/<prefix>/<slug>` — deeper URLs
     // must NOT resolve to the last segment as a slug (canonical guard would
     // otherwise 308-mask a malformed URL as a synonym for a real page).
-    expect(resolveContentTypeByPath(["people", "foo", "bar"], defs)).toBeNull()
+    expect(resolveContentTypeByPath(["people", "foo", "bar"], "en", defs)).toBeNull()
     expect(
-      resolveContentTypeByPath(["people", "team", "jane"], defs),
+      resolveContentTypeByPath(["people", "team", "jane"], "en", defs),
     ).toBeNull()
   })
 
   test("no non-empty prefix match returns null — caller falls through to root slug lookup", () => {
     // types with an empty prefix share `""`, so the URL alone cannot
     // identify the type — the caller's global slug lookup does.
-    expect(resolveContentTypeByPath(["about"], defs)).toBeNull()
-    expect(resolveContentTypeByPath(["company", "leadership"], defs)).toBeNull()
+    expect(resolveContentTypeByPath(["about"], "en", defs)).toBeNull()
+    expect(resolveContentTypeByPath(["company", "leadership"], "en", defs)).toBeNull()
   })
 
   test("empty segments returns null", () => {
-    expect(resolveContentTypeByPath([], defs)).toBeNull()
+    expect(resolveContentTypeByPath([], "en", defs)).toBeNull()
   })
 })
 
@@ -268,28 +284,5 @@ describe("withSlugFallback", () => {
     expect(withSlugFallback("Иван", "")).toBe("page-114d4170")
     expect(withSlugFallback("", "")).toBe("")
     expect(withSlugFallback("   ", "")).toBe("")
-  })
-})
-
-describe("reservedFirstSegments", () => {
-  test("today's registry reserves the app routes plus every registered type prefix", () => {
-    const prefixes = Object.values(contentTypeDefs)
-      .map((def) => ("routing" in def ? def.routing?.pathPrefix : undefined))
-      .filter((prefix): prefix is string => !!prefix)
-    expect([...reservedFirstSegments()].sort()).toEqual(
-      [...new Set(["admin", "api", "setup", "sign-in", ...prefixes])].sort()
-    )
-  })
-
-  test("a registered routable type reserves its prefix with no other edit", () => {
-    const reserved = reservedFirstSegments({
-      page: stubDescriptor({ type: "page", routing: { pathPrefix: "" } }),
-      faq: stubDescriptor({ type: "faq", routing: { pathPrefix: "faq" } }),
-      note: stubDescriptor({ type: "note" }),
-    })
-    expect(reserved).toContain("faq")
-    expect(reserved).toContain("admin")
-    expect(reserved).not.toContain("")
-    expect(reserved).not.toContain("note")
   })
 })

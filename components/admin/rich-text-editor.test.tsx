@@ -1887,3 +1887,33 @@ test.each([1, 4] as const)("a new title with start level %i opens at it", async 
   expect(editor.getAttributes("heading").level).toBe(level)
   expect(screen.getByRole("combobox", { name: "Paragraph style" })).toHaveTextContent(`H${level}`)
 })
+
+// The site owner fills a table at the end of a post and goes on writing below it.
+// Nothing is added before a letter is typed (TrailingNode would save an empty paragraph).
+test.each(["form", "preview"] as const)("%s: writing goes on below a table that is last in the text", async (place) => {
+  const cell = (text: string) => ({ type: "tableCell", content: [{ type: "paragraph", content: [{ type: "text", text }] }] })
+  const table = { type: "table", content: [["a", "b"], ["c", "d"]].map((row) => ({ type: "tableRow", content: row.map(cell) })) }
+  const value = JSON.stringify({ type: "doc", content: [table] })
+  const onChange = vi.fn()
+  const { container } = render(<ConfirmProvider>{place === "form"
+    ? <RichTextEditor value={value} onChange={onChange} profile="full" label="Text" />
+    : <PreviewInlineEditor value={value} contract="full" fieldPath="primary.content" label="Text" onChange={onChange}
+        onCancel={vi.fn()} onCommit={vi.fn()} onCompositionChange={vi.fn()} onFlushHandleChange={vi.fn()} />}</ConfirmProvider>)
+  const surface = await waitFor(() => container.querySelector<HTMLElement>("[contenteditable]")!)
+  const { editor } = surface as HTMLElement & { editor: Editor }
+  const write = (text: string) => act(() => editor.view.dispatch(editor.state.tr.insertText(text)))
+  const cursorIn = (text: string) => editor.state.doc.descendants((node, pos) => {
+    if (node.text === text) editor.commands.setTextSelection(pos)
+  })
+  const nodes = () => editor.state.doc.content.content.map((node) => `${node.type.name} ${node.textContent}`)
+  // "a" is not in the last row: the cursor stays in the table.
+  act(() => cursorIn("a"))
+  fireEvent.keyDown(surface, { key: "ArrowDown" })
+  expect(editor.state.selection.$head.depth).toBeGreaterThan(1)
+  act(() => cursorIn("d"))
+  fireEvent.keyDown(surface, { key: "ArrowDown" })
+  expect(onChange).not.toHaveBeenCalled()
+  expect(nodes()).toEqual(["table abcd"])
+  write("After")
+  expect(nodes()).toEqual(["table abcd", "paragraph After"])
+})

@@ -3,6 +3,7 @@ import { readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
 import { ConvexError, v } from "convex/values"
 import { contentTypeDefs } from "../contentTypes"
 import type { ContentTypeDescriptor } from "../contentTypes/types"
+import { assertTagCount } from "../contentTypes/hiddenTags"
 import { writePageHeading } from "../contentTypes/pageHeading"
 import { type Block, type Primitive } from "../blocks"
 import type { StoredBlock } from "../blocks/keptFields"
@@ -419,6 +420,7 @@ export function writeFieldMap(
   for (const [key, def] of Object.entries(fields))
     if (key in values)
       next[key] = writePrimitive(def, values[key], options, undefined, key)
+  assertTagCount(fields, next)
   return next
 }
 

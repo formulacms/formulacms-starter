@@ -8,6 +8,7 @@ import type { PreviewToolbarInfo } from "./rich-text-editor"
 import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFields"
 
 import { readBlockDefinition } from "@/convex/lib/blocks"
+import { isMadeRow } from "@/convex/lib/blocks/listSettings"
 import { isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import { isPrimitiveValueEmpty, isUploadedIconValue } from "@/convex/lib/blocks/primitives"
 import { readBlock } from "@/convex/lib/blocks/identity"
@@ -315,6 +316,8 @@ function collectPreviewTargets(
       const itemDef = def.config.item as Primitive
       const items = Array.isArray(value) ? value : []
       items.forEach((item, index) => {
+        // A row made from a post is no field of this page: its number would lead to a row by hand.
+        if (isMadeRow(item)) return
         collectPreviewTargets(
           itemDef,
           item,

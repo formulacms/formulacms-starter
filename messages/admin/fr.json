@@ -2552,7 +2552,6 @@
     "preview": {
       "untitled": "Sans titre",
       "notRoutable": "Ce type de contenu n’a pas d’URL publique ; aucun aperçu public n’est encore disponible.",
-      "formOnly": "Ce type de contenu utilise uniquement un formulaire, sans corps de blocs ; utilisez l’éditeur pour l’afficher et le modifier.",
       "noStagedContent": "Aucun contenu en préparation pour {locale}. Commencez à modifier cette langue pour l’afficher ici.",
       "noRenderer": "Ce type de contenu ne peut pas afficher de corps en blocs.",
       "fallbackContent": "Aucun contenu en {requestedLocale} — affichage de {defaultLocale}.",
@@ -2563,9 +2562,7 @@
       "showingLive": "Aucune modification en préparation — affichage de la version publique"
     },
     "contentFields": {
-      "localizedDescription": "Ces champs sont modifiés séparément pour chaque langue.",
-      "allLocales": "Toutes les langues",
-      "sharedDescription": "Ces champs s’appliquent à toutes les langues.",
+      "sameDateEverywhere": "Même date dans toutes les langues.",
       "addPlaceholder": "ajouter…"
     },
     "contentTypeAvailability": {
@@ -2863,6 +2860,10 @@
         "placeholderImage": "{label} : encore l’image grise provisoire.",
         "placeholderIcon": "{label} : icône manquante.",
         "optionalEmpty": "{block} : {field} est vide.",
+        "listWithoutPosts": "{block} : aucun article à afficher dans {field} pour le moment. Les visiteurs lisent « Aucun contenu pour le moment. »",
+        "listNotFillable": "{block} : les articles ne peuvent pas remplir {field}, car ses lignes contiennent des boutons ou une liste.",
+        "listWithoutTitle": "{block} : {field} n’a pas de place pour le titre d’un article.",
+        "listPlaceEmpty": "{block} : {field} reste vide sur les cartes des articles.",
         "missingLinkAddress": "{label} : adresse de lien manquante."
       },
       "goToField": "Aller au champ",
@@ -2955,7 +2956,51 @@
       "placeholder": "Ajouter une étiquette…",
       "remove": "Supprimer {tag}",
       "label": "Étiquettes",
-      "create": "Créer"
+      "create": "Créer",
+      "nameIn": "{tag} en {language}",
+      "hide": "Cacher aux visiteurs",
+      "hidden": "Caché aux visiteurs",
+      "one": "Utilisez une seule étiquette.",
+      "full": "{count} étiquettes au maximum",
+      "failed": "L’étiquette n’a pas pu être enregistrée. Réessayez."
+    },
+    "listChoice": {
+      "filledBy": "Rempli par",
+      "byHand": "À la main",
+      "reasons": {
+        "buttons": "Contient des boutons",
+        "list_inside": "Contient une liste",
+        "no_text": "Aucun texte pour un titre"
+      },
+      "tag": "Étiquette",
+      "all": "Toutes",
+      "show": "Afficher",
+      "newest": "Plus récents",
+      "featuredFirst": "À la une d’abord",
+      "featuredOnly": "À la une seulement",
+      "count": "Nombre",
+      "order": "Ordre",
+      "published": "Publié",
+      "unpublished": "Non publié",
+      "notTranslated": "Non traduit",
+      "moveUp": "Monter {title}",
+      "moveDown": "Descendre {title}",
+      "orderChanged": "L’ordre a changé. Réessayez.",
+      "orderFailed": "L’ordre n’a pas pu être enregistré. Réessayez.",
+      "content": "Contenu",
+      "choose": "Choisir…",
+      "systemIcon": "Choisissez une icône du système.",
+      "values": {
+        "title": "Titre",
+        "picture": "Image",
+        "date": "Date",
+        "shortText": "Texte court",
+        "firstTag": "Première étiquette",
+        "address": "Lien",
+        "fixed": "Texte fixe",
+        "fixedIcon": "Icône fixe",
+        "nothing": "Rien"
+      }
     },
     "livePreview": {
       "pageHeading": "Titre principal",
@@ -4079,6 +4124,10 @@
     "pageCopyTypeUnsupported": "Ce type de contenu ne peut pas être dupliqué. Créez plutôt une nouvelle entrée. (PAGE_COPY_TYPE_UNSUPPORTED)",
     "pageParentUnavailable": "La page parente n’est plus disponible. Restaurez-la ou déplacez la page source sous une page parente active avant de la dupliquer. (PAGE_PARENT_UNAVAILABLE)",
     "pageAddressLookupLimit": "Le site a trop de pages non publiées pour vérifier cette adresse. Publiez ou supprimez des brouillons, puis réessayez. (PAGE_ADDRESS_LOOKUP_LIMIT)",
+    "entryTagsTooMany": "Utilisez 10 étiquettes au maximum. Retirez-en une ou plusieurs, puis réessayez.",
+    "entryTagNameTooLong": "Une étiquette a 60 caractères au maximum. Raccourcissez-la, puis réessayez.",
+    "entryTagNameTaken": "Une autre étiquette porte ce nom. Utilisez-en un autre.",
+    "entryTagsLimit": "Le site a 500 étiquettes, le maximum possible. Utilisez l’une d’elles.",
     "slugTaken": "Cette adresse est déjà utilisée. Choisissez-en une autre.",
     "mediaFetchFailed": "Impossible de récupérer cette image. Vérifiez son URL.",
     "mediaNotImage": "Choisissez un fichier image ou une URL d’image.",

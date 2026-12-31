@@ -2,6 +2,7 @@ import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
 import { isBlockModuleAvailable, readBlock } from "@/convex/lib/blocks/identity"
 import { contentTypeDefs, type ContentType, type ContentTypeDescriptor } from "@/convex/lib/contentTypes"
 import { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
+import { withoutHandRows } from "@/convex/lib/blocks/listSettings"
 import { storedTitleLevel } from "@/convex/lib/richtext/shape"
 import { walkValue, type LeafVisit } from "@/convex/lib/blocks/walk"
 import { visitProseMirrorNodes } from "./links"
@@ -35,7 +36,7 @@ export function countPageHeadings({ blocks, pageHeading, pageType, availability 
     if (level === 1) count.h1++
   }
   for (const block of visibleOutlineBlocks(blocks)) {
-    const stored = readBlock(block)
+    const stored = withoutHandRows(readBlock(block))
     const definition = readBlockDefinition(stored.type)
     const descriptor = deriveOutlineDescriptor(definition)
     if (!definition || !descriptor) continue

@@ -34,6 +34,7 @@ export const LEAF_EDITOR_KINDS = [
   "geopoint",
   "embed",
   "table",
+  "tags",
 ] as const
 
 export type LeafEditorKind = (typeof LEAF_EDITOR_KINDS)[number]

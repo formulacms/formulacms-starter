@@ -128,6 +128,29 @@
 }
 /* rich-text-small-headings:end */
 
+/* rich-text-tables-code:start */
+/* The head row of a table stands in the tbody, and Typography gives space only
+ * to `thead th` and `tbody td`: a head cell takes the space of the cells below
+ * it. Code in a line shows no backticks. In dark, the code box stands on a
+ * surface of the site (Typography's half-black cannot be seen there).
+ * Source: node_modules/@tailwindcss/typography/src/styles.js, `tbody td`,
+ * `code::before`, `--tw-prose-invert-pre-bg`. */
+@layer utilities {
+  :where(.prose) :where(tbody th):not(:where(.not-prose, .not-prose *)) {
+    padding: 0.5714286em;
+    &:first-child { padding-inline-start: 0; }
+    &:last-child { padding-inline-end: 0; }
+  }
+  .prose :where(code):not(:where(.not-prose, .not-prose *))::before,
+  .prose :where(code):not(:where(.not-prose, .not-prose *))::after {
+    content: none;
+  }
+  .dark .prose {
+    --tw-prose-invert-pre-bg: var(--muted);
+  }
+}
+/* rich-text-tables-code:end */
+
 @theme inline {
   --font-heading: var(--font-inter);
   --font-public-heading: var(--public-heading-family);
@@ -755,6 +778,11 @@ body:has([data-development-badge]) [data-pinned-page-header] {
   white-space: pre-wrap;
 }
 /* admin-preview-editor-white-space:end */
+
+/* Unlayered, like TipTap's own black line: the cursor below a last table shows in dark too. */
+.ProseMirror .ProseMirror-gapcursor::after {
+  border-color: currentColor;
+}
 
 /* A part of this block failed: visitors see the page without the block. Outside the layers, so that it wins over the
  * styles of the block. */

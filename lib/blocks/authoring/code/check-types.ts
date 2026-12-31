@@ -27,6 +27,7 @@ export type ContentItem = {
   naturalWidth?: number; naturalHeight?: number                    // image: from a known placeholder address; apart from width and height
   look?: string                                                    // icon, drawing: short hash of its shapes; never the shapes
   linkForm?: "plain" | "in-sentence" | "card"                      // link: inside a text; around several contents or one picture
+  cover?: "around" | "stretched" | "title" | "empty"               // link: read as a transparent link, because no block can hold the pasted one; where that one stood
   sentence?: string                                                // link inside a text: id of that text. Places cannot tell it, the rows of a React list share them
   name?: string                                                    // link, button without words in sight: its aria-label or else its title; in a text, its hidden words
   unsure?: "role" | "drawing"

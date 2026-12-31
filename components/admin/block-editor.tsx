@@ -18,6 +18,7 @@ import {
   AlertTriangle,
 } from "lucide-react"
 import { type Block, type Primitive } from "@/convex/lib/blocks"
+import type { ListSetting } from "@/convex/lib/blocks/listSettings"
 import {
   GroupFields,
   ListItemsEditor,
@@ -25,6 +26,8 @@ import {
   type FieldGenerate,
 } from "./fields/field-editor"
 import { ButtonsEditor } from "./fields/buttons-editor"
+import { ListChoice } from "./fields/list-choice"
+import { ListFillContext } from "./fields/list-fill-context"
 import { useConfirm, usePrompt } from "@/components/providers/confirm-provider"
 import { mergeBlockText, blockHasContent } from "./block-editor-text"
 import { PageSaveRefusedError } from "@/components/admin/page-editor/lib/page-save-refused-error"
@@ -115,6 +118,12 @@ export function BlockEditor({
   const validButtonItems = validate(buttonItemsValidator, buttonItems)
   if (hasButtonItems && !validButtonItems)
     throw new Error("Invalid button items.")
+  const settings = readBlock(block).lists ?? []
+  function fillList(path: string, setting?: ListSetting) {
+    const { lists: _old, ...rest } = readBlock(block)
+    const lists = [...settings.filter(({ list }) => list !== path), ...(setting ? [setting] : [])]
+    onChange((lists.length > 0 ? { ...rest, lists } : rest) as Block)
+  }
   return (
     <div className="space-y-4">
       <BlockPresentationSelector
@@ -133,6 +142,22 @@ export function BlockEditor({
           primaryDef={def.primary}
         />
       )}
+      <ListFillContext
+        value={{
+          filled: (path) => settings.some(({ list }) => list === path),
+          choice: (path, rowCount) => (
+            <ListChoice
+              key={locale}
+              def={def}
+              path={path}
+              rowCount={rowCount}
+              setting={settings.find(({ list }) => list === path)}
+              onChange={(setting) => fillList(path, setting)}
+              locale={locale}
+            />
+          ),
+        }}
+      >
       <GroupFields
         def={def.primary}
         value={readBlock(block).primary}
@@ -177,6 +202,7 @@ export function BlockEditor({
           blockType={readBlock(block).type}
         />
       )}
+      </ListFillContext>
     </div>
   )
 }

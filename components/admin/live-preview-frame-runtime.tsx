@@ -17,12 +17,15 @@ import {
 import { api } from "@/convex/_generated/api"
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { PREVIEW_BUILD_ID } from "@/lib/preview-build-id"
-import type { Id } from "@/convex/_generated/dataModel"
-import type { BlockBodyDoc } from "@/convex/lib/pages/blockBodyContent"
+import type { Doc, Id } from "@/convex/_generated/dataModel"
 import type { Block } from "@/convex/lib/blocks"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import { collectRelationIds } from "@/convex/lib/blocks/resolve"
-import { getContentTypeRenderer } from "@/components/content-types"
+import {
+  getContentTypeRenderer,
+  type BlockBodyRendererProps,
+  type PureFormRendererProps,
+} from "@/components/content-types"
 import {
   PublicSiteShell,
   type PublicSiteShellProps,
@@ -35,6 +38,10 @@ import {
   collectImageStorageIds,
 } from "@/lib/blocks/media-urls"
 import { chunkIds, mergeGroupAnswers } from "@/lib/cms/batched-read"
+import { collectTagIds } from "@/lib/content-types/tag-ids"
+import { fillLists, listReads } from "@/lib/blocks/fill-lists"
+import type { ListPostsPage } from "@/convex/lib/blocks/listSettings"
+import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { useTranslations } from "next-intl"
 import { PageLivePreviewCanvas } from "./page-live-preview-canvas"
 import {
@@ -54,7 +61,7 @@ import { RichTextHistoryGuard } from "./rich-text-editor"
 
 type FrameProps = {
   identity: LiveFrameIdentity
-  page: BlockBodyDoc
+  page: Doc<"pages">
   config: {
     defaultLocale: string
     enabledLocales: string[]
@@ -85,7 +92,6 @@ function ConnectedLivePreviewFrame({
   const { sessionId, pageId, locale } = identity
   // One registry owns the renderer per content type; the frame never picks one.
   const renderer = getContentTypeRenderer(page.pageType)
-  const BlockBody = renderer.kind === "blockBody" ? renderer.Component : null
   const [input, setInput] = useState<LiveFrameInput | null>(null)
   const inputRef = useRef<LiveFrameInput | null>(null)
   const callbacks = useRef<LiveFrameCallbacks | null>(null)
@@ -253,7 +259,7 @@ function ConnectedLivePreviewFrame({
         onContext={(ready) => callbacks.current?.context(ready)}
         onUnavailable={() => callbacks.current?.unavailable()}
       >
-        {(ctx, mediaUrls, ready) => (
+        {(ctx, mediaUrls, ready, publishedAt, fill) => (
           <PresentationLocaleProvider
             value={{
               locale: input.locale,
@@ -343,44 +349,61 @@ function ConnectedLivePreviewFrame({
                     onActiveEditorChange={(editor, info) => callbacks.current?.activeEditor?.(editor, info)}
                     onFocusToolbar={() => callbacks.current?.focusToolbar?.()}
                     renderBlocksTransform={(blocks) =>
-                      applyFreshImageUrls(blocks, mediaUrls) as Block[]
+                      applyFreshImageUrls(fill(blocks), mediaUrls) as Block[]
                     }
-                    renderPage={(blocks, context) =>
-                      BlockBody ? (
-                        <BlockBody
-                          // Unsaved field values replace the stored ones, so
-                          // e.g. an author's name and role update live.
+                    renderPage={(blocks, context) => {
+                      // Unsaved field values replace the stored ones, so
+                      // e.g. an author's name and role update live.
+                      const livePage = {
+                        ...page,
+                        publishedAt,
+                        ...liveFrameFieldValues(
+                          page.pageType,
+                          "sharedFields",
+                          input.sharedFields
+                        ),
+                      }
+                      const liveContent = {
+                        ...liveFrameFieldValues(
+                          page.pageType,
+                          "localizedFields",
+                          input.localizedFields
+                        ),
+                        title: input.title,
+                        // Only a type with a Heading declares this field.
+                        ...(input.heading === undefined
+                          ? {}
+                          : { heading: input.heading }),
+                      }
+                      const locales = {
+                        locale: input.locale,
+                        renderLocale: input.locale,
+                        defaultLocale: input.defaultLocale,
+                      }
+                      return renderer.kind === "pureForm" ? (
+                        <renderer.Component
                           page={
-                            {
-                              ...page,
-                              ...liveFrameFieldValues(
-                                page.pageType,
-                                "sharedFields",
-                                input.sharedFields
-                              ),
-                            } as BlockBodyDoc
+                            applyFreshImageUrls(
+                              {
+                                ...livePage,
+                                content: { [input.locale]: liveContent },
+                              },
+                              mediaUrls
+                            ) as PureFormRendererProps["page"]
                           }
-                          content={{
-                            ...liveFrameFieldValues(
-                              page.pageType,
-                              "localizedFields",
-                              input.localizedFields
-                            ),
-                            title: input.title,
-                            // Only a type with a Heading declares this field.
-                            ...(input.heading === undefined
-                              ? {}
-                              : { heading: input.heading }),
-                            blocks,
-                          }}
+                          ctx={ctx}
+                          {...locales}
+                        />
+                      ) : (
+                        <renderer.Component
+                          page={livePage as BlockBodyRendererProps["page"]}
+                          content={{ ...liveContent, blocks }}
                           blocks={blocks}
                           ctx={context}
-                          locale={input.locale}
-                          renderLocale={input.locale}
-                          defaultLocale={input.defaultLocale}
+                          {...locales}
                         />
-                      ) : null
-                    }
+                      )
+                    }}
                   />
                 </PublicSiteShell>
               </div>
@@ -405,6 +428,7 @@ function dependencyQueries(
   storageIds: Id<"_storage">[],
   pageIds: Id<"pages">[],
   relationIds: Id<"pages">[],
+  tagIds: Id<"cmsTags">[],
   locale: string,
   languageVersion: number
 ): RequestForQueries {
@@ -427,7 +451,31 @@ function dependencyQueries(
       args: { ids: group, locale, includeDrafts: true },
     }
   })
+  chunkIds(tagIds).forEach((group, index) => {
+    queries[`tags:${index}`] = {
+      query: api.cms.entryTags.publicNames,
+      args: { tagIds: group, locale },
+    }
+  })
   return queries
+}
+
+/**
+ * useQueries resubscribes whenever its argument object changes, so the request
+ * is made again only when its key changes. Nothing is subscribed without
+ * access, or while a new request waits to be stored; every answer then counts
+ * as loading.
+ */
+function useKeyedQueries(
+  authorized: boolean,
+  key: string,
+  make: () => RequestForQueries
+): (name: string) => unknown {
+  const [request, setRequest] = useState(() => ({ key, queries: make() }))
+  if (request.key !== key) setRequest({ key, queries: make() })
+  const current = authorized && request.key === key
+  const results = useQueries(current ? request.queries : NO_QUERIES)
+  return (name) => (current ? results[name] : undefined)
 }
 
 /** Independent reads form display context, never Save or field-write authority. */
@@ -445,7 +493,11 @@ function LiveFrameContext({
   children(
     ctx: BlockRenderContext,
     mediaUrls: Record<string, string | null>,
-    ready: boolean
+    ready: boolean,
+    /** The date that visitors see in this language: its first publication. */
+    publishedAt: number | undefined,
+    /** Posts as rows, for the drawing only; the draft keeps the rows by hand. */
+    fill: (blocks: Block[]) => Block[]
   ): ReactNode
 }) {
   const { isLoading, isAuthenticated } = useConvexAuth()
@@ -464,6 +516,12 @@ function LiveFrameContext({
     config?.enabledLocales.includes(input.locale) === true &&
     config.languageVersion === input.languageVersion &&
     config.defaultLocale === input.defaultLocale
+  const publishedAt = useQuery(
+    api.cms.pages.getFirstPublishedAt,
+    authorized
+      ? { id: input.pageId as Id<"pages">, locale: input.locale }
+      : "skip"
+  )
   const needsModuleAvailability = input.blocks.some(
     (block) => readBlockDefinition(block.type)?.requiresModule
   )
@@ -471,72 +529,86 @@ function LiveFrameContext({
     api.cms.modules.publicBlockAvailability,
     authorized && needsModuleAvailability ? {} : "skip"
   )
+  // The posts of each list come first: their pictures and addresses are
+  // among the ids below. The setting is the one on screen, saved or not.
+  const lists = listReads(input.blocks)
+  const listAnswer = useKeyedQueries(
+    authorized,
+    JSON.stringify([lists, input.locale, input.languageVersion]),
+    () =>
+      Object.fromEntries(
+        lists.map(({ key, setting }) => [
+          key,
+          {
+            query: api.cms.listRows.postsForList,
+            args: { setting, locale: input.locale, languageVersion: input.languageVersion },
+          },
+        ])
+      )
+  )
+  const listPages: Record<string, ListPostsPage | undefined> = Object.fromEntries(
+    lists.map(({ key }) => [key, listAnswer(key) as ListPostsPage | undefined])
+  )
+  const fill = (blocks: Block[]) =>
+    fillLists(blocks, listPages, {
+      noContent: getPublicMessages(input.locale).chrome.noContent,
+      locale: input.locale,
+      timeZone: config?.timezone,
+    })
+  const shownBlocks = fill(input.blocks)
+  // The fields of the entry count too: a type can have fields only.
+  const values = [shownBlocks, input.sharedFields, input.localizedFields]
   const storage = new Set<Id<"_storage">>()
-  collectImageStorageIds(input.blocks, storage)
+  collectImageStorageIds(values, storage)
   const storageIds = [...storage].toSorted()
-  const pageIds = collectPageIds(input.blocks).toSorted()
-  const relationIds = collectRelationIds(input.blocks).toSorted()
+  const pageIds = collectPageIds(values).toSorted()
+  const relationIds = collectRelationIds(shownBlocks).toSorted()
+  const tagIds = collectTagIds(input.pageType, [input.sharedFields, input.localizedFields])
   // Each kind reads in groups the batch reads accept, so every image, link
-  // and relation resolves. useQueries resubscribes whenever its argument
-  // object changes, so the request is rebuilt only when an id set, the
-  // language or the version changes. Nothing is subscribed without access, or
-  // while a new request waits to be stored; every group then counts as loading.
+  // and relation resolves.
   const dependencyKey = JSON.stringify([
     storageIds,
     pageIds,
     relationIds,
+    tagIds,
     input.locale,
     input.languageVersion,
   ])
-  const [dependencyRequest, setDependencyRequest] = useState(() => ({
-    key: dependencyKey,
-    queries: dependencyQueries(
+  const dependencyAnswer = useKeyedQueries(authorized, dependencyKey, () =>
+    dependencyQueries(
       storageIds,
       pageIds,
       relationIds,
+      tagIds,
       input.locale,
       input.languageVersion
-    ),
-  }))
-  if (dependencyRequest.key !== dependencyKey)
-    setDependencyRequest({
-      key: dependencyKey,
-      queries: dependencyQueries(
-        storageIds,
-        pageIds,
-        relationIds,
-        input.locale,
-        input.languageVersion
-      ),
-    })
-  const dependencyCurrent =
-    authorized && dependencyRequest.key === dependencyKey
-  const dependencyResults = useQueries(
-    dependencyCurrent ? dependencyRequest.queries : NO_QUERIES
+    )
   )
   const groupAnswers = (kind: string, ids: readonly string[]) =>
-    chunkIds(ids).map((_, index) =>
-      dependencyCurrent
-        ? (dependencyResults[`${kind}:${index}`] as unknown)
-        : undefined
-    )
+    chunkIds(ids).map((_, index) => dependencyAnswer(`${kind}:${index}`))
   const mediaAnswers = groupAnswers("media", storageIds)
   const pathAnswers = groupAnswers("paths", pageIds)
   const cardAnswers = groupAnswers("cards", relationIds)
+  const tagAnswers = groupAnswers("tags", tagIds)
   // A failed group fails the frame as a failed useQuery does: the render
   // boundary catches it and the parent offers Retry.
-  const failure = [...mediaAnswers, ...pathAnswers, ...cardAnswers].find(
+  const failure = [...Object.values(listPages), ...mediaAnswers, ...pathAnswers, ...cardAnswers, ...tagAnswers].find(
     (value) => value instanceof Error
   )
   if (failure) throw failure
   const loaded = (answers: unknown[]) =>
     answers.every((value) => value !== undefined)
+  // `undefined` is a date without an answer yet; `null` is an entry that was
+  // never published. A failed read throws and the parent offers Retry.
   const ready =
     authorized &&
+    publishedAt !== undefined &&
     (!needsModuleAvailability || moduleAvailability !== undefined) &&
+    loaded(Object.values(listPages)) &&
     loaded(mediaAnswers) &&
     loaded(pathAnswers) &&
-    loaded(cardAnswers)
+    loaded(cardAnswers) &&
+    loaded(tagAnswers)
   const unavailable =
     (!isLoading && !isAuthenticated) ||
     (authenticated &&
@@ -561,13 +633,14 @@ function LiveFrameContext({
           cardAnswers as NonNullable<BlockRenderContext["relationCards"]>[]
         )
       : {},
+    tagNames: ready ? mergeGroupAnswers(tagAnswers as Record<string, string>[]) : {},
     presentationCatalog,
     moduleAvailability: authorized ? (moduleAvailability ?? {}) : {},
   }
   const mediaUrls = ready
     ? mergeGroupAnswers(mediaAnswers as Record<string, string | null>[])
     : {}
-  return children(ctx, mediaUrls, ready)
+  return children(ctx, mediaUrls, ready, publishedAt ?? undefined, fill)
 }
 
 /** Rendering failures cannot destroy the parent draft or escape the frame. */

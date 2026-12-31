@@ -42,6 +42,10 @@ const ERROR_KEYS = {
   PUBLISHED_SNAPSHOT_PAYLOAD_TOO_LARGE: "copySnapshotTooLarge",
 
   BLOCK_FIELDS_CHANGED: "blockFieldsChanged",
+  ENTRY_TAGS_TOO_MANY: "entryTagsTooMany",
+  ENTRY_TAG_NAME_TOO_LONG: "entryTagNameTooLong",
+  ENTRY_TAG_NAME_TAKEN: "entryTagNameTaken",
+  ENTRY_TAGS_LIMIT: "entryTagsLimit",
   SLUG_TAKEN: "slugTaken",
   PAGE_ADDRESS_LOOKUP_LIMIT: "pageAddressLookupLimit",
   PAGE_COPY_LIMIT: "pageCopyLimit",

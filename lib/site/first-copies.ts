@@ -185,7 +185,9 @@ function decide(root: string, list: FirstCopyList): Plan {
   if (copy.kind === "found") refuse(`site/ was deleted. Git has a copy of it. Run \`${copy.command}\` to bring it back. ${notSiteRestore} ${never} ${NOTHING_CHANGED}`)
   if (copy.kind === "unknown") refuse(`Git could not tell whether site/ was committed before. Run \`${copy.command}\` to check. If it lists commits, bring site/ back with \`git restore --source=<that commit> site/\`. ${notSiteRestore} ${never} ${NOTHING_CHANGED}`)
 
-  const adoption = adoptionRefusal(root, list.items.flatMap((item) => (item.kind === "content-type" ? [item.name] : [])))
+  // A type that we make from a template is not the type of that name that the old list has.
+  const copied = list.items.filter(({ kind, files }) => kind === "content-type" && files.some(({ from }) => from?.startsWith("convex/lib/contentTypes/")))
+  const adoption = adoptionRefusal(root, copied.map(({ name }) => name))
   if (adoption) refuse(`${adoption}\n${NOTHING_CHANGED}`)
   assertTargets(root, [`${STAGING_DIRECTORY}/.folder-check`, ...sharedTargets(root)])
   return { kind: "first", shallow: isShallowRepository(root) }

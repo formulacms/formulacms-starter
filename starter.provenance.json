@@ -2,9 +2,9 @@
   "schemaVersion": 2,
   "artifact": "community",
   "release": {
-    "engineSha": "4d52cbaa1e8999f3d96c70c816737e9c03593cd9",
-    "releaseManifestSha256": "15f75356e47821f263aebf8ce44e827c52c146e62e2acd049428476040d0728c",
-    "distributionManifestSha256": "9e6e2b50a1bd656ac6d06def534a2ccaf54e2cdec82921c4047c2c85fd1e090b",
+    "engineSha": "6445f723bf9b1f54cc37f8c34d6548bba2619d65",
+    "releaseManifestSha256": "186685337e83b40751e3b49a5b87981b4e9abce2bf828086a25876f77be7e237",
+    "distributionManifestSha256": "e28e441afc8c1377042ae3535c1e80cc333a1a0314469bb0a00b6021feddf328",
     "generatorDigests": [
       {
         "path": "scripts/check-release-provenance.ts",
@@ -16,11 +16,11 @@
       },
       {
         "path": "scripts/starter/release-lib.ts",
-        "sha256": "ea0a62156a51cbc16398e03ee773a5217e8a8552f634e98bb055bc25fc5e2329"
+        "sha256": "b025cc8b670da2c502c4eb55ac8ddbc86bf0bda1bae93bc7884e34aaf49a2b57"
       },
       {
         "path": "scripts/starter/verify-fr2-closure.ts",
-        "sha256": "a34a9d8875f89783e8dbc7fc33b806f6aba095c8097becfaa66413cde85fb5ff"
+        "sha256": "5cc94c4a0cb78c7419ab66a80bb376d353756d8a10f8d1dc8809214a1427386b"
       },
       {
         "path": "scripts/starter/fr2-route-closure.ts",
@@ -733,8 +733,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(core)/admin/(authenticated)/blocks/ai-paste-round.ts",
-      "sourceSha256": "84520ab240fde21760f6fc9348f5137f5613e905d30ada82f37d5803abf558b5",
-      "outputSha256": "84520ab240fde21760f6fc9348f5137f5613e905d30ada82f37d5803abf558b5"
+      "sourceSha256": "ad7f9ddd75cb2546c93865f01567d47b9ebd545e272f61a91e3083ebf3dd2878",
+      "outputSha256": "ad7f9ddd75cb2546c93865f01567d47b9ebd545e272f61a91e3083ebf3dd2878"
     },
     {
       "target": "app/(core)/admin/(authenticated)/blocks/ai-prompt-round.node.test.ts",
@@ -1075,8 +1075,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(core)/admin/(authenticated)/pages/[id]/preview/page.tsx",
-      "sourceSha256": "a3fdaa4158a86d836ee115e3646663db53ca420620adbe8171ed78b74b0312e7",
-      "outputSha256": "a3fdaa4158a86d836ee115e3646663db53ca420620adbe8171ed78b74b0312e7"
+      "sourceSha256": "c6a0174ad2fed6eeedc574f56976e5dcf9b3c1d98be47df67b36de742f59d23f",
+      "outputSha256": "c6a0174ad2fed6eeedc574f56976e5dcf9b3c1d98be47df67b36de742f59d23f"
     },
     {
       "target": "app/(core)/admin/(authenticated)/pages/actions.test.ts",
@@ -1489,8 +1489,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(live-preview)/admin/pages/[id]/live-frame/[locale]/page.tsx",
-      "sourceSha256": "86efde2d841be01d3d836126b6cf11a00c98653d2cd367899d3c846768068eb4",
-      "outputSha256": "86efde2d841be01d3d836126b6cf11a00c98653d2cd367899d3c846768068eb4"
+      "sourceSha256": "cd81cfa2f434aec24082139f5da5e81060a067a8242a315e144c43d7370ac5d0",
+      "outputSha256": "cd81cfa2f434aec24082139f5da5e81060a067a8242a315e144c43d7370ac5d0"
     },
     {
       "target": "app/(public)/[locale]/_actions/contact.node.test.ts",
@@ -1516,8 +1516,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(public)/[locale]/[[...path]]/page.test.tsx",
-      "sourceSha256": "ce47f9d177236a1e80031c37e2a8eaf312703e34335bd2341f955596425a84aa",
-      "outputSha256": "ce47f9d177236a1e80031c37e2a8eaf312703e34335bd2341f955596425a84aa"
+      "sourceSha256": "358f280c3eb5898b7dd01a9fa861c2c19162b5c2a47d6669f8e90bdd04c7da56",
+      "outputSha256": "358f280c3eb5898b7dd01a9fa861c2c19162b5c2a47d6669f8e90bdd04c7da56"
     },
     {
       "target": "app/(public)/[locale]/[[...path]]/page.tsx",
@@ -1525,8 +1525,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/(public)/[locale]/[[...path]]/page.tsx",
-      "sourceSha256": "8160f4b959bd2deb1cc038408efb70f30fc19b58e5150b4915e3d350cbcb8333",
-      "outputSha256": "8160f4b959bd2deb1cc038408efb70f30fc19b58e5150b4915e3d350cbcb8333"
+      "sourceSha256": "3cd89af35d9ef34d4b5b9ae9f8e0afd357a9609ac9b52f47e4997b21c5086f73",
+      "outputSha256": "3cd89af35d9ef34d4b5b9ae9f8e0afd357a9609ac9b52f47e4997b21c5086f73"
     },
     {
       "target": "app/(public)/[locale]/error.tsx",
@@ -2644,8 +2644,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/globals.css",
-      "sourceSha256": "39d3d9805479e74c247dce1d3cd4205d36421d43d68511c29033a1e23ea2cd32",
-      "outputSha256": "39d3d9805479e74c247dce1d3cd4205d36421d43d68511c29033a1e23ea2cd32"
+      "sourceSha256": "a4410e38a0af8bee8e40a5f1cba7ba78774f9def9f37964d94ea2dac39e00f44",
+      "outputSha256": "a4410e38a0af8bee8e40a5f1cba7ba78774f9def9f37964d94ea2dac39e00f44"
     },
     {
       "target": "app/layout-provider-boundaries.test.ts",
@@ -2707,8 +2707,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "app/site-styles.generated.css",
-      "sourceSha256": "f88a0262db81217b857f3e27f64fec7bef9b6e066021128a483d281c11664899",
-      "outputSha256": "f88a0262db81217b857f3e27f64fec7bef9b6e066021128a483d281c11664899"
+      "sourceSha256": "f8779ce92ad73bbe362498131b57a7dda75e150af47a016e2175779893317fb8",
+      "outputSha256": "f8779ce92ad73bbe362498131b57a7dda75e150af47a016e2175779893317fb8"
     },
     {
       "target": "app/site-styles.node.test.ts",
@@ -2770,8 +2770,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "CHANGELOG.md",
-      "sourceSha256": "906182f731f96ae4ca2514f307cf50d3285dd05c5b16ee3f17d13b4e3e3a1907",
-      "outputSha256": "906182f731f96ae4ca2514f307cf50d3285dd05c5b16ee3f17d13b4e3e3a1907"
+      "sourceSha256": "adf2fde2d7c0441a0bcb49e9379f1b557d4d7061abb7ebc776ba090b31b65195",
+      "outputSha256": "adf2fde2d7c0441a0bcb49e9379f1b557d4d7061abb7ebc776ba090b31b65195"
     },
     {
       "target": "CLAUDE.md",
@@ -3154,8 +3154,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/archive-list.test.tsx",
-      "sourceSha256": "bc92ccf5c51178e07c2277382112cd4cf247f7894ddb74a9d5120996ea42df88",
-      "outputSha256": "bc92ccf5c51178e07c2277382112cd4cf247f7894ddb74a9d5120996ea42df88"
+      "sourceSha256": "584b6edbec3d2718b777811ad33c990cd3c16f857b58cc636ccbbe0e94152cd9",
+      "outputSha256": "584b6edbec3d2718b777811ad33c990cd3c16f857b58cc636ccbbe0e94152cd9"
     },
     {
       "target": "components/admin/archive-list.tsx",
@@ -3163,8 +3163,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/archive-list.tsx",
-      "sourceSha256": "85374e6e1a34a6dc482b9268c8e60a97f23d742884455532963ed9c6d4e555e0",
-      "outputSha256": "85374e6e1a34a6dc482b9268c8e60a97f23d742884455532963ed9c6d4e555e0"
+      "sourceSha256": "6002503bf2e8807362b8391d9f10771feca544db48c206ff14524f974ec04db1",
+      "outputSha256": "6002503bf2e8807362b8391d9f10771feca544db48c206ff14524f974ec04db1"
     },
     {
       "target": "components/admin/authenticated-admin-shell.test.tsx",
@@ -3217,8 +3217,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/block-builder.tsx",
-      "sourceSha256": "985176c5cf1eae1b76685a02934273ee340298fc524bba0f135a95d1ee9ce32c",
-      "outputSha256": "3d5b1b38f9737d3b86fd4e0a2ab8557c10a45a13c1818dcbb362c35d39c9d630",
+      "sourceSha256": "ab5f284bc733e4b25d2ac9d3ea7648a7ef322cee9782fcb209c3823ff3a9a186",
+      "outputSha256": "7d0096de746ce7f0e8345d5f7af9fe075d9f0e36f998df2675f3574667443d2c",
       "deterministicTransforms": [
         {
           "id": "community-surface-selection",
@@ -3250,8 +3250,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/block-editor.tsx",
-      "sourceSha256": "b24bc4130667c8bc3a2bc0ffd20bc71f5eb49ade559f81f4660d5cfd2a994f63",
-      "outputSha256": "b24bc4130667c8bc3a2bc0ffd20bc71f5eb49ade559f81f4660d5cfd2a994f63"
+      "sourceSha256": "a18ed7126656345399113f74c149e6ce9db901a060c5c110e6802f90c63a1276",
+      "outputSha256": "a18ed7126656345399113f74c149e6ce9db901a060c5c110e6802f90c63a1276"
     },
     {
       "target": "components/admin/block-presentation-selector.test.tsx",
@@ -3475,8 +3475,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/content-type-fields-panel.late-ai.test.tsx",
-      "sourceSha256": "9f3e7468ca5e0459d484759bdd96e95215dc5f94d2c5ab76388bb2ee3170ed44",
-      "outputSha256": "9f3e7468ca5e0459d484759bdd96e95215dc5f94d2c5ab76388bb2ee3170ed44"
+      "sourceSha256": "fc388b2d4d08698fc7a2379bf33385eaa13d8313d47577dce0b2119209985834",
+      "outputSha256": "fc388b2d4d08698fc7a2379bf33385eaa13d8313d47577dce0b2119209985834"
     },
     {
       "target": "components/admin/content-type-fields-panel.test.tsx",
@@ -3484,8 +3484,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/content-type-fields-panel.test.tsx",
-      "sourceSha256": "cce96d82070bd59983cf4828eb731cf2651bc965c1083d2e34347a0837711134",
-      "outputSha256": "cce96d82070bd59983cf4828eb731cf2651bc965c1083d2e34347a0837711134"
+      "sourceSha256": "ca6032736039cb5c8e9e22a5f7a4a92844e7811b4f14b45e02be8a7bce66f3aa",
+      "outputSha256": "ca6032736039cb5c8e9e22a5f7a4a92844e7811b4f14b45e02be8a7bce66f3aa"
     },
     {
       "target": "components/admin/content-type-fields-panel.tsx",
@@ -3493,8 +3493,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/content-type-fields-panel.tsx",
-      "sourceSha256": "e071619f11dc4f6bba4d5739e777c65fa3c1f3b8c6968e3999b14f01c2dba72c",
-      "outputSha256": "e071619f11dc4f6bba4d5739e777c65fa3c1f3b8c6968e3999b14f01c2dba72c"
+      "sourceSha256": "0e4487a62d9f72053717f0e0ddbb8ad9fdae835437c166b3a21abb9e608870f5",
+      "outputSha256": "0e4487a62d9f72053717f0e0ddbb8ad9fdae835437c166b3a21abb9e608870f5"
     },
     {
       "target": "components/admin/content-types/content-type-catalog.test.tsx",
@@ -3785,6 +3785,15 @@
       "outputSha256": "1f873205af2ae323e11494ca376a6d0a7d977a79405a51e15d7dd66161eb9f65"
     },
     {
+      "target": "components/admin/entry-tags-field.tsx",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "components/admin/entry-tags-field.tsx",
+      "sourceSha256": "fdff0217b31b72d2f4a937b4138ce39ceb0b73022225328173d68c7b4cfd63bc",
+      "outputSha256": "fdff0217b31b72d2f4a937b4138ce39ceb0b73022225328173d68c7b4cfd63bc"
+    },
+    {
       "target": "components/admin/fields/buttons-editor.test.tsx",
       "origin": "engine",
       "disposition": "runtime",
@@ -3808,8 +3817,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/fields/editable-kinds.ts",
-      "sourceSha256": "26e79a1bc589f9882749c4d7ca6e133785eb4aa1f7f9bb964ecf7956c5b27873",
-      "outputSha256": "26e79a1bc589f9882749c4d7ca6e133785eb4aa1f7f9bb964ecf7956c5b27873"
+      "sourceSha256": "0fdf759e85b195043715c4363326cb3eb3ef3e0cc405ebedcb8c05958a7caa51",
+      "outputSha256": "0fdf759e85b195043715c4363326cb3eb3ef3e0cc405ebedcb8c05958a7caa51"
     },
     {
       "target": "components/admin/fields/field-editor.test.tsx",
@@ -3817,8 +3826,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/fields/field-editor.test.tsx",
-      "sourceSha256": "68f57d62f8070d667ed99609a22fb4637688e8086c787b3cf51d759d447827d3",
-      "outputSha256": "68f57d62f8070d667ed99609a22fb4637688e8086c787b3cf51d759d447827d3"
+      "sourceSha256": "e420aa82b1f52742ee18a396d75de69a2fd8419eb0b58b5d2cce6cae83b35f79",
+      "outputSha256": "e420aa82b1f52742ee18a396d75de69a2fd8419eb0b58b5d2cce6cae83b35f79"
     },
     {
       "target": "components/admin/fields/field-editor.tsx",
@@ -3826,8 +3835,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/fields/field-editor.tsx",
-      "sourceSha256": "d8799f2c5925a021fb384208c9fd649618f196a1a068e17f16cec9f03503349d",
-      "outputSha256": "d8799f2c5925a021fb384208c9fd649618f196a1a068e17f16cec9f03503349d"
+      "sourceSha256": "ac19bb883829cabe1f474cbffe1ef04d2e5148d5be8f0ae48385360d640bf74d",
+      "outputSha256": "ac19bb883829cabe1f474cbffe1ef04d2e5148d5be8f0ae48385360d640bf74d"
     },
     {
       "target": "components/admin/fields/field-generation-contract.test.tsx",
@@ -3891,6 +3900,24 @@
       "source": "components/admin/fields/link-page-picker.tsx",
       "sourceSha256": "0de49fcd513363c1150168694158bbbf3d73336d9695b5158a4db9e7ecd1268c",
       "outputSha256": "0de49fcd513363c1150168694158bbbf3d73336d9695b5158a4db9e7ecd1268c"
+    },
+    {
+      "target": "components/admin/fields/list-choice.tsx",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "components/admin/fields/list-choice.tsx",
+      "sourceSha256": "d2d0375f2d19f13b088cebbaeb1f8c452f81b4a931ed77106804ef437d81c411",
+      "outputSha256": "d2d0375f2d19f13b088cebbaeb1f8c452f81b4a931ed77106804ef437d81c411"
+    },
+    {
+      "target": "components/admin/fields/list-fill-context.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "components/admin/fields/list-fill-context.ts",
+      "sourceSha256": "a1404cb1458583f9f09fe9feca1684bc4ead5b7da9a73e8b3530f20f7306bf0a",
+      "outputSha256": "a1404cb1458583f9f09fe9feca1684bc4ead5b7da9a73e8b3530f20f7306bf0a"
     },
     {
       "target": "components/admin/fields/move-arrows.tsx",
@@ -4208,6 +4235,15 @@
       "outputSha256": "74a872ad1c9e652c4b00dd23565849a887ea002a3be0e2d1554b9081c3385bb2"
     },
     {
+      "target": "components/admin/live-frame-post-lists.test.tsx",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "components/admin/live-frame-post-lists.test.tsx",
+      "sourceSha256": "f59afc1589c6a6de0da63340a06ef0d2c0f9dff48e8f4e35b04b67d136cd5e65",
+      "outputSha256": "f59afc1589c6a6de0da63340a06ef0d2c0f9dff48e8f4e35b04b67d136cd5e65"
+    },
+    {
       "target": "components/admin/live-preview-frame-bridge.test.ts",
       "origin": "engine",
       "disposition": "runtime",
@@ -4240,8 +4276,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/live-preview-frame-runtime.test.tsx",
-      "sourceSha256": "4d16bdf6b1b45726cc188925c7fd9da8b21f74bb5d35e64a8e3f3ca33787a7ce",
-      "outputSha256": "4d16bdf6b1b45726cc188925c7fd9da8b21f74bb5d35e64a8e3f3ca33787a7ce"
+      "sourceSha256": "1e00d333866c6d47c6d615a3cf108e4d319f6baec13ee85ca9b3a7eda2a3a347",
+      "outputSha256": "1e00d333866c6d47c6d615a3cf108e4d319f6baec13ee85ca9b3a7eda2a3a347"
     },
     {
       "target": "components/admin/live-preview-frame-runtime.tsx",
@@ -4249,8 +4285,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/live-preview-frame-runtime.tsx",
-      "sourceSha256": "563a9272f2fec16b32c18da3de43fd7991deb6fdec9dfc0c0b0e566cda89aeb9",
-      "outputSha256": "563a9272f2fec16b32c18da3de43fd7991deb6fdec9dfc0c0b0e566cda89aeb9"
+      "sourceSha256": "172a708d76eded5768c2761601f8da13dc2d4b8c548162d5afba946fd7f25187",
+      "outputSha256": "172a708d76eded5768c2761601f8da13dc2d4b8c548162d5afba946fd7f25187"
     },
     {
       "target": "components/admin/live-preview-frame.test.tsx",
@@ -4276,8 +4312,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/live-preview-page-type.test.ts",
-      "sourceSha256": "9268b43ebf42c60f05e6536b80c463c2b6bbde3e2bc77e631b20df1d5cf6d7b8",
-      "outputSha256": "9268b43ebf42c60f05e6536b80c463c2b6bbde3e2bc77e631b20df1d5cf6d7b8"
+      "sourceSha256": "e9818c465e006637de22758efd1fc16904d601d8215d738b231bca8417fdf7e2",
+      "outputSha256": "e9818c465e006637de22758efd1fc16904d601d8215d738b231bca8417fdf7e2"
     },
     {
       "target": "components/admin/live-preview-page-type.ts",
@@ -4285,8 +4321,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/live-preview-page-type.ts",
-      "sourceSha256": "10f9a09446985b1271399912aa885dc816c387ab4b0a3c6bb0fc25a2638cf51e",
-      "outputSha256": "10f9a09446985b1271399912aa885dc816c387ab4b0a3c6bb0fc25a2638cf51e"
+      "sourceSha256": "a9a87e1b71da83652539bd24f497f05b42765d77853a23e867ca84df78548e9e",
+      "outputSha256": "a9a87e1b71da83652539bd24f497f05b42765d77853a23e867ca84df78548e9e"
     },
     {
       "target": "components/admin/locale-tabs.test.tsx",
@@ -4780,8 +4816,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor-publish-state-per-language.test.tsx",
-      "sourceSha256": "b035468499a5d964a1f9920d5cb136eb15b46698694701e41ee25aef21df6dd5",
-      "outputSha256": "b035468499a5d964a1f9920d5cb136eb15b46698694701e41ee25aef21df6dd5"
+      "sourceSha256": "a9a64ef2fd69fe29c469bd1b0a87919206add9c0e25acde50ee30112f0799963",
+      "outputSha256": "a9a64ef2fd69fe29c469bd1b0a87919206add9c0e25acde50ee30112f0799963"
     },
     {
       "target": "components/admin/page-editor-query-error.test.tsx",
@@ -4798,8 +4834,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor-requested-locale.test.tsx",
-      "sourceSha256": "3c3960a8e199d12e5d3d08fe417bc400c64b76b8c85e1c18b3ca0fdf4cc5736d",
-      "outputSha256": "3c3960a8e199d12e5d3d08fe417bc400c64b76b8c85e1c18b3ca0fdf4cc5736d"
+      "sourceSha256": "4b0dceb7c2b12e76581b48c17e2d7225e10ae3a94fe4aef755c429ed1df9b115",
+      "outputSha256": "4b0dceb7c2b12e76581b48c17e2d7225e10ae3a94fe4aef755c429ed1df9b115"
     },
     {
       "target": "components/admin/page-editor-target-draft.test.tsx",
@@ -4843,8 +4879,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor.tsx",
-      "sourceSha256": "dd147a7a3cb6c15dfba997a2a1e706ae0396a1798bfdb1b6ea2d75db5e30d365",
-      "outputSha256": "dd147a7a3cb6c15dfba997a2a1e706ae0396a1798bfdb1b6ea2d75db5e30d365"
+      "sourceSha256": "5b10eb820f67a82400e5e573136ced383702358cc16a4d59cb70d642c15bae79",
+      "outputSha256": "5b10eb820f67a82400e5e573136ced383702358cc16a4d59cb70d642c15bae79"
     },
     {
       "target": "components/admin/page-editor/compiler-coverage.node.test.ts",
@@ -4870,8 +4906,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor/components/blocks-panel.tsx",
-      "sourceSha256": "9fbfd58826f2d70aab3376f4d42fdd76b2a6637e9d122602588e052410a9e8aa",
-      "outputSha256": "9fbfd58826f2d70aab3376f4d42fdd76b2a6637e9d122602588e052410a9e8aa"
+      "sourceSha256": "726e3fcac1f22a7e77d13118283e6841256c375273abd45e1b76f2480a9d437b",
+      "outputSha256": "726e3fcac1f22a7e77d13118283e6841256c375273abd45e1b76f2480a9d437b"
     },
     {
       "target": "components/admin/page-editor/components/editor-split.test.tsx",
@@ -5014,8 +5050,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor/hooks/use-page-save-caught-error.test.tsx",
-      "sourceSha256": "82739ade1d9173aee8b0b83459bce4c78170c38789badc98f663edcc7aad957b",
-      "outputSha256": "82739ade1d9173aee8b0b83459bce4c78170c38789badc98f663edcc7aad957b"
+      "sourceSha256": "b84776a618e8586370de441b54c0cac3a9ec22beb7741766a9b3efd373050eb5",
+      "outputSha256": "b84776a618e8586370de441b54c0cac3a9ec22beb7741766a9b3efd373050eb5"
     },
     {
       "target": "components/admin/page-editor/hooks/use-page-save-recovery.test.tsx",
@@ -5041,8 +5077,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor/hooks/use-page-save.ts",
-      "sourceSha256": "ab22822daea80367c246ae3445874c580de54acfc001458232cc43f46f069be1",
-      "outputSha256": "ab22822daea80367c246ae3445874c580de54acfc001458232cc43f46f069be1"
+      "sourceSha256": "a33f1718ff7664d4ee2761c71b1b630fece80556385da2fdd7a2f8065cdcc877",
+      "outputSha256": "a33f1718ff7664d4ee2761c71b1b630fece80556385da2fdd7a2f8065cdcc877"
     },
     {
       "target": "components/admin/page-editor/hooks/use-pre-publish-checklist.test.tsx",
@@ -5113,8 +5149,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor/lib/checklist-target-label.ts",
-      "sourceSha256": "72c42bf9a6d465d08b9df74e48baab236ce8bd46702274aa2850af8081eeb574",
-      "outputSha256": "72c42bf9a6d465d08b9df74e48baab236ce8bd46702274aa2850af8081eeb574"
+      "sourceSha256": "b602dcfa4000199b1e7efe9e8bb48fa7d2a4ab1887fdb467aace751aef8e2b1e",
+      "outputSha256": "b602dcfa4000199b1e7efe9e8bb48fa7d2a4ab1887fdb467aace751aef8e2b1e"
     },
     {
       "target": "components/admin/page-editor/lib/checklist-target.test.ts",
@@ -5149,8 +5185,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor/lib/checklist.ts",
-      "sourceSha256": "551c47c37322068c2c9e4db7f904675dcd03f607b2ec30d369c6f97f3a82c8cd",
-      "outputSha256": "551c47c37322068c2c9e4db7f904675dcd03f607b2ec30d369c6f97f3a82c8cd"
+      "sourceSha256": "4cd73b051e0a3e3fe5d593cce111fb8d5c47f4db613f8eb479904951a1c153ea",
+      "outputSha256": "4cd73b051e0a3e3fe5d593cce111fb8d5c47f4db613f8eb479904951a1c153ea"
     },
     {
       "target": "components/admin/page-editor/lib/content.test.ts",
@@ -5320,8 +5356,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-editor/lib/readiness.ts",
-      "sourceSha256": "92de64ce46824027212e74cc6b86401ea294219fdb3f7507204d1c0c372465db",
-      "outputSha256": "92de64ce46824027212e74cc6b86401ea294219fdb3f7507204d1c0c372465db"
+      "sourceSha256": "bd74500f4b454a510a2b78d8740f99dcc8443eef8184e3901bddd7602acd48e1",
+      "outputSha256": "bd74500f4b454a510a2b78d8740f99dcc8443eef8184e3901bddd7602acd48e1"
     },
     {
       "target": "components/admin/page-editor/lib/recovery.test.tsx",
@@ -5428,8 +5464,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/page-live-preview-canvas.tsx",
-      "sourceSha256": "dae956e60b50e6608524843c05beb7b4b32853aa9861b03b2f26d977d0d3fe7b",
-      "outputSha256": "dae956e60b50e6608524843c05beb7b4b32853aa9861b03b2f26d977d0d3fe7b"
+      "sourceSha256": "253936fcbdb96690544d52ef050af9195ef893421b5d6431a6d77da0341c0f88",
+      "outputSha256": "253936fcbdb96690544d52ef050af9195ef893421b5d6431a6d77da0341c0f88"
     },
     {
       "target": "components/admin/page-live-preview-click-guarantees.test.tsx",
@@ -5567,6 +5603,15 @@
       "outputSha256": "2551149e7452e9b664fe800839ff13fbea6103b68fc640ca2358b0ae6d5f2a66"
     },
     {
+      "target": "components/admin/pending-tags.tsx",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "components/admin/pending-tags.tsx",
+      "sourceSha256": "99787491a85a9648478b773a9fad5b6e06099feb8b21925bf3ba2f24cf83ce3a",
+      "outputSha256": "99787491a85a9648478b773a9fad5b6e06099feb8b21925bf3ba2f24cf83ce3a"
+    },
+    {
       "target": "components/admin/pinned-page-header.test.tsx",
       "origin": "engine",
       "disposition": "runtime",
@@ -5608,8 +5653,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/preview-inline-editor.tsx",
-      "sourceSha256": "43e940ae02b437404b2bc7a17a2f01b4e84d4f2bf885b5475d96b4814e8747f7",
-      "outputSha256": "43e940ae02b437404b2bc7a17a2f01b4e84d4f2bf885b5475d96b4814e8747f7"
+      "sourceSha256": "a64422f448149a7b0027ee91f5bf2bcfe7c1ea7ca2608785506cee96b6c48d2e",
+      "outputSha256": "a64422f448149a7b0027ee91f5bf2bcfe7c1ea7ca2608785506cee96b6c48d2e"
     },
     {
       "target": "components/admin/preview-inline-session.test.tsx",
@@ -5725,8 +5770,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/rich-text-editor.late-ai.test.tsx",
-      "sourceSha256": "4a2221444f311f4dfdfd0752691a089fcb75c4e1162a652978d0700ea66cd392",
-      "outputSha256": "4a2221444f311f4dfdfd0752691a089fcb75c4e1162a652978d0700ea66cd392"
+      "sourceSha256": "d34acc9595c4473fce31a1345eb3c60f15d96714dcfb413f32937940f49bc272",
+      "outputSha256": "d34acc9595c4473fce31a1345eb3c60f15d96714dcfb413f32937940f49bc272"
     },
     {
       "target": "components/admin/rich-text-editor.test.tsx",
@@ -5734,8 +5779,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/rich-text-editor.test.tsx",
-      "sourceSha256": "a39836827a418eeed88dbf405f026c1d83e5a1afb760767322182d82329c1ad6",
-      "outputSha256": "a39836827a418eeed88dbf405f026c1d83e5a1afb760767322182d82329c1ad6"
+      "sourceSha256": "7ff50756adefaceaedf705b035f82d39138a005cbfe37bfb50d0fba87a6d6bed",
+      "outputSha256": "7ff50756adefaceaedf705b035f82d39138a005cbfe37bfb50d0fba87a6d6bed"
     },
     {
       "target": "components/admin/rich-text-editor.tsx",
@@ -5743,8 +5788,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/admin/rich-text-editor.tsx",
-      "sourceSha256": "a018ba5965e8af63e197554dc45ab6a262ce21e2f2b861fa258ddf2c084c0012",
-      "outputSha256": "a018ba5965e8af63e197554dc45ab6a262ce21e2f2b861fa258ddf2c084c0012"
+      "sourceSha256": "86b77681d96a1bf76ff72e4c5c54cc13c3cbfbc99910671e79e8b76620bd1cb0",
+      "outputSha256": "86b77681d96a1bf76ff72e4c5c54cc13c3cbfbc99910671e79e8b76620bd1cb0"
     },
     {
       "target": "components/admin/search-list-picker.tsx",
@@ -6049,8 +6094,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/block-kit/index.tsx",
-      "sourceSha256": "7bfb28fc5ed7df70742d11e3167c017c7ac78f995880ffb8dd5952fea3c11066",
-      "outputSha256": "7bfb28fc5ed7df70742d11e3167c017c7ac78f995880ffb8dd5952fea3c11066"
+      "sourceSha256": "2300590ecb5170d60963c3163d6aea5d7ccb03173ed854e97bbbba602909ef56",
+      "outputSha256": "2300590ecb5170d60963c3163d6aea5d7ccb03173ed854e97bbbba602909ef56"
     },
     {
       "target": "components/blocks/_shared/default-block-body.test.tsx",
@@ -6154,8 +6199,14 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/blocks/block-sim-registry.tsx",
-      "sourceSha256": "2021d64b9dc615f766aaacdcc1940bd04fc7690cdd4e9dd0c3006e3795c4c646",
-      "outputSha256": "2021d64b9dc615f766aaacdcc1940bd04fc7690cdd4e9dd0c3006e3795c4c646"
+      "sourceSha256": "80274dbbb6e895ae4dda8269a70b34147421797cf9e83342c6d4d4b8f27a049c",
+      "outputSha256": "2021d64b9dc615f766aaacdcc1940bd04fc7690cdd4e9dd0c3006e3795c4c646",
+      "deterministicTransforms": [
+        {
+          "id": "block-curation",
+          "version": "1"
+        }
+      ]
     },
     {
       "target": "components/blocks/block-styles.css",
@@ -6325,8 +6376,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/blocks/rich-text-content.test.tsx",
-      "sourceSha256": "e6636978774dd41e62bab6c149de23220bbe14db1c4041b49e80a8487c643273",
-      "outputSha256": "448e079f26c27ec7187e7b7b448656e655f2a4c8cbcfdad75c655b02d2c5654b",
+      "sourceSha256": "ad196f810bea9da4d48c10a7ce5f70c019264fea291eb97f848f3da60eb0490f",
+      "outputSha256": "7f80d733f41d6925b4aeea0a790ef61b1818d519980b780c84b45f683e83ee04",
       "deterministicTransforms": [
         {
           "id": "community-surface-selection",
@@ -6385,8 +6436,14 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/blocks/tweak-loc-modules.d.ts",
-      "sourceSha256": "18c22a73827721867aa55d93125760a01fa0b2fa59ff41fc81deba8d61d3038e",
-      "outputSha256": "18c22a73827721867aa55d93125760a01fa0b2fa59ff41fc81deba8d61d3038e"
+      "sourceSha256": "61bb676a672ca366866614bcb337ad05148037f6e5ba0bce5dc42a603b860511",
+      "outputSha256": "18c22a73827721867aa55d93125760a01fa0b2fa59ff41fc81deba8d61d3038e",
+      "deterministicTransforms": [
+        {
+          "id": "block-curation",
+          "version": "1"
+        }
+      ]
     },
     {
       "target": "components/content-types/index.ts",
@@ -6436,8 +6493,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "components/content-types/types.ts",
-      "sourceSha256": "fe0fa9431ade1bf5b7d497497098b76a76ae2111a72b30c4f93beb864687fbfc",
-      "outputSha256": "fe0fa9431ade1bf5b7d497497098b76a76ae2111a72b30c4f93beb864687fbfc"
+      "sourceSha256": "8f86afd62dfb328359d07d7a4f26b9990c370c5d7624fd6ab3669a4c4701e4b0",
+      "outputSha256": "8f86afd62dfb328359d07d7a4f26b9990c370c5d7624fd6ab3669a4c4701e4b0"
     },
     {
       "target": "components/development-instance-badge.test.ts",
@@ -7198,8 +7255,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/_generated/api.d.ts",
-      "sourceSha256": "ede2126fcce5ea6e706e7663510fb787adf1d1f9baba5e1b1e68b01087494fa7",
-      "outputSha256": "65a97b42c51c05538927f13bc14496290a015783a1e0825bf2d2f7e498c62c56",
+      "sourceSha256": "381fad72137a7c032213c0381231359909ad821875c18feb6bad76e73ea6a396",
+      "outputSha256": "6a701a3f2723f863db99001707f608353fffee34b4814e2607f2d635ae817fad",
       "deterministicTransforms": [
         {
           "id": "generated-api-reconciliation",
@@ -7625,6 +7682,15 @@
       "outputSha256": "4f4aa410dd758da8a464e61f1c1f36f232680bd03a4020f18fdb23b5f189a658"
     },
     {
+      "target": "convex/cms/entryTags.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/cms/entryTags.ts",
+      "sourceSha256": "aeea032d8cfae96a95ac408992e8f5c3cb8aa36acd2121322b945b27a49c4da5",
+      "outputSha256": "aeea032d8cfae96a95ac408992e8f5c3cb8aa36acd2121322b945b27a49c4da5"
+    },
+    {
       "target": "convex/cms/formSubmissions.ts",
       "origin": "engine",
       "disposition": "runtime",
@@ -7658,6 +7724,15 @@
       "outputSha256": "74d569d1742436edc0cf61d27ef9c73038d006b78c891697c8519fe0da7abb90"
     },
     {
+      "target": "convex/cms/listRows.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/cms/listRows.ts",
+      "sourceSha256": "0d4a87a114f5ec44d3150193667cd92ac3b7559da042e365b2f20a80e2c2aa93",
+      "outputSha256": "0d4a87a114f5ec44d3150193667cd92ac3b7559da042e365b2f20a80e2c2aa93"
+    },
+    {
       "target": "convex/cms/media.ts",
       "origin": "engine",
       "disposition": "runtime",
@@ -7681,8 +7756,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/cms/menus.ts",
-      "sourceSha256": "316d58de98564438c98abea77858a1518a45b3375bd6d7be5676d183f0e8bfba",
-      "outputSha256": "316d58de98564438c98abea77858a1518a45b3375bd6d7be5676d183f0e8bfba"
+      "sourceSha256": "ff8eab6b9bc8ef7714aef1044e01961d287c25d9b862a07a33e9acbdefbdd611",
+      "outputSha256": "ff8eab6b9bc8ef7714aef1044e01961d287c25d9b862a07a33e9acbdefbdd611"
     },
     {
       "target": "convex/cms/modules.ts",
@@ -7726,8 +7801,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/cms/pages.ts",
-      "sourceSha256": "c26cea97e6e7ac7c79292651b34a49c913e7c67d92553e32b32e74b784dcdba1",
-      "outputSha256": "c26cea97e6e7ac7c79292651b34a49c913e7c67d92553e32b32e74b784dcdba1"
+      "sourceSha256": "49087009527f9ac95c0c93a9c0848d1af8f1edcef09792b60c6f02f9acf1906c",
+      "outputSha256": "49087009527f9ac95c0c93a9c0848d1af8f1edcef09792b60c6f02f9acf1906c"
     },
     {
       "target": "convex/cms/preview.ts",
@@ -7735,8 +7810,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/cms/preview.ts",
-      "sourceSha256": "67520ce18dd92c8e7fa1388d5f40c631029cfbac4f2a8310d39818ee190b8c0a",
-      "outputSha256": "67520ce18dd92c8e7fa1388d5f40c631029cfbac4f2a8310d39818ee190b8c0a"
+      "sourceSha256": "39b378230bcf6d7d9b07c23a277484d89a624427a85c0dca0dce50a7120ca935",
+      "outputSha256": "39b378230bcf6d7d9b07c23a277484d89a624427a85c0dca0dce50a7120ca935"
     },
     {
       "target": "convex/cms/publication.ts",
@@ -7744,8 +7819,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/cms/publication.ts",
-      "sourceSha256": "72909c128fef89f28d46f403763421f7d026b783629bcd8f9d0e7f7758ae21eb",
-      "outputSha256": "72909c128fef89f28d46f403763421f7d026b783629bcd8f9d0e7f7758ae21eb"
+      "sourceSha256": "287abfc5af63f0933cd15887244002ba6f544e9b2fb296ac8373ac91232dac43",
+      "outputSha256": "287abfc5af63f0933cd15887244002ba6f544e9b2fb296ac8373ac91232dac43"
     },
     {
       "target": "convex/cms/recovery.ts",
@@ -7762,8 +7837,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/cms/redirects.ts",
-      "sourceSha256": "9974aa90ea9f9129e7bf82921f6d27664a813bffe9eef75b4d971bf4821cf4be",
-      "outputSha256": "9974aa90ea9f9129e7bf82921f6d27664a813bffe9eef75b4d971bf4821cf4be"
+      "sourceSha256": "a51d013d57f25f5f449b51dfbeb18417595616a664a43c80068757d22b2a2462",
+      "outputSha256": "a51d013d57f25f5f449b51dfbeb18417595616a664a43c80068757d22b2a2462"
     },
     {
       "target": "convex/cms/relations.ts",
@@ -7798,8 +7873,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/cms/settings.ts",
-      "sourceSha256": "559dab14b5b307e8eeda7b9a1b1aae395febe6681b3891f03ee96618365d088b",
-      "outputSha256": "559dab14b5b307e8eeda7b9a1b1aae395febe6681b3891f03ee96618365d088b"
+      "sourceSha256": "82ade7fa26adcc800d20327da11a86840e21664ce184096507c3c3ac35aa8f41",
+      "outputSha256": "82ade7fa26adcc800d20327da11a86840e21664ce184096507c3c3ac35aa8f41"
     },
     {
       "target": "convex/cms/tags.ts",
@@ -7879,8 +7954,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/crons.ts",
-      "sourceSha256": "d3dd1e8a30b7f0f0b4125db7d9520d6126d98d844d7633e8a54da7bf7c57b9de",
-      "outputSha256": "d3dd1e8a30b7f0f0b4125db7d9520d6126d98d844d7633e8a54da7bf7c57b9de"
+      "sourceSha256": "19e66fb842a9186c4a2c63cb49af1a81deb829f43ffca1bf873d60e8203cb127",
+      "outputSha256": "19e66fb842a9186c4a2c63cb49af1a81deb829f43ffca1bf873d60e8203cb127"
     },
     {
       "target": "convex/defaultLanguageChange.test.ts",
@@ -8497,8 +8572,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/current.ts",
-      "sourceSha256": "ada6c641fc8114cdf66aee7c2d102fa4dbb9f3a4df9c8c35bcd7c08ada635836",
-      "outputSha256": "ada6c641fc8114cdf66aee7c2d102fa4dbb9f3a4df9c8c35bcd7c08ada635836"
+      "sourceSha256": "3d57d07f417f8e07f8aeb4e9a8ae4b98d02b0934fe02f63b1c845e6666b144a0",
+      "outputSha256": "3d57d07f417f8e07f8aeb4e9a8ae4b98d02b0934fe02f63b1c845e6666b144a0"
     },
     {
       "target": "convex/lib/blocks/fields.ts",
@@ -8551,8 +8626,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/identity.ts",
-      "sourceSha256": "8ea1c6e0655694f33d0cf2a4e38d222e2c0027718e5a94b49a11aa1f5d7f8f2e",
-      "outputSha256": "8ea1c6e0655694f33d0cf2a4e38d222e2c0027718e5a94b49a11aa1f5d7f8f2e"
+      "sourceSha256": "20aa1a5092728789ad70566d61875f04ed5c3a3340256e1deae1e0fe3a4dddb8",
+      "outputSha256": "20aa1a5092728789ad70566d61875f04ed5c3a3340256e1deae1e0fe3a4dddb8"
     },
     {
       "target": "convex/lib/blocks/index.ts",
@@ -8560,8 +8635,14 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/index.ts",
-      "sourceSha256": "057999fd510ebc305517839296d6c17d7da7d57136d1fbd4bef323bae563b53a",
-      "outputSha256": "057999fd510ebc305517839296d6c17d7da7d57136d1fbd4bef323bae563b53a"
+      "sourceSha256": "1c8257b6d69f21da78a4b1f8fc5a2ce01e818b545c91005cc8e26d8619286a28",
+      "outputSha256": "057999fd510ebc305517839296d6c17d7da7d57136d1fbd4bef323bae563b53a",
+      "deterministicTransforms": [
+        {
+          "id": "block-curation",
+          "version": "1"
+        }
+      ]
     },
     {
       "target": "convex/lib/blocks/keptFields.test.ts",
@@ -8578,8 +8659,35 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/keptFields.ts",
-      "sourceSha256": "b9e1a98a12e50b32a4985badf3c58bd692923e995270e6eea6d87ddc2f69f1a0",
-      "outputSha256": "b9e1a98a12e50b32a4985badf3c58bd692923e995270e6eea6d87ddc2f69f1a0"
+      "sourceSha256": "ef5c84b97d2d1297d9d40ee05203c2469797e1e4eea225a3b601a24c051108e0",
+      "outputSha256": "ef5c84b97d2d1297d9d40ee05203c2469797e1e4eea225a3b601a24c051108e0"
+    },
+    {
+      "target": "convex/lib/blocks/listPlaces.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/lib/blocks/listPlaces.ts",
+      "sourceSha256": "154c2d62a80685d458123210bb33116bb5ee8dc66e03bb6d6d6a7902c45f0914",
+      "outputSha256": "154c2d62a80685d458123210bb33116bb5ee8dc66e03bb6d6d6a7902c45f0914"
+    },
+    {
+      "target": "convex/lib/blocks/listSettings.test.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/lib/blocks/listSettings.test.ts",
+      "sourceSha256": "cafb130254132523f8a0abd8f388439e8c662089b8447c6d7f010032a552c27e",
+      "outputSha256": "cafb130254132523f8a0abd8f388439e8c662089b8447c6d7f010032a552c27e"
+    },
+    {
+      "target": "convex/lib/blocks/listSettings.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/lib/blocks/listSettings.ts",
+      "sourceSha256": "b8796b94c2d61eaa04d8bf16130655df16ffc05793e2ce68d065853b90ed718a",
+      "outputSha256": "b8796b94c2d61eaa04d8bf16130655df16ffc05793e2ce68d065853b90ed718a"
     },
     {
       "target": "convex/lib/blocks/occurrencePresentation-usage.test.ts",
@@ -8596,8 +8704,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/occurrencePresentation.ts",
-      "sourceSha256": "5bd3c897f2d1d427dbe2e1fb9339a4ecc570de024ecf112dd050ddec5a45f26c",
-      "outputSha256": "5bd3c897f2d1d427dbe2e1fb9339a4ecc570de024ecf112dd050ddec5a45f26c"
+      "sourceSha256": "3151066c959f8e2bd4223f53638efceddd75851474819822c955806bb60074d2",
+      "outputSha256": "3151066c959f8e2bd4223f53638efceddd75851474819822c955806bb60074d2"
     },
     {
       "target": "convex/lib/blocks/occurrenceUsage-writers.node.test.ts",
@@ -8686,8 +8794,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/primitives.ts",
-      "sourceSha256": "f43710fa945068ec128b79e8aadfb0416fd1eb26278328524fba24e8ade3454a",
-      "outputSha256": "f43710fa945068ec128b79e8aadfb0416fd1eb26278328524fba24e8ade3454a"
+      "sourceSha256": "efdc98c84afa4630beed06758302b5333d9812e19abfc27f3c38c693ad9cdc97",
+      "outputSha256": "efdc98c84afa4630beed06758302b5333d9812e19abfc27f3c38c693ad9cdc97"
     },
     {
       "target": "convex/lib/blocks/profile.test.ts",
@@ -8758,8 +8866,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/requiredFields.test.ts",
-      "sourceSha256": "4972c4b3945525a0cc34b61c44aa6c84912297284fd51bd8a3eca0330d4677e6",
-      "outputSha256": "4972c4b3945525a0cc34b61c44aa6c84912297284fd51bd8a3eca0330d4677e6"
+      "sourceSha256": "bc82ade3832faa05bcb3ed287e8f77f2f58398446a9477c65b729e2ade9cbadb",
+      "outputSha256": "bc82ade3832faa05bcb3ed287e8f77f2f58398446a9477c65b729e2ade9cbadb"
     },
     {
       "target": "convex/lib/blocks/requiredFields.ts",
@@ -8767,8 +8875,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/requiredFields.ts",
-      "sourceSha256": "7aa344d6118a422fa5c64fa4e973227e39f11a4514f34be2798618d79364ca91",
-      "outputSha256": "7aa344d6118a422fa5c64fa4e973227e39f11a4514f34be2798618d79364ca91"
+      "sourceSha256": "33c1d9a578c9923df049c19278e27aa8b182e74bb15a6406af2b227e785b7cee",
+      "outputSha256": "33c1d9a578c9923df049c19278e27aa8b182e74bb15a6406af2b227e785b7cee"
     },
     {
       "target": "convex/lib/blocks/resolve.test.ts",
@@ -8812,8 +8920,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/blocks/sample.ts",
-      "sourceSha256": "b8f4c0a687d420946dfd54da9c4feb628f465f3a29e1116a149d5f276934529e",
-      "outputSha256": "b8f4c0a687d420946dfd54da9c4feb628f465f3a29e1116a149d5f276934529e"
+      "sourceSha256": "18b7be514786a267b7f4b1adc7772e038cb51a64ed85986089fa0f278ee494c8",
+      "outputSha256": "18b7be514786a267b7f4b1adc7772e038cb51a64ed85986089fa0f278ee494c8"
     },
     {
       "target": "convex/lib/blocks/validate.contract-resolver.test.ts",
@@ -8921,6 +9029,15 @@
       "outputSha256": "db036b6f3bc9bb88c113f9f0ba7ae4e74ccaade7d829c317fb966dfe927d6c5b"
     },
     {
+      "target": "convex/lib/contentTypes/hiddenTags.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/lib/contentTypes/hiddenTags.ts",
+      "sourceSha256": "106379b8b91fdd16174e7a1809d2731d0a608f010251e2896eef3bf2c0ea23ce",
+      "outputSha256": "106379b8b91fdd16174e7a1809d2731d0a608f010251e2896eef3bf2c0ea23ce"
+    },
+    {
       "target": "convex/lib/contentTypes/index.ts",
       "origin": "engine",
       "disposition": "runtime",
@@ -9004,8 +9121,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/contentTypes/publicProjection.ts",
-      "sourceSha256": "dd35b6ac90bd6c2ddc413f9c5cda7af8d0ae6428e6c68473f765dbd98988c000",
-      "outputSha256": "dd35b6ac90bd6c2ddc413f9c5cda7af8d0ae6428e6c68473f765dbd98988c000"
+      "sourceSha256": "6850df6433e296284f306794ac0fe0c083a1e512250c4badad1a7a80a8db039d",
+      "outputSha256": "6850df6433e296284f306794ac0fe0c083a1e512250c4badad1a7a80a8db039d"
     },
     {
       "target": "convex/lib/contentTypes/publicValidator.test.ts",
@@ -9055,8 +9172,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/contentTypes/routing.test.ts",
-      "sourceSha256": "1bc80d0d2cd6ef7a25b53688cd6b7c755dc591b0f374ccdd1c79b169ecc4058e",
-      "outputSha256": "1bc80d0d2cd6ef7a25b53688cd6b7c755dc591b0f374ccdd1c79b169ecc4058e"
+      "sourceSha256": "8b7fa2bade2daa9c077ff9b6337101d6f9ac9a19a5bf9393177654d3095349da",
+      "outputSha256": "8b7fa2bade2daa9c077ff9b6337101d6f9ac9a19a5bf9393177654d3095349da"
     },
     {
       "target": "convex/lib/contentTypes/routing.ts",
@@ -9064,8 +9181,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/contentTypes/routing.ts",
-      "sourceSha256": "75ecb7ece033640414c3e9715bebaf2ba7cd07e0d61f7c69cadf980084cce900",
-      "outputSha256": "75ecb7ece033640414c3e9715bebaf2ba7cd07e0d61f7c69cadf980084cce900"
+      "sourceSha256": "7a709938204982b45896436ffb17dd6fe3470754ec1872d725c57ac3d90901d5",
+      "outputSha256": "7a709938204982b45896436ffb17dd6fe3470754ec1872d725c57ac3d90901d5"
     },
     {
       "target": "convex/lib/contentTypes/schemaArms.generated.ts",
@@ -9130,8 +9247,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/contentTypes/types.ts",
-      "sourceSha256": "88d21e355efe455a5a31f61cadf31182fd9068a40b1d211a08f386bfe03c5c14",
-      "outputSha256": "88d21e355efe455a5a31f61cadf31182fd9068a40b1d211a08f386bfe03c5c14"
+      "sourceSha256": "66880fd8082c7f08a255f75683452d31b977355ccf1f30c83fa44da0a6189d73",
+      "outputSha256": "66880fd8082c7f08a255f75683452d31b977355ccf1f30c83fa44da0a6189d73"
     },
     {
       "target": "convex/lib/contentTypes/writeShapes.test.ts",
@@ -9175,8 +9292,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/definitions/check.test.ts",
-      "sourceSha256": "293460945f4b2b233fa50b0bfceaa0e465386c3c58da5d70769119c280654e78",
-      "outputSha256": "293460945f4b2b233fa50b0bfceaa0e465386c3c58da5d70769119c280654e78"
+      "sourceSha256": "95ba1b4cb6702b9b9c5d3536b81064b60ef230dc819ca435d0dd4a22861f016f",
+      "outputSha256": "95ba1b4cb6702b9b9c5d3536b81064b60ef230dc819ca435d0dd4a22861f016f"
     },
     {
       "target": "convex/lib/definitions/check.ts",
@@ -9184,8 +9301,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/definitions/check.ts",
-      "sourceSha256": "6d25ea85a438946728060708623c26023435173e64731f0b088abf812ce09d18",
-      "outputSha256": "6d25ea85a438946728060708623c26023435173e64731f0b088abf812ce09d18"
+      "sourceSha256": "c5ef76146ae8a323aa39fbc79212b8c126544d53e8d3472ab3074732b4eacc75",
+      "outputSha256": "c5ef76146ae8a323aa39fbc79212b8c126544d53e8d3472ab3074732b4eacc75"
     },
     {
       "target": "convex/lib/definitions/common.ts",
@@ -9193,8 +9310,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/definitions/common.ts",
-      "sourceSha256": "7b6d9f5b035b28ed07ef4da0019f2433142f81abd877cb5d8f011ec60ec3a9d2",
-      "outputSha256": "7b6d9f5b035b28ed07ef4da0019f2433142f81abd877cb5d8f011ec60ec3a9d2"
+      "sourceSha256": "8ecfcd238cea022fceb0e4ccb822b5938935582bbe4bf3232defaba8bde98067",
+      "outputSha256": "8ecfcd238cea022fceb0e4ccb822b5938935582bbe4bf3232defaba8bde98067"
     },
     {
       "target": "convex/lib/documentReferences.ts",
@@ -9202,8 +9319,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/documentReferences.ts",
-      "sourceSha256": "af3bbedb4df68c4dd5498265314082deabffdf6a0ad9af9964d437791e932405",
-      "outputSha256": "af3bbedb4df68c4dd5498265314082deabffdf6a0ad9af9964d437791e932405"
+      "sourceSha256": "7aac2bd7ac66c82194971ab0fe51d3c15fed1ab15540db4203e89afa6eba319b",
+      "outputSha256": "7aac2bd7ac66c82194971ab0fe51d3c15fed1ab15540db4203e89afa6eba319b"
     },
     {
       "target": "convex/lib/domains/contentEditing.ts",
@@ -10018,8 +10135,35 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/publishing/checklist.ts",
-      "sourceSha256": "b5b57a6132ec931d8a67cf578600a7201ea7918e50c38d2ae75ba417f9fc98b3",
-      "outputSha256": "b5b57a6132ec931d8a67cf578600a7201ea7918e50c38d2ae75ba417f9fc98b3"
+      "sourceSha256": "5f9ac159d9c7e9978bd4738ef113573679f46247ed990a1a734cf0e05d130478",
+      "outputSha256": "5f9ac159d9c7e9978bd4738ef113573679f46247ed990a1a734cf0e05d130478"
+    },
+    {
+      "target": "convex/lib/publishing/entryFields.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/lib/publishing/entryFields.ts",
+      "sourceSha256": "39b949ae6171ae2e9126006d1aa984f1242fd36bd6459a00fc344c27a9f20dae",
+      "outputSha256": "39b949ae6171ae2e9126006d1aa984f1242fd36bd6459a00fc344c27a9f20dae"
+    },
+    {
+      "target": "convex/lib/publishing/listRows.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/lib/publishing/listRows.ts",
+      "sourceSha256": "aec285ff9d676ec5631d072db5fd11b9775a6ddb032eaebac624b1e7ebe5069a",
+      "outputSha256": "aec285ff9d676ec5631d072db5fd11b9775a6ddb032eaebac624b1e7ebe5069a"
+    },
+    {
+      "target": "convex/lib/publishing/listRowsBackfill.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/lib/publishing/listRowsBackfill.ts",
+      "sourceSha256": "5c7ef82ab7920055fb87115a592259cfca4f4f906ab583cbb07c9333e2ec8d57",
+      "outputSha256": "5c7ef82ab7920055fb87115a592259cfca4f4f906ab583cbb07c9333e2ec8d57"
     },
     {
       "target": "convex/lib/publishing/localeCandidate.ts",
@@ -10054,8 +10198,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/publishing/pagePurge.ts",
-      "sourceSha256": "99c2a5f6c822b2833b7f51dd5bfbf3bbccbc738f04677667e75fc652585d89c2",
-      "outputSha256": "99c2a5f6c822b2833b7f51dd5bfbf3bbccbc738f04677667e75fc652585d89c2"
+      "sourceSha256": "0caef143f50df69058d69a99db39a3e5bf451ce4f68da40bbf6bc27f49246b7e",
+      "outputSha256": "0caef143f50df69058d69a99db39a3e5bf451ce4f68da40bbf6bc27f49246b7e"
     },
     {
       "target": "convex/lib/publishing/perLanguageBackfill.ts",
@@ -10099,8 +10243,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/publishing/publishGate.ts",
-      "sourceSha256": "c79d64df6d4dec0f360a2c428f7872cc51d6d44083571afe4ed09b72c2f6b1e5",
-      "outputSha256": "c79d64df6d4dec0f360a2c428f7872cc51d6d44083571afe4ed09b72c2f6b1e5"
+      "sourceSha256": "a7600c619b57d4610d0e1e40ab1344106d3246add7bd99334a2577af90eadf04",
+      "outputSha256": "a7600c619b57d4610d0e1e40ab1344106d3246add7bd99334a2577af90eadf04"
     },
     {
       "target": "convex/lib/publishing/revisions.ts",
@@ -10126,8 +10270,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/publishing/search.ts",
-      "sourceSha256": "7683e612c6efecdceb510a37360e02b4b317230077dd34171582a35a566ca8f0",
-      "outputSha256": "7683e612c6efecdceb510a37360e02b4b317230077dd34171582a35a566ca8f0"
+      "sourceSha256": "04655bfbd91d465c78bcb890b80e0312792afaf1b67b9f96337f8b4fd7479711",
+      "outputSha256": "04655bfbd91d465c78bcb890b80e0312792afaf1b67b9f96337f8b4fd7479711"
     },
     {
       "target": "convex/lib/publishing/snapshots.ts",
@@ -10135,8 +10279,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/publishing/snapshots.ts",
-      "sourceSha256": "32162a858974f87d073d8d0b3351f4e3a91789c3edb0bd04dffc5942849fcd55",
-      "outputSha256": "32162a858974f87d073d8d0b3351f4e3a91789c3edb0bd04dffc5942849fcd55"
+      "sourceSha256": "ca4b7e8a0489f08008da12bf05fa72f0be1ea7356927d327c0e2aa0e993e0712",
+      "outputSha256": "ca4b7e8a0489f08008da12bf05fa72f0be1ea7356927d327c0e2aa0e993e0712"
     },
     {
       "target": "convex/lib/publishing/staging.ts",
@@ -10153,8 +10297,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/publishing/translationSwitch.ts",
-      "sourceSha256": "7d72459208961a7f727d2423237fdd0ec7ab20cd2954c77e32838963d7ace0f9",
-      "outputSha256": "7d72459208961a7f727d2423237fdd0ec7ab20cd2954c77e32838963d7ace0f9"
+      "sourceSha256": "fa9372495759807f1ba48ec14c2c53caa7ed206dba2ae4a0f3428b3417290a04",
+      "outputSha256": "fa9372495759807f1ba48ec14c2c53caa7ed206dba2ae4a0f3428b3417290a04"
     },
     {
       "target": "convex/lib/rateLimits.ts",
@@ -10369,8 +10513,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/lib/richtext/write.ts",
-      "sourceSha256": "74e9b28f76e144d121a5e92bb5650b34729f5643d0ec248fd02e37e24dad2895",
-      "outputSha256": "74e9b28f76e144d121a5e92bb5650b34729f5643d0ec248fd02e37e24dad2895"
+      "sourceSha256": "bfe65300bd9df05d6421354abfa739987a3e0b9fc4b8fd6e3d5cccc3c5b60471",
+      "outputSha256": "bfe65300bd9df05d6421354abfa739987a3e0b9fc4b8fd6e3d5cccc3c5b60471"
     },
     {
       "target": "convex/lib/semaphore.ts",
@@ -10639,8 +10783,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/multilingual.test.ts",
-      "sourceSha256": "30ebcc41d0e3d7e92a3c92fe2b4432ed43ff5e528cfb5503ee636c4ec1b34bfb",
-      "outputSha256": "30ebcc41d0e3d7e92a3c92fe2b4432ed43ff5e528cfb5503ee636c4ec1b34bfb"
+      "sourceSha256": "82c6a2921c959b725f5dfccb35c1b125cec30440397bdeaf6187ad8c3c186685",
+      "outputSha256": "82c6a2921c959b725f5dfccb35c1b125cec30440397bdeaf6187ad8c3c186685"
     },
     {
       "target": "convex/onboarding.test.ts",
@@ -10684,8 +10828,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/pageAddress.test.ts",
-      "sourceSha256": "a715f0c8c0117b930854b7f16258a68a7bc7cd5e99e69cbff3c58c35559278f8",
-      "outputSha256": "a715f0c8c0117b930854b7f16258a68a7bc7cd5e99e69cbff3c58c35559278f8"
+      "sourceSha256": "4fdb87823113866620f3acfb91278523476c8b2c4fd5e12b35d93208b95d95e7",
+      "outputSha256": "4fdb87823113866620f3acfb91278523476c8b2c4fd5e12b35d93208b95d95e7"
     },
     {
       "target": "convex/pageAddressAdmission.test.ts",
@@ -10711,8 +10855,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/pageAddressWriterInventory.node.test.ts",
-      "sourceSha256": "4c5e5662166d9467457c760af2e42fa6bc85ccde1a4c693b9104e5a1043a5219",
-      "outputSha256": "4c5e5662166d9467457c760af2e42fa6bc85ccde1a4c693b9104e5a1043a5219"
+      "sourceSha256": "0352210df949f36f605bec8597541f080f42e324648e53ef317d61bfd314ed88",
+      "outputSha256": "0352210df949f36f605bec8597541f080f42e324648e53ef317d61bfd314ed88"
     },
     {
       "target": "convex/pageDescendants.reads.test.ts",
@@ -10811,6 +10955,15 @@
       "outputSha256": "4d9c313d94c0d7e32a12e08180a4ab9d7349762c104ff3747eae04598d5b859b"
     },
     {
+      "target": "convex/postLists.test.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/postLists.test.ts",
+      "sourceSha256": "5ce447fa2bb06b15a01e93746f7b96be36ea5f320ee12b9894f3afe567dbce15",
+      "outputSha256": "5ce447fa2bb06b15a01e93746f7b96be36ea5f320ee12b9894f3afe567dbce15"
+    },
+    {
       "target": "convex/prePublishChecklistCopy.test.ts",
       "origin": "engine",
       "disposition": "runtime",
@@ -10825,8 +10978,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/prePublishChecklistEquivalence.test.ts",
-      "sourceSha256": "2146cbb962bcde539c1288110acd0217f5ed40c4afb11c2dd2015c73ccd15d20",
-      "outputSha256": "2146cbb962bcde539c1288110acd0217f5ed40c4afb11c2dd2015c73ccd15d20"
+      "sourceSha256": "4df4fd1131d9f88669ae58ca942ff1d360a28e64a987bede41b1407a656c8da6",
+      "outputSha256": "4df4fd1131d9f88669ae58ca942ff1d360a28e64a987bede41b1407a656c8da6"
     },
     {
       "target": "convex/presentationCatalogExpansion.test.ts",
@@ -10912,8 +11065,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/publicationWorkers.test.ts",
-      "sourceSha256": "75befb38d273e9b12b2367d962f2a001fc3fa46b3324483b33b36418377cab3a",
-      "outputSha256": "75befb38d273e9b12b2367d962f2a001fc3fa46b3324483b33b36418377cab3a"
+      "sourceSha256": "1915d07b5bb770be9b5302d8bc9dc7230029f4c34de6ecbe0c899c2bf2d60a3d",
+      "outputSha256": "1915d07b5bb770be9b5302d8bc9dc7230029f4c34de6ecbe0c899c2bf2d60a3d"
     },
     {
       "target": "convex/publicAuthorizationMatrix.test.ts",
@@ -11011,8 +11164,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/reducedSelection.runtime.test.ts",
-      "sourceSha256": "d8aa8d0a6a5fc5ed9378f82e16c33c53b3729363612e9639f2a75e013cf132b1",
-      "outputSha256": "d8aa8d0a6a5fc5ed9378f82e16c33c53b3729363612e9639f2a75e013cf132b1"
+      "sourceSha256": "e066236734751a55e10eb991d5bdc01e7570a3e6dd6cafd72e61e46ad627a81a",
+      "outputSha256": "e066236734751a55e10eb991d5bdc01e7570a3e6dd6cafd72e61e46ad627a81a"
     },
     {
       "target": "convex/relations.test.ts",
@@ -11047,8 +11200,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/schema.ts",
-      "sourceSha256": "6954fd5fee5d6594e2d5bd438a1b717852778340abdba782729b217fd6e9fdca",
-      "outputSha256": "6954fd5fee5d6594e2d5bd438a1b717852778340abdba782729b217fd6e9fdca"
+      "sourceSha256": "dd073127d4105292b96c7287acd78c46ddb7d895f3825ab52d542880fc8c60b7",
+      "outputSha256": "dd073127d4105292b96c7287acd78c46ddb7d895f3825ab52d542880fc8c60b7"
     },
     {
       "target": "convex/sharedPendingLocales.test.ts",
@@ -11069,13 +11222,22 @@
       "outputSha256": "f1d9a47a75a037db9964fc974914ba9028a4747a5025e63361fdca4bf3ab74b4"
     },
     {
+      "target": "convex/site/posts.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "convex/site/posts.ts",
+      "sourceSha256": "ce27c63ca652c203df156e8183ecf982f186f7825b9a3c1f194f79b2c16f3aed",
+      "outputSha256": "ce27c63ca652c203df156e8183ecf982f186f7825b9a3c1f194f79b2c16f3aed"
+    },
+    {
       "target": "convex/sitemapPartitions.test.ts",
       "origin": "engine",
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/sitemapPartitions.test.ts",
-      "sourceSha256": "ebcdd2921fbe8dbf04a19d2621cb8f3cd02a3f14bbf46e32c78432b7cb645dfb",
-      "outputSha256": "ebcdd2921fbe8dbf04a19d2621cb8f3cd02a3f14bbf46e32c78432b7cb645dfb"
+      "sourceSha256": "13a5385b6262863cce466292880cf89da38023569eabadb1d3100951ee132c8f",
+      "outputSha256": "13a5385b6262863cce466292880cf89da38023569eabadb1d3100951ee132c8f"
     },
     {
       "target": "convex/softDeleteGuard.test.ts",
@@ -11137,8 +11299,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "convex/unit3PublicationAuth.test.ts",
-      "sourceSha256": "68052b8fa0e75ce6561b88f11f1538c17fc526eb5ab24070ad13dfcf30b8a809",
-      "outputSha256": "68052b8fa0e75ce6561b88f11f1538c17fc526eb5ab24070ad13dfcf30b8a809"
+      "sourceSha256": "b1e9c27cfe3149e31440a7589e66a52716f37fb57eb7ae5b2f1e6aa8ba29acbc",
+      "outputSha256": "b1e9c27cfe3149e31440a7589e66a52716f37fb57eb7ae5b2f1e6aa8ba29acbc"
     },
     {
       "target": "convex/unknownStoredFields.test.ts",
@@ -11241,8 +11403,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "docs/starter/content-model-authoring.md",
-      "sourceSha256": "697ba58d71d42bfe5a495b4ceb134e4f8d4d0016e8f07404c91f7b2944fe3ad3",
-      "outputSha256": "bee22dfbfda1f2e36dd72cc308642307cee860ab2b93f8556c530fc3a5e568b1",
+      "sourceSha256": "afb73f4989f857a1e4b27a7392ce8d5e61643356d49dbb752be39717f395c21e",
+      "outputSha256": "68be5bb154b0899b71d18f9aca2d140abefa13722e9046b19f67b25cb130c36a",
       "deterministicTransforms": [
         {
           "id": "community-surface-selection",
@@ -11274,8 +11436,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "docs/starter/operations.md",
-      "sourceSha256": "d3acd6331808fa9d26a7a0824b24df9d8b646c54b986be51c6ca818200163e71",
-      "outputSha256": "d3acd6331808fa9d26a7a0824b24df9d8b646c54b986be51c6ca818200163e71"
+      "sourceSha256": "b0e0141bfc0570f5cf25ec032201d126fde228901642ebd1a7dad2285ac7f048",
+      "outputSha256": "b0e0141bfc0570f5cf25ec032201d126fde228901642ebd1a7dad2285ac7f048"
     },
     {
       "target": "docs/starter/put-online.md",
@@ -11301,8 +11463,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "docs/starter/site-folder.md",
-      "sourceSha256": "6845d53f66dd371ff307cef9a9cd46f51a2793680dcd2901a5224d9932050516",
-      "outputSha256": "6845d53f66dd371ff307cef9a9cd46f51a2793680dcd2901a5224d9932050516"
+      "sourceSha256": "ed5e3d0a872996c93a94a47985c1818fa28b117e3f6e196a2a65d49f28a37ae7",
+      "outputSha256": "ed5e3d0a872996c93a94a47985c1818fa28b117e3f6e196a2a65d49f28a37ae7"
     },
     {
       "target": "docs/starter/staged-schema-changes.md",
@@ -11346,8 +11508,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "e2e/non-disposable/editor-keys.spec.ts",
-      "sourceSha256": "2e3a09a99b154e6da15765afdb715cf6c7ed5157377cfa0c7bd57fad38ee6087",
-      "outputSha256": "2e3a09a99b154e6da15765afdb715cf6c7ed5157377cfa0c7bd57fad38ee6087"
+      "sourceSha256": "d16c48d84581a99bf4a3f4651c4d6c9bbf649eb02b7da8bdc6bd2a74e03231f3",
+      "outputSha256": "d16c48d84581a99bf4a3f4651c4d6c9bbf649eb02b7da8bdc6bd2a74e03231f3"
     },
     {
       "target": "e2e/non-disposable/preview-click-timing.spec.ts",
@@ -11400,8 +11562,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "engine.manifest.json",
-      "sourceSha256": "05dc6233be0d4795d9ee2da2fcbf8126f14330672c25d69ab70d6b965b8f52ae",
-      "outputSha256": "05dc6233be0d4795d9ee2da2fcbf8126f14330672c25d69ab70d6b965b8f52ae"
+      "sourceSha256": "542886946cd7f5ee06e6494c2cca3a30de84443f6a99081d4277df9cbf551d28",
+      "outputSha256": "542886946cd7f5ee06e6494c2cca3a30de84443f6a99081d4277df9cbf551d28"
     },
     {
       "target": "eslint.config.mjs",
@@ -11451,8 +11613,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "i18n/admin-literal-allowlist.json",
-      "sourceSha256": "c6b866a1afdb4b00d7c2212cfed485955edc3d79e00ec4273357803fac45fda3",
-      "outputSha256": "c6b866a1afdb4b00d7c2212cfed485955edc3d79e00ec4273357803fac45fda3"
+      "sourceSha256": "121f45366ee1e9d7d01336787909526f87f60b2214ce9c6b0ea994ad090c59e6",
+      "outputSha256": "121f45366ee1e9d7d01336787909526f87f60b2214ce9c6b0ea994ad090c59e6"
     },
     {
       "target": "i18n/admin-literal-guard.node.test.ts",
@@ -12362,8 +12524,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/authoring/code/adapt-paste-colour.test.tsx",
-      "sourceSha256": "f4acbf5cbdd966888e916071f3a7b8d416a2291fee2a9a0c6fe6e7dd7037a3d7",
-      "outputSha256": "f4acbf5cbdd966888e916071f3a7b8d416a2291fee2a9a0c6fe6e7dd7037a3d7"
+      "sourceSha256": "7c2df1d7848606c49ad0eaabb80f8027a4c069d92eeddbc6a1f91323d4b20eab",
+      "outputSha256": "7c2df1d7848606c49ad0eaabb80f8027a4c069d92eeddbc6a1f91323d4b20eab"
     },
     {
       "target": "lib/blocks/authoring/code/adapt-paste.node.test.ts",
@@ -12402,13 +12564,22 @@
       "outputSha256": "a2b14f84070aed6d9750b29ade65dd491db43606c60d636036f5bae5fe1b9836"
     },
     {
+      "target": "lib/blocks/authoring/code/card-links.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "lib/blocks/authoring/code/card-links.ts",
+      "sourceSha256": "6ea4e3bf9c719db531542a0db8fbbbad282170bc4d10f50cfeb4c16b72afd359",
+      "outputSha256": "6ea4e3bf9c719db531542a0db8fbbbad282170bc4d10f50cfeb4c16b72afd359"
+    },
+    {
       "target": "lib/blocks/authoring/code/check-types.ts",
       "origin": "engine",
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/authoring/code/check-types.ts",
-      "sourceSha256": "22a0b5d40769f18a8bf3fe198c701a99a9405b578dccbf61ef768e2922999e94",
-      "outputSha256": "22a0b5d40769f18a8bf3fe198c701a99a9405b578dccbf61ef768e2922999e94"
+      "sourceSha256": "bfed18e8b05992b1d21dff378c1f64d391c413dadf0834f5f9fbeaafc02677f3",
+      "outputSha256": "bfed18e8b05992b1d21dff378c1f64d391c413dadf0834f5f9fbeaafc02677f3"
     },
     {
       "target": "lib/blocks/authoring/code/class-order.ts",
@@ -12425,8 +12596,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/authoring/code/compare-block.ts",
-      "sourceSha256": "652765b28c23258aa304a326986fb2c6aa99c7a14b3eafe3f7a5e661476431b8",
-      "outputSha256": "652765b28c23258aa304a326986fb2c6aa99c7a14b3eafe3f7a5e661476431b8"
+      "sourceSha256": "436c1123d7a35894bbf82247fa900f043a4ef9e616262ac07cea2aba28381d0e",
+      "outputSha256": "436c1123d7a35894bbf82247fa900f043a4ef9e616262ac07cea2aba28381d0e"
     },
     {
       "target": "lib/blocks/authoring/code/compare-words.ts",
@@ -12443,8 +12614,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/authoring/code/content-list.ts",
-      "sourceSha256": "6355bf2fab8aa2f198b1d99d3d6cba2a5ccf98da5fad8b05bef6f5b9b1e588c1",
-      "outputSha256": "6355bf2fab8aa2f198b1d99d3d6cba2a5ccf98da5fad8b05bef6f5b9b1e588c1"
+      "sourceSha256": "4f4ad68686cd92afd2c70d6a78249965318b963d3dc57c7aa8ac64b0f5dfcd95",
+      "outputSha256": "4f4ad68686cd92afd2c70d6a78249965318b963d3dc57c7aa8ac64b0f5dfcd95"
     },
     {
       "target": "lib/blocks/authoring/code/dark-colours.ts",
@@ -12812,8 +12983,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/authoring/code/tree.ts",
-      "sourceSha256": "65b9a2204d97857bc453703f759c365f682eb170e2ab73680669fa78a8fd4114",
-      "outputSha256": "65b9a2204d97857bc453703f759c365f682eb170e2ab73680669fa78a8fd4114"
+      "sourceSha256": "9ebb4bc9aa1a8b8dbe0035074d8fb6a3de7605208e748bb0785369143bd4c375",
+      "outputSha256": "9ebb4bc9aa1a8b8dbe0035074d8fb6a3de7605208e748bb0785369143bd4c375"
     },
     {
       "target": "lib/blocks/authoring/conditional-contact-coverage.test.tsx",
@@ -12992,8 +13163,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/authoring/duplicate.test.ts",
-      "sourceSha256": "e9f553d6c877ae64390ecc1ee9a091cd69f1afacee378a88f44530f02b6b502d",
-      "outputSha256": "e9f553d6c877ae64390ecc1ee9a091cd69f1afacee378a88f44530f02b6b502d"
+      "sourceSha256": "547a29dc616e4b58975e5e1caa60ff0f569363b67e8f9c09ad3bedc7b22d36a1",
+      "outputSha256": "547a29dc616e4b58975e5e1caa60ff0f569363b67e8f9c09ad3bedc7b22d36a1"
     },
     {
       "target": "lib/blocks/authoring/duplicate.ts",
@@ -13154,8 +13325,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/authoring/paste-prompts.ts",
-      "sourceSha256": "8dd568b96a85929ec5b479bc8a320d7d0b10caa6c7af62e6ebffaaff58209e52",
-      "outputSha256": "8dd568b96a85929ec5b479bc8a320d7d0b10caa6c7af62e6ebffaaff58209e52"
+      "sourceSha256": "3313258900b42b0daaf5804fb42b6a71532beb929e84f92e2e2e83e1c1a80c86",
+      "outputSha256": "3313258900b42b0daaf5804fb42b6a71532beb929e84f92e2e2e83e1c1a80c86"
     },
     {
       "target": "lib/blocks/authoring/paths.ts",
@@ -13619,7 +13790,7 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/builder.ts",
-      "sourceSha256": "08b3c7730fd8331c92643e6f6487e1c5c996a8ffdeb07d9171217b16fd6bf23d",
+      "sourceSha256": "99978ccdea58b6d414bef3f061e09db0751967c935b552bc7ed52be4b9caca3f",
       "outputSha256": "84f7a23e667c8e0dd56f33d2f9ff49496fc4096144f11f58975db53da34fcc76",
       "deterministicTransforms": [
         {
@@ -13652,8 +13823,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/count-page-h1.ts",
-      "sourceSha256": "e9fc272743299b4ac5571ad97d3086cc0b8942557ae806aab7f769fc95af6fe5",
-      "outputSha256": "e9fc272743299b4ac5571ad97d3086cc0b8942557ae806aab7f769fc95af6fe5"
+      "sourceSha256": "a2f5f38f19579dafe9417f7c2e8d13be603fe41091222148f8701adb6968589e",
+      "outputSha256": "a2f5f38f19579dafe9417f7c2e8d13be603fe41091222148f8701adb6968589e"
     },
     {
       "target": "lib/blocks/default-presentations.test.ts",
@@ -13681,6 +13852,24 @@
       "source": "lib/blocks/empty-looks.ts",
       "sourceSha256": "4c39c102cd8a4f575e91e5cff9eff5f3fac6b6fdb2a2babda407579b6d469883",
       "outputSha256": "4c39c102cd8a4f575e91e5cff9eff5f3fac6b6fdb2a2babda407579b6d469883"
+    },
+    {
+      "target": "lib/blocks/fill-lists.test.tsx",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "lib/blocks/fill-lists.test.tsx",
+      "sourceSha256": "e9bef60e72c313a70e35881a3455c10ff224445ea209fbccbb14ea352cd954de",
+      "outputSha256": "e9bef60e72c313a70e35881a3455c10ff224445ea209fbccbb14ea352cd954de"
+    },
+    {
+      "target": "lib/blocks/fill-lists.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "lib/blocks/fill-lists.ts",
+      "sourceSha256": "605e170a423d5495410ad72489c0416899d2126acf7d6948d5f4ad258ed03cfb",
+      "outputSha256": "605e170a423d5495410ad72489c0416899d2126acf7d6948d5f4ad258ed03cfb"
     },
     {
       "target": "lib/blocks/flatten-content.test.ts",
@@ -13769,8 +13958,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/links.ts",
-      "sourceSha256": "c7a0a9e03cbdee6cd864ff7906709b46769b1226a53f89b032b0869003a293dd",
-      "outputSha256": "c7a0a9e03cbdee6cd864ff7906709b46769b1226a53f89b032b0869003a293dd"
+      "sourceSha256": "1593128fa1c162b8504af4c62843e998217d00650ec502b65a884be3ef395a7e",
+      "outputSha256": "1593128fa1c162b8504af4c62843e998217d00650ec502b65a884be3ef395a7e"
     },
     {
       "target": "lib/blocks/media-urls.test.ts",
@@ -13814,8 +14003,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/page-heading-readers.node.test.ts",
-      "sourceSha256": "033432dc82557da35628b9962beddb5ea1fc5c07ab05efdabe156491f2dd6d79",
-      "outputSha256": "033145b2990ef40764611d6d88ea3e25c1cb841b37cca3604978e8744de91ea0",
+      "sourceSha256": "ec74d6e8533daa9298e4517e9c9c17259017174747bf936e5203b4f1c4147b48",
+      "outputSha256": "748565c92a50476aa5630a0c13fea3eca6d6d62ff042a6aed483c16f1018162d",
       "deterministicTransforms": [
         {
           "id": "community-surface-selection",
@@ -13892,8 +14081,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/blocks/render-context.ts",
-      "sourceSha256": "b36c33973899a82a352bb25a4876c397b29a8121ac7ce452cc8ca754ba5ad2ea",
-      "outputSha256": "b36c33973899a82a352bb25a4876c397b29a8121ac7ce452cc8ca754ba5ad2ea"
+      "sourceSha256": "276c6bc0c433208c49bf52b31275df15fac3f6d6de668777cf7c5a2e8fca6290",
+      "outputSha256": "276c6bc0c433208c49bf52b31275df15fac3f6d6de668777cf7c5a2e8fca6290"
     },
     {
       "target": "lib/blocks/rich-text-import-publish.test.tsx",
@@ -14283,6 +14472,15 @@
       "outputSha256": "2441c12d1a7b358dc58ab3d051077a8c1d48fb7bface3bcce4c7281ff479ed79"
     },
     {
+      "target": "lib/cms/fill-page-lists.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "lib/cms/fill-page-lists.ts",
+      "sourceSha256": "4fa7832ffb7bcdfe78892b09c1b1b8db52b69093f6a0a9c8455b16882b7e2cc4",
+      "outputSha256": "4fa7832ffb7bcdfe78892b09c1b1b8db52b69093f6a0a9c8455b16882b7e2cc4"
+    },
+    {
       "target": "lib/cms/public-language-closure.node.test.ts",
       "origin": "engine",
       "disposition": "runtime",
@@ -14342,8 +14540,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/content-types/authoring/generate.test.ts",
-      "sourceSha256": "d28e9a7749d058b25c2939fc43387da0da29c9805c7fd2a63f3bc6c01c65fb8a",
-      "outputSha256": "d28e9a7749d058b25c2939fc43387da0da29c9805c7fd2a63f3bc6c01c65fb8a"
+      "sourceSha256": "884aa90deec48509b8474db5f1544197d07f868b176e85613e604b13e766da03",
+      "outputSha256": "884aa90deec48509b8474db5f1544197d07f868b176e85613e604b13e766da03"
     },
     {
       "target": "lib/content-types/authoring/generate.ts",
@@ -14351,8 +14549,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/content-types/authoring/generate.ts",
-      "sourceSha256": "f24a01362d9a7fd6ce89db99bcdebbc55ad686942f1b84bfa4fc560864386a25",
-      "outputSha256": "f24a01362d9a7fd6ce89db99bcdebbc55ad686942f1b84bfa4fc560864386a25"
+      "sourceSha256": "706120eaabb8a60de7d965072fae85aef6fb225f61f9da79a9086dbf4f0df284",
+      "outputSha256": "706120eaabb8a60de7d965072fae85aef6fb225f61f9da79a9086dbf4f0df284"
     },
     {
       "target": "lib/content-types/authoring/manifest.ts",
@@ -14429,8 +14627,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/content-types/authoring/scaffold.ts",
-      "sourceSha256": "999883538a753e22db4d942b466a0aeb268426ed7d56f15c286c5cfd2c76b14a",
-      "outputSha256": "999883538a753e22db4d942b466a0aeb268426ed7d56f15c286c5cfd2c76b14a"
+      "sourceSha256": "dcd210991526caa34a01ab7d33f7ae3ec1568da2d34cb041f45595ad0162ff9e",
+      "outputSha256": "dcd210991526caa34a01ab7d33f7ae3ec1568da2d34cb041f45595ad0162ff9e"
     },
     {
       "target": "lib/content-types/authoring/spec.test.ts",
@@ -14438,8 +14636,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/content-types/authoring/spec.test.ts",
-      "sourceSha256": "423c48e979d701349d87378ccb68ddfefb79a1d51481e3a65ee2a2f4f618ab81",
-      "outputSha256": "423c48e979d701349d87378ccb68ddfefb79a1d51481e3a65ee2a2f4f618ab81"
+      "sourceSha256": "dcccbb22cf86052cd0d47235faa137b4475f212fd99139a5eefa6775297263e2",
+      "outputSha256": "dcccbb22cf86052cd0d47235faa137b4475f212fd99139a5eefa6775297263e2"
     },
     {
       "target": "lib/content-types/authoring/spec.ts",
@@ -14447,8 +14645,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/content-types/authoring/spec.ts",
-      "sourceSha256": "92058c48b5c636070ffe9a59b9c8ec94fb61c8738ae21b98d5ad7eae2da9d37a",
-      "outputSha256": "92058c48b5c636070ffe9a59b9c8ec94fb61c8738ae21b98d5ad7eae2da9d37a"
+      "sourceSha256": "3ff6bcb0d91ac270dea51dde3f611990979a1db70576e73626e19ec45cb9d52b",
+      "outputSha256": "3ff6bcb0d91ac270dea51dde3f611990979a1db70576e73626e19ec45cb9d52b"
     },
     {
       "target": "lib/content-types/authoring/verify.test.ts",
@@ -14476,6 +14674,15 @@
       "source": "lib/content-types/starter-curation.ts",
       "sourceSha256": "6adb00364e02ba1746c53d734d37865a61a706344a4f51f1daa8e97e9e15d85a",
       "outputSha256": "6adb00364e02ba1746c53d734d37865a61a706344a4f51f1daa8e97e9e15d85a"
+    },
+    {
+      "target": "lib/content-types/tag-ids.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "lib/content-types/tag-ids.ts",
+      "sourceSha256": "1f3041c461c228516e2b052e831b5d7fc45dcb7222f6453f89b8aaad05f94bc7",
+      "outputSha256": "1f3041c461c228516e2b052e831b5d7fc45dcb7222f6453f89b8aaad05f94bc7"
     },
     {
       "target": "lib/convex-connection.ts",
@@ -14633,8 +14840,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/factories/gate.node.test.ts",
-      "sourceSha256": "b850fcec811e6669e5dd08bea9a138fc3f8d79ce2f0df4c030e1ac76f5a6ebf0",
-      "outputSha256": "b850fcec811e6669e5dd08bea9a138fc3f8d79ce2f0df4c030e1ac76f5a6ebf0"
+      "sourceSha256": "4534dfe049734447741fa5d49a418dd165bccb3779e1213d94376fe7c1572ea6",
+      "outputSha256": "4534dfe049734447741fa5d49a418dd165bccb3779e1213d94376fe7c1572ea6"
     },
     {
       "target": "lib/factories/gate.ts",
@@ -14783,8 +14990,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/humanize.ts",
-      "sourceSha256": "a9fba89d7cb80c1f353dd3f2b305af318d52e0c2e8d0c2b5d7a984b2784f615d",
-      "outputSha256": "a9fba89d7cb80c1f353dd3f2b305af318d52e0c2e8d0c2b5d7a984b2784f615d"
+      "sourceSha256": "cfcd2a55aa5591913231d6d676902d38a566f0813644030c8ffa3aba654177d5",
+      "outputSha256": "cfcd2a55aa5591913231d6d676902d38a566f0813644030c8ffa3aba654177d5"
     },
     {
       "target": "lib/i18n/admin-dictionaries.test.ts",
@@ -14882,8 +15089,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/i18n/caught-error.ts",
-      "sourceSha256": "240b8dc2ca400410bb2f1ca38d61738eccdff4da08561aba0849454f89516946",
-      "outputSha256": "240b8dc2ca400410bb2f1ca38d61738eccdff4da08561aba0849454f89516946"
+      "sourceSha256": "c00e5b0e72bbe62fd96931d01b17bd185711d302b6b688401f04ca7a607ade1d",
+      "outputSha256": "c00e5b0e72bbe62fd96931d01b17bd185711d302b6b688401f04ca7a607ade1d"
     },
     {
       "target": "lib/i18n/config.test.ts",
@@ -14900,8 +15107,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/i18n/config.ts",
-      "sourceSha256": "19a21309991d9de083f4ea17cbe29b8479e3dd6b1d890bef49b16955adb35d9f",
-      "outputSha256": "19a21309991d9de083f4ea17cbe29b8479e3dd6b1d890bef49b16955adb35d9f"
+      "sourceSha256": "fa4e57a6b6fc60fdfb6e74e8547e86a465aab03ecf0111d0557247e5dc2a10b6",
+      "outputSha256": "fa4e57a6b6fc60fdfb6e74e8547e86a465aab03ecf0111d0557247e5dc2a10b6"
     },
     {
       "target": "lib/i18n/content-defaults.test.ts",
@@ -15035,8 +15242,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/i18n/site-date.test.ts",
-      "sourceSha256": "6005d00f2b6cd3707e47fef23732e078cb8d08d4f6d41fbf50e686ac41f72b01",
-      "outputSha256": "6005d00f2b6cd3707e47fef23732e078cb8d08d4f6d41fbf50e686ac41f72b01"
+      "sourceSha256": "a0c76d118ce94be6b8a474657881dbcff974363752a2667f0ea4bc92e70f3677",
+      "outputSha256": "a0c76d118ce94be6b8a474657881dbcff974363752a2667f0ea4bc92e70f3677"
     },
     {
       "target": "lib/i18n/site-date.ts",
@@ -15044,8 +15251,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/i18n/site-date.ts",
-      "sourceSha256": "e4dc2478cf1a0f53eed169c198cbe0f1cc367bc1721cb4e1b34be9c269e94d8c",
-      "outputSha256": "e4dc2478cf1a0f53eed169c198cbe0f1cc367bc1721cb4e1b34be9c269e94d8c"
+      "sourceSha256": "0718a209df6751032b96917a6717ff615f86f47b2f9cee1fbc33eb095d2d6708",
+      "outputSha256": "0718a209df6751032b96917a6717ff615f86f47b2f9cee1fbc33eb095d2d6708"
     },
     {
       "target": "lib/i18n/site-description.test.ts",
@@ -15581,8 +15788,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/pages/public-locale-content.ts",
-      "sourceSha256": "a54611679e422df85850a7868aa195908afe2de49833c4182333a3c9448a61dc",
-      "outputSha256": "a54611679e422df85850a7868aa195908afe2de49833c4182333a3c9448a61dc"
+      "sourceSha256": "6132f8a4b8737d81c6699a769a491f3648416f916a31b0600ddcb76fe7a80fde",
+      "outputSha256": "6132f8a4b8737d81c6699a769a491f3648416f916a31b0600ddcb76fe7a80fde"
     },
     {
       "target": "lib/pages/url.test.ts",
@@ -15599,8 +15806,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/pages/url.ts",
-      "sourceSha256": "8f1d63d9f58b67607fdda89be91d0e781b6b10e44df5d5ebae1ab86df0096b04",
-      "outputSha256": "8f1d63d9f58b67607fdda89be91d0e781b6b10e44df5d5ebae1ab86df0096b04"
+      "sourceSha256": "1d6bf02a60937e6caaf7f2f451b0404b4457630fe24f9c4b1a25f4fa46a50219",
+      "outputSha256": "1d6bf02a60937e6caaf7f2f451b0404b4457630fe24f9c4b1a25f4fa46a50219"
     },
     {
       "target": "lib/place.ts",
@@ -16064,8 +16271,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/check-update.node.test.ts",
-      "sourceSha256": "98f0c27c093aa4b194798400bacee4380eff88096bfb07f92e525c3f2755b598",
-      "outputSha256": "98f0c27c093aa4b194798400bacee4380eff88096bfb07f92e525c3f2755b598"
+      "sourceSha256": "39056d64df6ba6f77399b1d07a56ae503bb201a052b14d39ee9f7cb7bfba4ecb",
+      "outputSha256": "39056d64df6ba6f77399b1d07a56ae503bb201a052b14d39ee9f7cb7bfba4ecb"
     },
     {
       "target": "lib/site/check-update.ts",
@@ -16127,8 +16334,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/first-copies.ts",
-      "sourceSha256": "2f09b5e911169a16d4d1659ed2f7471f8891f37aecdded0438796ee09fe3cfe6",
-      "outputSha256": "2f09b5e911169a16d4d1659ed2f7471f8891f37aecdded0438796ee09fe3cfe6"
+      "sourceSha256": "49c80f53adf9427c37231597591d8f62e14851df33d036547ccb3cffbbb39cf0",
+      "outputSha256": "49c80f53adf9427c37231597591d8f62e14851df33d036547ccb3cffbbb39cf0"
     },
     {
       "target": "lib/site/first-copy-list/a-styles-parts.ts",
@@ -16154,8 +16361,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/first-copy-list/c-content.ts",
-      "sourceSha256": "57d07551c3e03b4e6432e14ffaa0496eb9db226f7c16657749ba9bbaacbdf5d5",
-      "outputSha256": "57d07551c3e03b4e6432e14ffaa0496eb9db226f7c16657749ba9bbaacbdf5d5"
+      "sourceSha256": "74f16ab78c5614e3be888c189c8db97786529a3b3c9aa9d82214ab30ecf2043d",
+      "outputSha256": "74f16ab78c5614e3be888c189c8db97786529a3b3c9aa9d82214ab30ecf2043d"
     },
     {
       "target": "lib/site/first-copy-list/core.ts",
@@ -16190,8 +16397,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/generated-outputs.ts",
-      "sourceSha256": "6cdd0341a35916d5596bdb883e411af74e97f13c662f5aeab1cb96e1d5635969",
-      "outputSha256": "6cdd0341a35916d5596bdb883e411af74e97f13c662f5aeab1cb96e1d5635969"
+      "sourceSha256": "c9a7c7297698e6b4bfff6f6ce57fdb8e2383ee333036a49908566a2266532f6f",
+      "outputSha256": "c9a7c7297698e6b4bfff6f6ce57fdb8e2383ee333036a49908566a2266532f6f"
     },
     {
       "target": "lib/site/git-history.ts",
@@ -16388,8 +16595,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/remove-part.ts",
-      "sourceSha256": "d71bb7795002ac5fc392e19e303434bf4c6160508a5b95f30d7331bc7b6ae0c2",
-      "outputSha256": "d71bb7795002ac5fc392e19e303434bf4c6160508a5b95f30d7331bc7b6ae0c2"
+      "sourceSha256": "b8f72da6854bfcb92a59f4591c001439822d3af450dedfb0201062af25f51438",
+      "outputSha256": "b8f72da6854bfcb92a59f4591c001439822d3af450dedfb0201062af25f51438"
     },
     {
       "target": "lib/site/removed-fields.node.test.ts",
@@ -16442,8 +16649,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/site-check.node.test.ts",
-      "sourceSha256": "cd32c6db6e37adda911f9143b081ed85c8870785c808180a2073719114724a3a",
-      "outputSha256": "cd32c6db6e37adda911f9143b081ed85c8870785c808180a2073719114724a3a"
+      "sourceSha256": "1ff43ee2c442930240b517cf999d9663e814f9f661434d51abbfc950c9062d86",
+      "outputSha256": "1ff43ee2c442930240b517cf999d9663e814f9f661434d51abbfc950c9062d86"
     },
     {
       "target": "lib/site/site-check.ts",
@@ -16451,8 +16658,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/site/site-check.ts",
-      "sourceSha256": "28a963a6b22ceaa13447c327958afc1fb6fd733ddc2d9d2ecfb7f202354bfae3",
-      "outputSha256": "28a963a6b22ceaa13447c327958afc1fb6fd733ddc2d9d2ecfb7f202354bfae3"
+      "sourceSha256": "65cc95455d90b73af4ce720fbc21dc22ec96939a22369836c45841cb937d533c",
+      "outputSha256": "65cc95455d90b73af4ce720fbc21dc22ec96939a22369836c45841cb937d533c"
     },
     {
       "target": "lib/site/site-css.node.test.ts",
@@ -16561,6 +16768,33 @@
       "source": "lib/site/templates/header/phone-menu.tsx",
       "sourceSha256": "d2aa92f8f2cfc384ac9cf5e6872ece557e5826446cf74a6f1069b98c9b0ae660",
       "outputSha256": "d2aa92f8f2cfc384ac9cf5e6872ece557e5826446cf74a6f1069b98c9b0ae660"
+    },
+    {
+      "target": "lib/site/templates/post/content-type.json",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "lib/site/templates/post/content-type.json",
+      "sourceSha256": "4867fe58b1aa0832de9099bce1e1f1e99d504d4414bd18209ce158885fec6320",
+      "outputSha256": "4867fe58b1aa0832de9099bce1e1f1e99d504d4414bd18209ce158885fec6320"
+    },
+    {
+      "target": "lib/site/templates/post/descriptor.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "lib/site/templates/post/descriptor.ts",
+      "sourceSha256": "73f252e85c7f29aef4b7b2699e13c6cd733d7ad9d255d0109e71414082750da2",
+      "outputSha256": "73f252e85c7f29aef4b7b2699e13c6cd733d7ad9d255d0109e71414082750da2"
+    },
+    {
+      "target": "lib/site/templates/post/renderer.tsx",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "lib/site/templates/post/renderer.tsx",
+      "sourceSha256": "7203438e108ad65237e37414fb030816a6894c3e3636d08b5d94fc1a91cf6039",
+      "outputSha256": "7203438e108ad65237e37414fb030816a6894c3e3636d08b5d94fc1a91cf6039"
     },
     {
       "target": "lib/site/templates/shadcn.css",
@@ -16820,8 +17054,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "lib/use-drag-reorder.ts",
-      "sourceSha256": "e27b627be1ed969cf28cf0bb0c4a193a8d92bc5cd9dbe7fd8e0dad0487317eaa",
-      "outputSha256": "e27b627be1ed969cf28cf0bb0c4a193a8d92bc5cd9dbe7fd8e0dad0487317eaa"
+      "sourceSha256": "5b01cd3ed189a057ab7bc4d3ef02ef7d9f88ed5f642e06e7f832d115d4318d05",
+      "outputSha256": "5b01cd3ed189a057ab7bc4d3ef02ef7d9f88ed5f642e06e7f832d115d4318d05"
     },
     {
       "target": "lib/utils.test.ts",
@@ -16856,8 +17090,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "messages/admin/en.json",
-      "sourceSha256": "466d81eb04315649eea4b46e7047cdeecb9b31cfc681a11974a975a1f952a575",
-      "outputSha256": "95a0c9085fb5c601afcfa7dd2f11dee8bea09094d9ffbf6ee49bb3bb6cb394e9",
+      "sourceSha256": "7097bd3dea4db3bb66c996b1c25e73c5eb4930f63af58afbd30c47f330fa07e5",
+      "outputSha256": "428d2863e63886d88bb01060f4a0bda7582f327fcf392f404f454f51d9b1a68e",
       "deterministicTransforms": [
         {
           "id": "content-type-selection",
@@ -16871,8 +17105,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "messages/admin/fr.json",
-      "sourceSha256": "0507e27e58f5d8c43cb1e3f98558ec68ceffc7baf6282e2da5b934ce48145a8f",
-      "outputSha256": "aa592ce38d43d211f1f5bc716b26ae2f80c5b21d1893f3721f66c00e92fc3a4c",
+      "sourceSha256": "a482469270c6799bf21a7929257f34e150e15c7ecf28ca766741b6b7f426105e",
+      "outputSha256": "6fe4f6e94ad9e4a5136418b40ca22c6118fd4c0613f62209cc7cf394141fa205",
       "deterministicTransforms": [
         {
           "id": "content-type-selection",
@@ -16895,8 +17129,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "package.json",
-      "sourceSha256": "a99a15705a7170e3f27e8281af6ec2d156db4266b9483dcfb09b741450da7335",
-      "outputSha256": "4c78e23bcff957f6c0d34bd1d47b6b0e79a77ccf192c61ccad5c9be83ba4b611",
+      "sourceSha256": "df1e0ec02de77001cff3525dd11b404e3ea568748a2ddae35ca6155766a523ec",
+      "outputSha256": "a5fc7d846b938dd17ca5c0598d332b065516a006594c71775456fe13e5e90934",
       "deterministicTransforms": [
         {
           "id": "package-overlay",
@@ -16928,8 +17162,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "pnpm-lock.yaml",
-      "sourceSha256": "ec495a10731892af6e413a8aa3157b2260cc95ae38155360fe7ce3888511aa70",
-      "outputSha256": "dfc48a061f59e7de8d1caddc29743c435637204d7e8b82ade9f7a955edfafe80",
+      "sourceSha256": "b21d067719af934b4cec706e7eaabae8cdf306dc8a6462b227e98619c3611569",
+      "outputSha256": "2483c5483030c2db268f0643d0515b0dfea1753e05e3d000bdcbf46ced496716",
       "deterministicTransforms": [
         {
           "id": "package-overlay",
@@ -16943,8 +17177,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "pnpm-workspace.yaml",
-      "sourceSha256": "dfb76b85236ba4ca8a216de453b0b5ea9a5aa47bbff12f5e6ef031b1b716f04b",
-      "outputSha256": "dfb76b85236ba4ca8a216de453b0b5ea9a5aa47bbff12f5e6ef031b1b716f04b"
+      "sourceSha256": "411353ed83c38aa1e757f167df13108ac29c8f9c20672ac9a3d2d22352fdc63c",
+      "outputSha256": "411353ed83c38aa1e757f167df13108ac29c8f9c20672ac9a3d2d22352fdc63c"
     },
     {
       "target": "postcss.config.mjs",
@@ -18457,8 +18691,8 @@
       "disposition": "ship",
       "kind": "governed",
       "source": "starter.transitions.json",
-      "sourceSha256": "c68a6cec51b4946f11d8c3e4ecdb1e718310aacf5e8982e4579360d366c44509",
-      "outputSha256": "c68a6cec51b4946f11d8c3e4ecdb1e718310aacf5e8982e4579360d366c44509"
+      "sourceSha256": "659dc4b5581697aa4b53d751b48362bf7278dcca6e5a5fa505f58990d02b524d",
+      "outputSha256": "659dc4b5581697aa4b53d751b48362bf7278dcca6e5a5fa505f58990d02b524d"
     },
     {
       "target": "test-utils/admin-i18n.tsx",
@@ -18484,8 +18718,8 @@
       "disposition": "runtime",
       "kind": "runtime",
       "source": "test-utils/authorization-matrix/content.ts",
-      "sourceSha256": "0a03d119464463ca4e95ed882a183d00c21ff8e916ef7ce6c0a6f196d6d18215",
-      "outputSha256": "0a03d119464463ca4e95ed882a183d00c21ff8e916ef7ce6c0a6f196d6d18215"
+      "sourceSha256": "64247215e8b5502aafeb66469866f258f56cf5bcd6fac407acd248f61b4b7aaf",
+      "outputSha256": "64247215e8b5502aafeb66469866f258f56cf5bcd6fac407acd248f61b4b7aaf"
     },
     {
       "target": "test-utils/authorization-matrix/core_language.ts",
@@ -18684,6 +18918,24 @@
       "source": "test-utils/page-duplicate-rows.ts",
       "sourceSha256": "a1997bcca9501d194ac8e377d31de1da57a18276c2a2d2e5d7cdf98e62b7021c",
       "outputSha256": "a1997bcca9501d194ac8e377d31de1da57a18276c2a2d2e5d7cdf98e62b7021c"
+    },
+    {
+      "target": "test-utils/post-list-renderers.tsx",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "test-utils/post-list-renderers.tsx",
+      "sourceSha256": "e621f16ddeefd4e7457633722999bab36215696a3ddf453f91324b8626a4ff1e",
+      "outputSha256": "e621f16ddeefd4e7457633722999bab36215696a3ddf453f91324b8626a4ff1e"
+    },
+    {
+      "target": "test-utils/post-lists.ts",
+      "origin": "engine",
+      "disposition": "runtime",
+      "kind": "runtime",
+      "source": "test-utils/post-lists.ts",
+      "sourceSha256": "77e71d1ff0b62fba44f7a66c986d4f317b5c2df1ed6809031894d5e96fe2ef8c",
+      "outputSha256": "77e71d1ff0b62fba44f7a66c986d4f317b5c2df1ed6809031894d5e96fe2ef8c"
     },
     {
       "target": "test-utils/presentation-catalog.ts",

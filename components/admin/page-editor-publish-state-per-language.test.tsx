@@ -355,6 +355,19 @@ describe("the publish state of each language", () => {
     expectState("fr", "unpublished")
   })
 
+  it.each([
+    ["put back to the saved word", false],
+    ["still wrong", true],
+  ] as const)("a word typed in French is %s, then English is opened at once: French keeps a browser copy: %s", async (_case, wrong) => {
+    mount({ entries: published("en", "fr"), contentLocale: "fr" })
+    const frenchCopy = () => Object.keys(window.sessionStorage).find((key) => key.endsWith(":recovery:fr"))
+    fireEvent.change(titleBox(), { target: { value: "Wrong word" } })
+    await waitFor(() => expect(frenchCopy()).toBeDefined())
+    if (!wrong) fireEvent.change(titleBox(), { target: { value: TITLES.fr! } })
+    await goTo("en")
+    expect(frenchCopy() !== undefined).toBe(wrong)
+  })
+
   it("Discard in one language does not clear another language", async () => {
     mount({ entries: published("en", "fr"), contentLocale: "fr" })
     await saveEdit("French edit")

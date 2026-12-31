@@ -31,7 +31,7 @@ export const LOCALE_DEFINITIONS = [
   { code: "ko", direction: "ltr" },
 ] as const satisfies readonly LocaleDefinition[];
 
-type KnownLocale = (typeof LOCALE_DEFINITIONS)[number]["code"];
+export type KnownLocale = (typeof LOCALE_DEFINITIONS)[number]["code"];
 
 export const SUPPORTED_LOCALES: readonly KnownLocale[] =
   LOCALE_DEFINITIONS.map(({ code }) => code);

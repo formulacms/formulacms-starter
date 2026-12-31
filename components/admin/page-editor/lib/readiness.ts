@@ -1,4 +1,4 @@
-import { isMissingPageName } from "./checklist"
+import { isEntryFieldItem, isMissingPageName } from "./checklist"
 import { isWarningGap } from "@/convex/lib/blocks/requiredFields"
 import type { PrePublishChecklist } from "./types"
 import en from "@/messages/admin/en.json"
@@ -44,6 +44,10 @@ const CONTENT_ISSUE_CODES = new Set([
   "placeholder_image",
   "placeholder_icon",
   "optional_empty",
+  "list_without_posts",
+  "list_not_fillable",
+  "list_without_title",
+  "list_place_empty",
 ])
 
 export function isChecklistHeading(item: PrePublishChecklistItem) {
@@ -60,6 +64,7 @@ export function hasChecklistBlockField(item: PrePublishChecklistItem) {
     item.code === "broken_internal_link" ||
     item.code === "archived_relation_target" ||
     isLinkWarning(item) ||
+    item.code === "list_without_posts" ||
     isWarningGap(item.code)
 }
 
@@ -120,7 +125,7 @@ export function buildPageReadinessSuggestions(
       id: "focus-field",
       label: isLinkWarning(fieldWarning)
         ? t("editText")
-        : target.blockId && target.fieldPath
+        : target.fieldPath
           ? t("goToField", { label: target.label })
           : t("reviewContent"),
       item: fieldWarning,
@@ -131,7 +136,7 @@ export function buildPageReadinessSuggestions(
     const target = resolveTarget(fieldBlocker)
     suggestions.push({
       id: "focus-field",
-      label: hasChecklistBlockField(fieldBlocker) && target.blockId && target.fieldPath
+      label: target.fieldPath && (isEntryFieldItem(fieldBlocker) || hasChecklistBlockField(fieldBlocker))
         ? t("goToField", { label: target.label })
         : t("reviewContent"),
       item: fieldBlocker,

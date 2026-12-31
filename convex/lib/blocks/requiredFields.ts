@@ -7,6 +7,8 @@ import {
   isPrimitiveValueEmpty,
   type Primitive,
 } from "./primitives"
+import { listGaps } from "./listPlaces"
+import { isMadeRow, withoutHandRows } from "./listSettings"
 import { walkDef, walkFieldMap } from "./walk"
 
 type Definition = Pick<BlockDescriptorStructure, "primary" | "items"> & { type?: string }
@@ -15,7 +17,7 @@ type Definition = Pick<BlockDescriptorStructure, "primary" | "items"> & { type?:
 const WARNS_OPTIONAL_EMPTY = ["contact-form", "hero", "rich-text"]
 
 /** The gaps that Publish accepts after a warning. */
-const WARNING_GAPS = ["placeholder_image", "placeholder_icon", "optional_empty"] as const
+const WARNING_GAPS = ["placeholder_image", "placeholder_icon", "optional_empty", "list_not_fillable", "list_without_title", "list_place_empty"] as const
 export type WarningGapCode = (typeof WARNING_GAPS)[number]
 export const isWarningGap = (code: string): code is WarningGapCode =>
   (WARNING_GAPS as readonly string[]).includes(code)
@@ -158,11 +160,18 @@ function positions(path: string, values: unknown): string[] {
   return paths
 }
 
+/** Whether a place stands in a row that was made from a post. Nobody fills such a row, so nothing in it is missing. */
+export function inMadeRow(path: string, block: unknown): boolean {
+  const parts = dotted(path).split(".")
+  return parts.some((part, i) => /^\d+$/.test(part) && isMadeRow(readAt(block, parts.slice(0, i + 1).join("."))))
+}
+
 function isInactive(
   path: string,
   values: unknown,
   _nodes: Map<string, Primitive>
 ): boolean {
+  if (inMadeRow(path, values)) return true
   const parts = path.split(".")
   for (let i = 0; i < parts.length; i++) {
     const prefix = parts.slice(0, i + 1).join(".")
@@ -210,13 +219,17 @@ function isNeverAskedFor(def: Primitive): boolean {
 }
 
 /** Pure, client-safe gaps. Callers decide whether a placeholder blocks Accept.
- * Only the publication checklist asks for `optional_empty` (`warnOptional`). */
+ * Only the publication checklist asks for `optional_empty` and for what the
+ * cards of posts miss (`warnOptional`). A list that posts fill is never empty,
+ * and nobody sees its rows by hand. */
 export function blockFieldGaps(
   def: Definition,
-  block: BlockStructure,
+  stored: BlockStructure,
   { warnOptional, ...options }: RequiredOptions & { warnOptional?: boolean } = {}
 ): BlockFieldGap[] {
-  if (block.enabled === false) return []
+  if (stored.enabled === false) return []
+  const block = withoutHandRows(stored)
+  const filled = new Set(block.lists?.map(({ list }) => list))
   const nodes = definitionNodes(def)
   const labels = pairLabels(nodes)
   const gaps: BlockFieldGap[] = []
@@ -230,6 +243,7 @@ export function blockFieldGaps(
     if (field.kind !== "list") continue
     const minimum = Math.max(1, typeof field.config.min === "number" ? field.config.min : 0)
     for (const path of positions(schema, block)) {
+      if (filled.has(path)) continue
       const rows = readAt(block, path)
       const activeRows = Array.isArray(rows)
         ? rows.filter((row) => !row || typeof row !== "object" || !("enabled" in row) || row.enabled !== false).length
@@ -284,12 +298,15 @@ export function blockFieldGaps(
       )
     }
   )
+  if (warnOptional) for (const setting of block.lists ?? [])
+    for (const { code, path, kind } of listGaps(def, setting)) add(code, path, kind)
   if (!warnOptional || !WARNS_OPTIONAL_EMPTY.includes(def.type ?? "")) return gaps
   for (const [schema, field] of nodes) {
     // A link with a label keeps its own rule.
     if (nodes.has(pairLabel(schema, field) ?? "") || isNeverAskedFor(field)) continue
     const pair = labels.get(schema)
     for (const path of positions(schema, block)) {
+      if (filled.has(path)) continue
       const parent = path.slice(0, Math.max(0, path.lastIndexOf(".")))
       // A label matters only while its link leads somewhere.
       const link = pair && `${parent}.${pair}`

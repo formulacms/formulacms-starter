@@ -70,6 +70,20 @@ describe("planContentTypeGeneration", () => {
     ).toContain("event: eventContentType")
   })
 
+  test.each(["setup", "fr"])("refuses an address that formulacms uses itself: /%s", async (pathPrefix) => {
+    await expect(
+      planContentTypeGeneration({ ...eventSpec(), routing: { pathPrefix } }, root)
+    ).rejects.toThrow(`formulacms uses the URL prefix "${pathPrefix}" itself`)
+  })
+
+  test("a French word stands in the definition", async () => {
+    const routing = { pathPrefix: "events", pathPrefixByLocale: { fr: "evenements" } }
+    const plan = await planContentTypeGeneration({ ...eventSpec(), routing }, root)
+    expect(plan.files[0]!.content).toContain(
+      'routing: { pathPrefix: "events", pathPrefixByLocale: { fr: "evenements" } },'
+    )
+  })
+
   test("reads the admin languages from the declared list, not the folder", async () => {
     declared.locales = ["en"]
     const paths = (

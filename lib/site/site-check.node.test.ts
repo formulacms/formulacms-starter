@@ -652,7 +652,11 @@ describe("warnings never stop the build", () => {
       expect(own, name).toHaveLength(1)
       expect(own[0].includes("site:remove"), name).toBe(kind === "part")
       // Until the sync has run, the build stops on the generated files: a text without that command would not be true.
-      if (kind !== "part" && kind !== "block") expect(own[0], name).toContain("After `pnpm blocks:sync`")
+      if (kind === "content-type") {
+        // The admin has no delete for a content type: the text names the steps that work.
+        expect(own[0], name).toContain("`pnpm content-types:sync`")
+        expect(own[0], name).not.toContain("admin delete")
+      } else if (kind !== "part" && kind !== "block") expect(own[0], name).toContain("After `pnpm blocks:sync`")
       if (kind === "text" || name === "fonts") expect(own[0]).toContain("There is nothing else to do")
       if (name === "shadcn") expect(own[0]).toContain("put the file back")
     }

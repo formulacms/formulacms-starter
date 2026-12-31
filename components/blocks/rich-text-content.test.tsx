@@ -74,6 +74,24 @@ it.each([
   expect(stylesheetText("app/site.css")).toContain(override)
 })
 
+// A post with a table and code: Typography gives space only to `thead th`, but
+// the head row stands in the tbody, so its words stood beside their column.
+it("full rich text: head cells take the space of the cells, code has no backticks, the dark code box has a surface", () => {
+  const cell = (type: string, text: string) => ({ type, content: [{ type: "paragraph", content: [{ type: "text", text }] }] })
+  const value = JSON.stringify({ type: "doc", content: [{ type: "table", content: [
+    { type: "tableRow", content: [cell("tableHeader", "Tyre"), cell("tableHeader", "Pressure")] },
+    { type: "tableRow", content: [cell("tableCell", "Front"), cell("tableCell", "1.9 bar")] },
+  ] }] })
+  const container = document.createElement("div")
+  container.innerHTML = renderToStaticMarkup(<RichTextContent value={value} profile="full" ctx={ctx} />)
+  expect([...container.querySelectorAll(".prose tbody th")].map((th) => th.textContent)).toEqual(["Tyre", "Pressure"])
+  // jsdom has no Typography. The browser measures the look; here the shared rules.
+  const rule = readFileSync("app/globals.css", "utf8").match(/\/\* rich-text-tables-code:start \*\/[\s\S]*?\/\* rich-text-tables-code:end \*\//)?.[0]
+  expect(rule).toContain(":where(.prose) :where(tbody th):not(:where(.not-prose, .not-prose *)) {\n    padding: 0.5714286em;")
+  expect(rule).toContain(".prose :where(code):not(:where(.not-prose, .not-prose *))::before,")
+  expect(rule).toContain("--tw-prose-invert-pre-bg: var(--muted);")
+})
+
 // A2 owner order 2026-12-01 (9h, "yes wysiwg"): an empty paragraph (Enter
 // twice) keeps one line, as in the editor, where ProseMirror puts a trailing
 // <br> in it. The renderer keeps the plain <p></p>; one shared prose rule

@@ -23,6 +23,7 @@ function descriptor(
     shared?: DescriptorFieldMap
     localized?: DescriptorFieldMap
     pathPrefix?: string
+    pathPrefixByLocale?: Record<string, string>
   } = {}
 ): ContentTypeDescriptor {
   const shared = parts.shared ?? {}
@@ -48,7 +49,10 @@ function descriptor(
     routing:
       parts.pathPrefix === undefined
         ? undefined
-        : { pathPrefix: parts.pathPrefix },
+        : {
+            pathPrefix: parts.pathPrefix,
+            ...(parts.pathPrefixByLocale ? { pathPrefixByLocale: parts.pathPrefixByLocale } : {}),
+          },
   } as ContentTypeDescriptor
 }
 
@@ -319,6 +323,77 @@ describe("content type rules", () => {
     expect(problem.type).toBe("b")
     expect(problem.message).toContain('"news"')
     expect(problem.message).toContain('"a"')
+  })
+
+  test.each([
+    "admin", "setup", "sign-in", "api", "recover", "auth", "block-sim", "fr", "pt-br",
+  ])("reserved-path-prefix: a type cannot take /%s, which formulacms uses itself", (pathPrefix) => {
+    const problem = onlyProblem(
+      contentTypeDefinitionProblems({ definitions: { jobs: descriptor("jobs", { pathPrefix }) } }),
+      "reserved-path-prefix"
+    )
+    expect(problem.type).toBe("jobs")
+    expect(problem.message).toContain(`"${pathPrefix}"`)
+    // The message names every taken word, so one edit is enough.
+    for (const word of ["admin", "setup", "sign-in", "recover", "api", "auth", "fr"])
+      expect(problem.message).toContain(word)
+  })
+
+  test("reserved-path-prefix: a longer word and the site root are free", () => {
+    expect(
+      contentTypeDefinitionProblems({
+        definitions: {
+          a: descriptor("a", { pathPrefix: "setups" }),
+          b: descriptor("b", { pathPrefix: "news" }),
+          c: descriptor("c", { pathPrefix: "" }),
+        },
+      })
+    ).toEqual([])
+  })
+
+  test.each([
+    ["the word of both", { pathPrefix: "news", pathPrefixByLocale: { fr: "blogue" } }],
+    ["the first word of a type without a French one", { pathPrefix: "blogue" }],
+  ])("duplicate-path-prefix: a French word that is %s names the type and the language", (_name, other) => {
+    const problem = onlyProblem(
+      contentTypeDefinitionProblems({
+        definitions: {
+          blog: descriptor("blog", { pathPrefix: "blog", pathPrefixByLocale: { fr: "blogue" } }),
+          other: descriptor("other", other),
+        },
+      }),
+      "duplicate-path-prefix"
+    )
+    expect(problem.type).toBe("other")
+    expect(problem.message).toContain('"blogue"')
+    expect(problem.message).toContain('"blog"')
+    expect(problem.message).toMatch(/ in fr[;,]/)
+  })
+
+  test("a word may be the same in two languages of one type, and the word of another type in another language", () => {
+    expect(
+      contentTypeDefinitionProblems({
+        definitions: {
+          blog: descriptor("blog", { pathPrefix: "blog", pathPrefixByLocale: { fr: "blog", es: "blog" } }),
+          news: descriptor("news", { pathPrefix: "news", pathPrefixByLocale: { fr: "nouvelles" } }),
+          updates: descriptor("updates", { pathPrefix: "updates", pathPrefixByLocale: { fr: "news" } }),
+        },
+      })
+    ).toEqual([])
+  })
+
+  test.each([
+    ["blog", { fr: "admin" }, "itself"],
+    ["blog", { fr: "Mon Blogue" }, "small letters"],
+    ["blog", { fr: "" }, "small letters"],
+    ["blog", { french: "blogue" }, '"french" is not a language'],
+    ["", { fr: "blogue" }, "pathPrefix"],
+  ])("reserved-path-prefix: /%s with %j is refused", (pathPrefix, pathPrefixByLocale, words) => {
+    const problem = onlyProblem(
+      contentTypeDefinitionProblems({ definitions: { blog: descriptor("blog", { pathPrefix, pathPrefixByLocale }) } }),
+      "reserved-path-prefix"
+    )
+    expect(problem.message).toContain(words)
   })
 
   test("active-type: unknown and repeated selections", () => {

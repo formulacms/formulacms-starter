@@ -66,6 +66,7 @@ export function canonicalPathForPage(
     "";
   const body = buildLocaleRelativePath({
     pageType: page.pageType,
+    locale,
     slug,
     ancestry,
   });

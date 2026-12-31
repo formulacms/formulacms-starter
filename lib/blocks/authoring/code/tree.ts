@@ -9,7 +9,9 @@ export type TreeNode =
       /** A button that acts on the page (toggle, menu, submit). It never becomes a link. */
       inert?: true
       /** A button with a click of its own, or one that a script of the paste reaches. A block has no script. */
-      clicks?: true }
+      clicks?: true
+      /** The transparent link that stands for a pasted one: where that one stood (`card-links.ts`). */
+      cover?: "around" | "stretched" | "title" | "empty" }
 
 // Keep only the intrinsic size encoded by the placeholder service. The
 // address itself is still dropped and warned about, and is never fetched.

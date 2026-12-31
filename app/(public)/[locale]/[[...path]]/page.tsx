@@ -10,6 +10,7 @@ import type { Block } from "@/convex/lib/blocks"
 import { refreshBlockImageUrls } from "@/lib/blocks/media-urls"
 import { loadPublicBranding as loadBrandingUrls } from "@/lib/blocks/public-site-shell.server"
 import { readInIdGroups } from "@/lib/cms/batched-read"
+import { fillPageLists } from "@/lib/cms/fill-page-lists"
 import { buildBlockRenderContext } from "@/lib/blocks/render-context"
 import { holdBlocks } from "@/components/blocks/block-place.server"
 import { toPublicPath } from "@/lib/pages/url"
@@ -18,7 +19,11 @@ import {
   seoTypesForContentType,
 } from "@/convex/lib/contentTypes/routing"
 import type { ContentType } from "@/convex/lib/contentTypes"
-import { getContentTypeRenderer } from "@/components/content-types"
+import {
+  getContentTypeRenderer,
+  type BlockBodyRendererProps,
+  type PureFormRendererProps,
+} from "@/components/content-types"
 import { PageJsonLd } from "@/components/seo/json-ld"
 import { resolveSiteUrl } from "@/lib/seo/site-url"
 import { resolveOpenGraphImage } from "@/lib/seo/open-graph"
@@ -38,6 +43,14 @@ import { PREVIEW_SESSION_COOKIE } from "@/lib/preview-session"
 import { hasBlockBody } from "@/convex/lib/pages/blockBodyContent"
 import { selectPublicLocaleContent } from "@/lib/pages/public-locale-content"
 import { getPublicPreviewFallback } from "@/lib/i18n/public-messages"
+
+/** What every type with an address has per language; only some have blocks. */
+type LocaleContent = {
+  title: string
+  metaTitle?: string
+  metaDescription?: string
+  blocks?: Block[]
+}
 
 export const dynamicParams = true
 export const revalidate = 300
@@ -266,16 +279,11 @@ async function generateMetadataForConfig(
   // Non-routable content types have no public web presence —
   // don't leak metadata for them even if a caller somehow lands on the URL.
   if (!isRoutableContentType(page.pageType)) return {}
-  // Every routable content type is block-bodied today (only testimonial is
-  // pure-form and it's non-routable). The narrow makes the closed-union
-  // `metaTitle` / `metaDescription` access below statically visible;
-  // treat the impossible case as "no metadata to publish".
-  if (!hasBlockBody(page)) return {}
 
   // `getPublicPageById` supplies a selected snapshot after cutover. Keep
   // metadata locale-strict at this final consumer too: it must never invoke
   // the legacy/default-locale selection helper for a public request.
-  const localeContent = page.content[locale]
+  const localeContent: LocaleContent | undefined = page.content[locale]
   if (!localeContent) return {}
   const siteMetadata = await loadSiteMetadata(locale, config.languageVersion)
   const title = localeContent.metaTitle?.trim() || `${localeContent.title} | ${siteMetadata.siteName}`
@@ -428,13 +436,10 @@ async function renderCmsPage(
   if (!isRoutableContentType(page.pageType)) {
     notFound()
   }
-  // Every routable content type is block-bodied today (only testimonial
-  // is pure-form and it's non-routable). Narrows `page` to the block-body
-  // arm union so `content[locale].blocks` / `.metaTitle` /
-  // `.metaDescription` reads below are statically visible.
-  if (!hasBlockBody(page)) {
-    notFound()
-  }
+  // A type with blocks and a type with fields only each have their own kind of
+  // renderer; the descriptor of the type decides which one it must be.
+  const renderer = getContentTypeRenderer(page.pageType as ContentType)
+  if ((renderer.kind === "blockBody") !== hasBlockBody(page)) notFound()
 
   // Public rendering is locale-strict. Authenticated Draft Mode preview keeps
   // the deliberate default-locale fallback so editors can inspect incomplete
@@ -457,7 +462,8 @@ async function renderCmsPage(
         }
       : null
   if (!localeSelection) notFound()
-  const { content, renderLocale } = localeSelection
+  const { renderLocale } = localeSelection
+  const content: LocaleContent = localeSelection.content
 
   // Canonical-URL guard. `resolveLocalizedPathQuery` matches on the leaf slug
   // alone, so a nested page is also reachable at its bare slug and under any
@@ -479,13 +485,35 @@ async function renderCmsPage(
     redirect(canonicalPublic)
   }
 
+  // Posts become ordinary rows here. Nothing below holds the setting of a list.
+  const shownContent = content.blocks
+    ? {
+        ...content,
+        blocks: await fillPageLists(content.blocks, {
+          locale: renderLocale,
+          languageVersion: config.languageVersion,
+          timeZone: config.timezone,
+          fresh: isPreview,
+        }),
+      }
+    : content
   const blocks = await refreshBlockImageUrls<Block[]>(
-    content.blocks ?? [],
+    shownContent.blocks ?? [],
     loadStorageUrls
   )
 
+  // A type with fields only has its pictures and links in its fields.
+  const entry =
+    renderer.kind === "pureForm"
+      ? await refreshBlockImageUrls(
+          { ...page, content: { [renderLocale]: content } },
+          loadStorageUrls
+        )
+      : undefined
+
   const ctx = await buildBlockRenderContext({
     blocks,
+    entry,
     renderLocale,
     presentationLocale: locale,
     defaultLocale: config.defaultLocale,
@@ -536,13 +564,6 @@ async function renderCmsPage(
         alt: metadataTitle,
       }).url
     : undefined
-  // Descriptor-driven renderer registry. The catch-all
-  // route only reaches this line for `hasBlockBody` types, so the entry is
-  // always `kind: "blockBody"` — asserted below for TS narrowing.
-  const renderer = getContentTypeRenderer(page.pageType as ContentType)
-  if (renderer.kind !== "blockBody") notFound()
-  const RenderContentType = renderer.Component
-
   return (
     <>
       {showJsonLd && canonicalPublic !== undefined && (
@@ -571,16 +592,26 @@ async function renderCmsPage(
           {getPublicPreviewFallback(locale, config.defaultLocale)}
         </p>
       )}
-      <RenderContentType
-        page={page}
-        isHomePage={!isPreview && page._id === config.homePageId}
-        content={content}
-        blocks={blocks}
-        ctx={holdBlocks(ctx, RenderContentType, formPath)}
-        locale={locale}
-        renderLocale={renderLocale}
-        defaultLocale={config.defaultLocale}
-      />
+      {renderer.kind === "pureForm" ? (
+        <renderer.Component
+          page={entry as PureFormRendererProps["page"]}
+          ctx={ctx}
+          locale={locale}
+          renderLocale={renderLocale}
+          defaultLocale={config.defaultLocale}
+        />
+      ) : (
+        <renderer.Component
+          page={{ ...page, content: { [renderLocale]: shownContent } } as BlockBodyRendererProps["page"]}
+          isHomePage={!isPreview && page._id === config.homePageId}
+          content={shownContent as BlockBodyRendererProps["content"]}
+          blocks={blocks}
+          ctx={holdBlocks(ctx, renderer.Component, formPath)}
+          locale={locale}
+          renderLocale={renderLocale}
+          defaultLocale={config.defaultLocale}
+        />
+      )}
     </>
   )
 }

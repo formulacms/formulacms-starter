@@ -61,7 +61,7 @@ export async function futurePageAddress(
   ctx: QueryCtx | MutationCtx,
   input: FuturePageAddressInput
 ): Promise<string | null> {
-  const prefix = pathPrefixForContentType(input.pageType)
+  const prefix = pathPrefixForContentType(input.pageType, input.locale)
   if (prefix === null) return null
   if (input.pageId && input.homePageId === input.pageId) return "/"
   if (prefix || !input.parentId) return buildLocaleRelativePath(input)
@@ -119,23 +119,6 @@ export function routableContentTypeSlugs(
   return routableContentTypes(defs).map((d) => d.type)
 }
 
-/** First URL segments that belong to the app itself, never to a page. */
-export const SYSTEM_FIRST_SEGMENTS = ["admin", "setup", "sign-in", "api"] as const
-
-/**
- * First URL segments that a page address may not claim: the app's own
- * routes plus the `pathPrefix` of every registered content type. A new
- * routable type reserves its prefix with no edit here. The selection
- * (`isActiveContentType`) does not apply: a registered type keeps its prefix
- * reserved even when the release does not expose it.
- */
-export function reservedFirstSegments(defs: DefsMap = defaultDefs): string[] {
-  const prefixes = Object.values(defs)
-    .map((d) => d.routing?.pathPrefix ?? "")
-    .filter((prefix) => prefix.length > 0)
-  return [...new Set([...SYSTEM_FIRST_SEGMENTS, ...prefixes])]
-}
-
 /** True when the descriptor for `pageType` opts in to public routing. */
 export function isRoutableContentType(
   pageType: string,
@@ -147,17 +130,23 @@ export function isRoutableContentType(
 }
 
 /**
+ * The one place that says the first word of a type in a language: its own word
+ * there (`pathPrefixByLocale`), otherwise `pathPrefix`.
+ *
  * The URL segment mounted immediately under the locale for this content type,
  * or null when the type is non-routable. Empty string is legal ("mounted at
  * the locale root" — the shape all three shipped descriptors carry today).
  */
 export function pathPrefixForContentType(
   pageType: string,
+  locale: string,
   defs: DefsMap = defaultDefs
 ): string | null {
   if (!isActiveForDefs(pageType, defs)) return null
   const routing = defs[pageType]?.routing
-  return routing ? routing.pathPrefix : null
+  if (!routing) return null
+  const words: Readonly<Record<string, string | undefined>> = routing.pathPrefixByLocale ?? {}
+  return words[locale] ?? routing.pathPrefix
 }
 
 /**
@@ -170,12 +159,13 @@ export function pathPrefixForContentType(
 export function buildLocaleRelativePath(
   args: {
     pageType: string
+    locale: string
     slug: string
     ancestry?: string
   },
   defs: DefsMap = defaultDefs
 ): string | null {
-  const prefix = pathPrefixForContentType(args.pageType, defs)
+  const prefix = pathPrefixForContentType(args.pageType, args.locale, defs)
   if (prefix === null) return null
   if (prefix.length > 0) {
     // Non-empty prefix = virtual root; skip ancestry.
@@ -203,6 +193,7 @@ export function buildLocaleRelativePath(
  */
 export function resolveContentTypeByPath(
   segments: string[],
+  locale: string,
   defs: DefsMap = defaultDefs
 ): {
   descriptor: ContentTypeDescriptor
@@ -213,9 +204,7 @@ export function resolveContentTypeByPath(
   const first = segments[0]
   for (const d of Object.values(defs)) {
     if (!isActiveForDefs(d.type, defs)) continue
-    if (!d.routing) continue
-    if (d.routing.pathPrefix.length === 0) continue
-    if (d.routing.pathPrefix !== first) continue
+    if (!first || pathPrefixForContentType(d.type, locale, defs) !== first) continue
     const remaining = segments.slice(1)
     // Flat mount: the URL shape is exactly
     // `/<prefix>/<slug>` (one trailing segment). `/authors` alone or

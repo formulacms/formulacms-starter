@@ -315,6 +315,8 @@ type UsePageSaveOptions = {
   publishRefusalMessage?(error: unknown): string | undefined
   confirmDiscard(kind: "published" | "never-published"): Promise<boolean>
   onSaveConflict(): Promise<void>
+  /** The tags that the server still has to answer for; false when it refused one. */
+  pendingTags?(): Promise<boolean> | undefined
   router: RouterRefresh
 }
 
@@ -489,6 +491,7 @@ export function usePageSave({
   publishRefusalMessage,
   confirmDiscard,
   onSaveConflict,
+  pendingTags,
   router,
   recoveryDraftForFlush,
   initialSavedRecoveryBase = null,
@@ -1107,6 +1110,17 @@ export function usePageSave({
         // Read before the block-body check: when every type has a block body
         // (a starter with Page only), the other branch narrows `page` to never.
         const { pageType } = page
+        // A type with fields only has the search title and description when
+        // its descriptor declares them.
+        const localizedFields = adminContentTypeLocalizedFields(pageType)
+        const searchWords = (from: PageSaveDraft) => ({
+          ...("metaTitle" in localizedFields
+            ? { metaTitle: from.metaTitle || undefined }
+            : {}),
+          ...("metaDescription" in localizedFields
+            ? { metaDescription: from.metaDescription || undefined }
+            : {}),
+        })
         const contentDraft = hasBlockBody(page)
           ? {
               pageType,
@@ -1124,6 +1138,7 @@ export function usePageSave({
               localized: {
                 ...draft.localizedFieldValues,
                 title: draft.title,
+                ...searchWords(draft),
               },
               ...perLanguageDraft,
             }
@@ -1244,7 +1259,7 @@ export function usePageSave({
                 metaDescription: persistedDraft.metaDescription || undefined,
                 blocks: persistedDraft.blocks,
               }
-            : {}),
+            : searchWords(persistedDraft)),
         } as Record<string, unknown>
         const contentActuallyChanged =
           JSON.stringify(contentDraft.localized) !==
@@ -1492,9 +1507,27 @@ export function usePageSave({
     )
   }
 
+  const latestSave = useRef<() => Promise<boolean>>(async () => false)
   function save(): Promise<boolean> {
     setRecoveryRefused(false)
     if (saveInFlightRef.current) return saveInFlightRef.current
+    const tags = pendingTags?.()
+    if (tags) {
+      // The page goes out with the tag that the owner typed, or not at all.
+      const isCurrent = captureEditorScope()
+      const waiting = tags
+        .then((ready) => {
+          saveInFlightRef.current = null
+          return ready && isCurrent() ? latestSave.current() : false
+        })
+        .finally(() => {
+          saveInFlightRef.current = null
+          setIsSaving(false)
+        })
+      saveInFlightRef.current = waiting
+      setIsSaving(true)
+      return waiting
+    }
     const submittedScope = {
       key: currentScope,
       generation: scopeRef.current.generation,
@@ -1578,6 +1611,9 @@ export function usePageSave({
     saveInFlightRef.current = pending
     return pending
   }
+  useLayoutEffect(() => {
+    latestSave.current = save
+  })
 
   async function ensureSaved(): Promise<boolean> {
     if (unresolvedRecoveryRef.current) {
@@ -1613,6 +1649,8 @@ export function usePageSave({
       generation: scopeRef.current.generation,
     }
     if (!(await ensureSaved())) return
+    // That can be a Save that was running already, without a tag typed since.
+    if (pendingTags?.() && !(await ensureSaved())) return
     if (unresolvedRecoveryRef.current) return refuseForRecovery()
     if (!isCurrentScope(submittedScope)) return
     if (!sameDraftSnapshot(snapshotForDraft(draftRef.current), lastSavedRef.current)) {
@@ -1783,6 +1821,7 @@ export function usePageSave({
     resolveRecoveryDraft,
     clearRecoveryDraftState,
     discardRecoveryDraft,
+    flushRecoveryDraft: () => flushRecoveryRef.current(),
     rememberUpdatedAt,
     captureEditorScope,
     isEditorPageMounted,

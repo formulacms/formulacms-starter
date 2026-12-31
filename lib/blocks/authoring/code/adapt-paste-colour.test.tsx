@@ -222,9 +222,9 @@ describe("a long text has the colour of the pasted HTML around it", () => {
       }
     })
 
-  it("half black, the background of the text style itself, cannot be read on a white card", () => {
+  it("without the rule, the code box of a text has the dark surface of the site and can be read on a white card too", () => {
     const pre = draw("full", "bg-white text-gray-900", true).querySelector("pre")!
     const { color, background } = cascade(without)
-    expect(contrast(color(pre), onTop(background(pre), "#fff"))).toBeCloseTo(2.74, 1)
+    expect(contrast(color(pre), onTop(background(pre), "#fff"))).toBeGreaterThanOrEqual(4.5)
   })
 })

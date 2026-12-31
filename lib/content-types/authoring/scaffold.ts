@@ -25,6 +25,7 @@ const FACTORY_ORDER = [
   "date",
   "datetime",
   "geopoint",
+  "tags",
   "embed",
   "table",
   "list",
@@ -85,7 +86,8 @@ function emitField(field: ContentFieldSpec, indent = 0): string {
     case "link":
       return `link()${modifiers}`
     case "geopoint":
-      return `geopoint()${modifiers}`
+    case "tags":
+      return `${field.kind}()${modifiers}`
     case "boolean":
       return `boolean(${emitConfig(field.config)})${modifiers}`
     case "select":
@@ -222,7 +224,7 @@ function buildDescriptor(spec: ContentTypeSpec, site: boolean): string {
       ? [
           `  routing: { pathPrefix: ${JSON.stringify(
             spec.routing.pathPrefix
-          )} },`,
+          )}${spec.routing.pathPrefixByLocale ? `, pathPrefixByLocale: ${emitValue(spec.routing.pathPrefixByLocale)}` : ""} },`,
         ]
       : []),
     ...(spec.seo ? [`  seo: ${emitValue(spec.seo)},`] : []),

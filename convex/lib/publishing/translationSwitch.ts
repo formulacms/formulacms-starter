@@ -31,23 +31,35 @@ export function untranslatedEntryFor(
 }
 
 /**
- * True when a visitor must not see this page in `locale`: its type is
- * switched to one language, that language is still enabled, `locale` is
- * another language, and the page is not the Home page (Home stays in every
- * language). An entry whose language is no longer enabled has no effect.
+ * True when visitors see no entry of this type in `locale`: the type is
+ * switched to one language, that language is still enabled, and `locale` is
+ * another language. An entry whose language is no longer enabled has no effect.
+ */
+export function isTypeHiddenByTranslationSwitch(
+  settings: SwitchSettings | null,
+  pageType: string,
+  locale: string
+): boolean {
+  const entry = untranslatedEntryFor(settings, pageType)
+  return (
+    entry !== undefined &&
+    settings?.enabledLocales?.includes(entry.locale) === true &&
+    locale !== entry.locale
+  )
+}
+
+/**
+ * True when a visitor must not see this page in `locale`: its type is hidden
+ * there, and the page is not the Home page (Home stays in every language).
  */
 export function isHiddenByTranslationSwitch(
   settings: SwitchSettings | null,
   page: { pageId: Id<"pages">; pageType: string },
   locale: string
 ): boolean {
-  if (!settings) return false
-  const entry = untranslatedEntryFor(settings, page.pageType)
-  if (!entry) return false
   return (
-    settings.enabledLocales?.includes(entry.locale) === true &&
-    locale !== entry.locale &&
-    settings.homePageId !== page.pageId
+    isTypeHiddenByTranslationSwitch(settings, page.pageType, locale) &&
+    settings?.homePageId !== page.pageId
   )
 }
 

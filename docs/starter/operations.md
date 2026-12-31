@@ -503,8 +503,8 @@ against the deployment can take over the site.
 
 ## Author and member identity
 
-The starter ships one content type: Page. The Post and Author types stay in
-the formulacms engine and are not active in a generated site, so a new site
+The starter ships two content types: Page and Post. The Author type stays in
+the formulacms engine and is not active in a generated site, so a new site
 has no Authors to create or maintain.
 
 Authors are not linked to member accounts. The unused `authorMemberLinks` table
@@ -899,7 +899,7 @@ fresh installs only: `starter.transitions.json` declares each step to them
 `unsupported`. From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
 the major version. Per-hop transitions may be non-composable.
 
-`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.6.0 and 0.6.1) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.6.0, 0.6.1 and 0.6.2) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
 The separate `starter.transitions.json` is the
 machine-readable authority for the update from one release to the next. Each
 entry names the exact source and target by annotated SemVer starter tag, and the

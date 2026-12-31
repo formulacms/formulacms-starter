@@ -8,6 +8,9 @@ import { describe, expect, test } from "vitest"
 const allowed = new Set([
   "convex/lib/contentTypes/pageHeading.ts",
   "convex/lib/contentTypes/page.ts",
+  // The first copy of Post: the same definition and page that a site has in `site/`.
+  "lib/site/templates/post/descriptor.ts",
+  "lib/site/templates/post/renderer.tsx",
   "convex/lib/definitions/check.ts",
   "convex/lib/richtext/write.ts",
   "convex/lib/publishing/checklist.ts",

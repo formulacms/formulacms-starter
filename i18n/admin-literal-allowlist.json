@@ -137,12 +137,15 @@
     "components/admin/contributions/types.ts",
     "components/admin/duplicate-page-dialog.tsx",
     "components/admin/email-settings.tsx",
+    "components/admin/entry-tags-field.tsx",
     "components/admin/fields/buttons-editor.tsx",
     "components/admin/fields/editable-kinds.ts",
     "components/admin/fields/field-editor.tsx",
     "components/admin/fields/field-utils.ts",
     "components/admin/fields/image-field-editor.tsx",
     "components/admin/fields/link-page-picker.tsx",
+    "components/admin/fields/list-choice.tsx",
+    "components/admin/fields/list-fill-context.ts",
     "components/admin/fields/move-arrows.tsx",
     "components/admin/fields/relation-picker.tsx",
     "components/admin/fields/required-mark.tsx",
@@ -229,6 +232,7 @@
     "components/admin/pages-list-row-actions.ts",
     "components/admin/pages-list-snapshot-rows.tsx",
     "components/admin/part-load-error.tsx",
+    "components/admin/pending-tags.tsx",
     "components/admin/pinned-page-header.tsx",
     "components/admin/preview-inline-document.ts",
     "components/admin/preview-inline-editor.tsx",
@@ -523,6 +527,7 @@
         "named-string-prop"
       ],
       "paths": [
+        "components/admin/entry-tags-field.tsx",
         "components/admin/fields/link-page-picker.tsx",
         "components/admin/search-list-picker.tsx"
       ]
@@ -948,6 +953,16 @@
       ],
       "paths": [
         "components/admin/ai-settings-screen.tsx"
+      ]
+    },
+    {
+      "literal": "${…}-reason",
+      "reason": "DOM id that ties the reason to its field (aria-describedby); not owner-visible prose.",
+      "categories": [
+        "conditional-label"
+      ],
+      "paths": [
+        "components/admin/fields/list-choice.tsx"
       ]
     },
     {

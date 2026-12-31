@@ -22,7 +22,8 @@ export function moveItem<T>(items: T[], from: number, to: number): T[] {
 /**
  * Native HTML5 drag-and-drop reordering. The caller supplies `onReorder` to
  * apply the move; this hook tracks the dragged index and yields the props each
- * draggable row needs.
+ * draggable row needs. A list that others can change during a drag gives the
+ * `keys` of its rows: the row that was picked up then moves, wherever it is.
  */
 export function useDragReorder(
   onReorder: (from: number, to: number) => void,
@@ -33,9 +34,12 @@ export function useDragReorder(
       from: number,
       to: number
     ) => string
-  }
+  },
+  keys?: string[]
 ) {
-  const [dragIndex, setDragIndex] = useState<number | null>(null)
+  const [dragged, setDragged] = useState<{ index: number; key?: string } | null>(null)
+  const place = dragged?.key === undefined ? dragged?.index : keys?.indexOf(dragged.key)
+  const dragIndex = place === undefined || place < 0 ? null : place
   const [overIndex, setOverIndex] = useState<number | null>(null)
 
   const [keyboardFrom, setKeyboardFrom] = useState<number | null>(null)
@@ -100,7 +104,7 @@ export function useDragReorder(
             event.target.closest('[draggable="true"]') !== event.currentTarget)
         )
           return
-        setDragIndex(index)
+        setDragged({ index, key: keys?.[index] })
       },
       onDragEnter: (event?: React.DragEvent) => {
         if (keyboard) event?.stopPropagation()
@@ -111,11 +115,11 @@ export function useDragReorder(
         if (keyboard) event?.stopPropagation()
         if (dragIndex !== null && dragIndex !== index)
           onReorder(dragIndex, index)
-        setDragIndex(null)
+        setDragged(null)
         setOverIndex(null)
       },
       onDragEnd: () => {
-        setDragIndex(null)
+        setDragged(null)
         setOverIndex(null)
       },
     }

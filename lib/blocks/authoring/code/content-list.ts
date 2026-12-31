@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import { cn } from "@/lib/utils"
 import { isMargin } from "./allowed-losses"
+import { withCardLinks } from "./card-links"
 import type { ContentElement, ContentGroup, ContentItem, ContentListResult, LeftOut, Mark, Place, RowDifference } from "./check-types"
 import { isReactPaste } from "./is-react-paste"
 import { classParts, ownName } from "./paint-containment"
@@ -331,7 +332,7 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = ()
           { naturalWidth: Number(node.sourceSize.width), naturalHeight: Number(node.sourceSize.height) }),
       })
     } else if (tag === "a" || tag === "button") {
-      const link = add(tag === "a" ? "link" : "button", at, me, around)
+      const link = add(tag === "a" ? "link" : "button", at, me, around, node.cover && { cover: node.cover })
       read(node.children, me, { ...inner, link })
       const held = items.filter(item => item.inLink === link.id && /^(?:text|image)$/.test(item.kind))
       const seen = held.filter(item => !item.screenReaderOnly)
@@ -459,7 +460,7 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = ()
     element: { id: "", tag: "", classes: [], attrs: [], place: place(0, 0), holds: [] },
     classes: [], wordClasses: [], box: { tag: "div", classes: [] }, children: [],
   }
-  read(roots, root, {})
+  read(withCardLinks(roots), root, {})
   if (!items.length && !hasForm) return { ok: false, refused: { code: "empty" } }
   joinParagraphs(root, new Map(items.map(item => [item.id, item])))
   const groups = findGroups(root, items, elements, units, spend)
@@ -523,10 +524,10 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
     const ids = nodes.flatMap(node => node.element.holds)
     return { nodes, items: ids, contents: contentsOf(ids), texts: contentsOf(ids, true) }
   }
-  // A link with its label and its icon is one content.
+  // A link with its label and its icon is one content. So is a picture with its transparent link.
   const amount = ({ contents }: Row) => contents.filter(({ key, item }) => {
-    const { inLink, linkForm } = byId.get(item)!
-    return key !== "unit" && linkForm !== "in-sentence" && (!inLink || byId.get(inLink)!.linkForm === "card")
+    const { inLink, linkForm, cover } = byId.get(item)!
+    return key !== "unit" && !cover && linkForm !== "in-sentence" && (!inLink || byId.get(inLink)!.linkForm === "card")
   }).length
 
   function runsOf({ element, children }: Node): Row[][] {

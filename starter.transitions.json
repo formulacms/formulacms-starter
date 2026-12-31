@@ -532,6 +532,37 @@
         "block-registration",
         "tokens"
       ]
+    },
+    {
+      "id": "v0.6.1-to-v0.6.2",
+      "source": {
+        "tag": "v0.6.1",
+        "tagObjectOid": "e46bdf2e577ec18c6db78e2964ee95d1114e2f3f",
+        "starterCommitOid": "5ec8018e2a22d5caace39f9a17de76e3274ac4f4",
+        "engineCommitOid": "4d52cbaa1e8999f3d96c70c816737e9c03593cd9",
+        "generatedTreeDigest": "0249d41bd8f4e7f103888ab2c637ea5e0ab44d65ee74c8222438cd32a78c6324"
+      },
+      "targetTag": "v0.6.2",
+      "class": "update",
+      "composable": false,
+      "rollback": {
+        "codeArtifact": "supported",
+        "boundary": "Restore the saved v0.6.1 code of the site; this hop changes no stored page, required configuration, or administrator state. Once a list is filled by entries or an entry has tags, v0.6.1 does not know that data: Convex can refuse the v0.6.1 code, and pnpm site:rollback then stops with the live site unchanged."
+      },
+      "migrationIds": [],
+      "configurationChanges": [],
+      "manualActionIds": [],
+      "requirements": {
+        "membershipReconciliation": false
+      },
+      "checks": [
+        "frozen-install",
+        "typecheck",
+        "lint",
+        "tests",
+        "block-registration",
+        "tokens"
+      ]
     }
   ]
 }

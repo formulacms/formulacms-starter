@@ -2552,7 +2552,6 @@
     "preview": {
       "untitled": "Untitled",
       "notRoutable": "This content type is not routable; there is no public preview for it yet.",
-      "formOnly": "This content type is form-only (no block body); use the editor for a live-editable view.",
       "noStagedContent": "No staged content for {locale}. Start editing in that locale to preview it here.",
       "noRenderer": "This content type does not have a block-body renderer.",
       "fallbackContent": "No {requestedLocale} content — showing {defaultLocale}.",
@@ -2563,9 +2562,7 @@
       "showingLive": "No staged changes — showing live"
     },
     "contentFields": {
-      "localizedDescription": "These fields are edited per language.",
-      "allLocales": "All locales",
-      "sharedDescription": "These fields apply to every language.",
+      "sameDateEverywhere": "Same date in every language.",
       "addPlaceholder": "add…"
     },
     "contentTypeAvailability": {
@@ -2863,6 +2860,10 @@
         "placeholderImage": "{label}: still the grey placeholder image.",
         "placeholderIcon": "{label}: missing icon.",
         "optionalEmpty": "{block}: {field} is empty.",
+        "listWithoutPosts": "{block}: no post to show yet in {field}. Visitors read “No content yet.”",
+        "listNotFillable": "{block}: posts cannot fill {field}, because its rows hold buttons or a list.",
+        "listWithoutTitle": "{block}: {field} has no place for the title of a post.",
+        "listPlaceEmpty": "{block}: {field} stays empty on the cards of posts.",
         "missingLinkAddress": "{label}: missing link address."
       },
       "goToField": "Go to field",
@@ -2955,7 +2956,51 @@
       "placeholder": "Add tag…",
       "remove": "Remove {tag}",
       "label": "Tags",
-      "create": "Create"
+      "create": "Create",
+      "nameIn": "{tag} in {language}",
+      "hide": "Hide from visitors",
+      "hidden": "Hidden from visitors",
+      "one": "Use one tag.",
+      "full": "{count} tags at most",
+      "failed": "The tag could not be saved. Try again."
+    },
+    "listChoice": {
+      "filledBy": "Filled by",
+      "byHand": "By hand",
+      "reasons": {
+        "buttons": "Has buttons",
+        "list_inside": "Has a list inside",
+        "no_text": "No text for a title"
+      },
+      "tag": "Tag",
+      "all": "All",
+      "show": "Show",
+      "newest": "Newest",
+      "featuredFirst": "Featured first",
+      "featuredOnly": "Only featured",
+      "count": "Number",
+      "order": "Order",
+      "published": "Published",
+      "unpublished": "Unpublished",
+      "notTranslated": "Not translated",
+      "moveUp": "Move {title} up",
+      "moveDown": "Move {title} down",
+      "orderChanged": "The order has changed. Try again.",
+      "orderFailed": "The order could not be saved. Try again.",
+      "content": "Content",
+      "choose": "Choose…",
+      "systemIcon": "Choose a system icon.",
+      "values": {
+        "title": "Title",
+        "picture": "Picture",
+        "date": "Date",
+        "shortText": "Short text",
+        "firstTag": "First tag",
+        "address": "Link",
+        "fixed": "Fixed text",
+        "fixedIcon": "Fixed icon",
+        "nothing": "Nothing"
+      }
     },
     "livePreview": {
       "pageHeading": "Heading",
@@ -4079,6 +4124,10 @@
     "pageCopyTypeUnsupported": "This content type can’t be duplicated. Create a new entry instead. (PAGE_COPY_TYPE_UNSUPPORTED)",
     "pageParentUnavailable": "The parent page is no longer available. Restore the parent or move the source page under an active parent before duplicating it. (PAGE_PARENT_UNAVAILABLE)",
     "pageAddressLookupLimit": "This site has too many unpublished pages to check this address. Publish or delete some drafts, then try again. (PAGE_ADDRESS_LOOKUP_LIMIT)",
+    "entryTagsTooMany": "Use at most 10 tags. Remove one or more, then try again.",
+    "entryTagNameTooLong": "A tag has at most 60 characters. Shorten it, then try again.",
+    "entryTagNameTaken": "Another tag has this name. Use a different one.",
+    "entryTagsLimit": "The site has 500 tags, the most it can have. Use one of them.",
     "slugTaken": "This address is already used. Choose another.",
     "mediaFetchFailed": "Could not fetch this image. Check its URL.",
     "mediaNotImage": "Choose an image file or image URL.",

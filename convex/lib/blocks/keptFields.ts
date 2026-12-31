@@ -1,6 +1,7 @@
 import { compareValues, v, type GenericValidator, type Validator, type Value } from "convex/values"
 import { validate } from "convex-helpers/validators"
 import type { BlockStructure } from "./identity"
+import { isMadeRow, listSettingsValidator, type ListSetting } from "./listSettings"
 import type { Primitive } from "./primitives"
 
 /**
@@ -20,6 +21,7 @@ export type StoredBlock<T extends string = string> = {
   type: T
   enabled: boolean
   presentationIdV1?: string
+  lists?: ListSetting[]
   primary: StoredFields
   items?: StoredValue[]
 }
@@ -58,6 +60,7 @@ export function storedBlocks<T extends string>(
     type: v.union(...types.map((type) => v.literal(type))),
     enabled: v.boolean(),
     presentationIdV1: v.optional(v.string()),
+    lists: v.optional(listSettingsValidator),
     primary: fields,
     items: v.optional(v.union(...listsOf([fields]))),
   })
@@ -142,6 +145,8 @@ function acceptValue(def: Primitive, next: unknown, stored: unknown, path: strin
   if (def.kind === "group") return acceptFields(childrenOf(def), next as Row, (stored ?? {}) as Row, `${path}.`, refuse)
   if (def.kind !== "list") return next
   return (next as unknown[]).map((entry) => {
+    // A row that was made from a post is only for showing.
+    if (isMadeRow(entry)) refuse(path)
     const id = idOf(entry)
     const row = id && ((stored ?? []) as unknown[]).find((other) => idOf(other)?.itemId === id.itemId)
     const accepted = acceptValue(itemOf(def), withoutId(entry), withoutId(row), path, refuse)

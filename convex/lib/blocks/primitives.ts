@@ -114,7 +114,7 @@ function makePrimitive<
  *   non-empty (matches the checklist's original lenient stance).
  * - `image`: neither a real `storageId` nor a non-placeholder `url` is empty.
  * - `relation` / `link`: no target `pageId` / `mediaId` / `url` / `anchor`.
- * - `list`: an empty array is empty; a non-empty array is non-empty even if
+ * - `list` / `tags`: an empty array is empty; a non-empty array is non-empty even if
  *   its rows would themselves recurse to empty (matches "did the editor add
  *   at least one row" intuition).
  * - `group`: empty when every child field is empty.
@@ -172,6 +172,7 @@ export function isPrimitiveValueEmpty(def: Primitive, value: unknown): boolean {
       const table = value as { rows?: unknown }
       return !Array.isArray(table.rows) || table.rows.length === 0
     }
+    case "tags":
     case "list": {
       return !Array.isArray(value) || value.length === 0
     }
@@ -426,6 +427,17 @@ export function table(
     rows: v.array(v.array(v.string())),
   })
   return makePrimitive("table", config, validator, { rows: [] })
+}
+
+/** So many tags one entry can have. */
+export const TAGS_MAX = 10
+
+/**
+ * The tags of an entry of a content type, by id: a tag keeps its name in every
+ * language in one place (`cms/entryTags.ts`). Not for a block.
+ */
+export function tags() {
+  return makePrimitive("tags", {}, v.array(v.id("cmsTags")), [])
 }
 
 // ============================================================

@@ -78,6 +78,7 @@ type ContentFixture = {
   storageId: Id<"_storage">
   menuId: Id<"menus">
   tagId: Id<"tags">
+  entryTagId: Id<"cmsTags">
   submissionId: Id<"formSubmissions">
   languageVersion: number
 }
@@ -167,6 +168,13 @@ async function seedContentDocuments(
       label: "Matrix",
       createdAt: 1,
     })
+    const entryTagId = await ctx.db.insert("cmsTags", {
+      firstName: "Cars",
+      names: {},
+      hidden: false,
+      orders: [],
+      createdAt: 1,
+    })
     const submissionId = await ctx.db.insert("formSubmissions", {
       form: "contact",
       payload: {
@@ -179,7 +187,7 @@ async function seedContentDocuments(
       schemaVersion: 1,
       createdAt: 1,
     })
-    return { mediaId, storageId, menuId, tagId, submissionId }
+    return { mediaId, storageId, menuId, tagId, entryTagId, submissionId }
   })
   return { pageId, ...seeded, languageVersion }
 }
@@ -1680,6 +1688,13 @@ export const contentRows: AuthorizationRow[] = [
     }
   ),
   ownerOnly(
+    "cms/pages:getFirstPublishedAt",
+    "query",
+    (actor, fixture) =>
+      actor.query(api.cms.pages.getFirstPublishedAt, { id: fixture.pageId, locale: "en" }),
+    { check: (value) => expect(value).toEqual(expect.any(Number)) }
+  ),
+  ownerOnly(
     "cms/pages:getPrePublishChecklist",
     "query",
     (actor, fixture) =>
@@ -1872,6 +1887,65 @@ export const contentRows: AuthorizationRow[] = [
           expect.stringContaining("storage"),
         ]),
     }
+  ),
+  allActors(
+    "cms/listRows:postsForList",
+    "query",
+    (actor, fixture) =>
+      actor.query(api.cms.listRows.postsForList, {
+        setting: { list: "items", pageType: "page", source: "automatic", show: "newest", count: 3 },
+        locale: "en",
+        languageVersion: fixture.languageVersion,
+      }),
+    { check: (value) => expect(value).toMatchObject({ posts: [] }) }
+  ),
+  ownerOnly(
+    "cms/entryTags:ensure",
+    "mutation",
+    (actor, fixture) => actor.mutation(api.cms.entryTags.ensure, { names: ["Cars"], locale: "en" }),
+    { check: (value) => expect(value).toEqual([expect.any(String)]) }
+  ),
+  ownerOnly(
+    "cms/entryTags:setName",
+    "mutation",
+    (actor, fixture) => actor.mutation(api.cms.entryTags.setName, { tagId: fixture.entryTagId, locale: "en", name: "Racing" }),
+    { value: null }
+  ),
+  ownerOnly(
+    "cms/entryTags:setHidden",
+    "mutation",
+    (actor, fixture) => actor.mutation(api.cms.entryTags.setHidden, { tagId: fixture.entryTagId, hidden: true }),
+    { value: null }
+  ),
+  ownerOnly(
+    "cms/entryTags:featuredOrder",
+    "query",
+    (actor, fixture) => actor.query(api.cms.entryTags.featuredOrder, { tagId: fixture.entryTagId, pageType: "page", locale: "en" }),
+    { value: { version: 0, placed: [], others: [] } }
+  ),
+  ownerOnly(
+    "cms/entryTags:setOrder",
+    "mutation",
+    (actor, fixture) => actor.mutation(api.cms.entryTags.setOrder, { tagId: fixture.entryTagId, pageType: "page", version: 0, pageIds: [] }),
+    { value: 1 }
+  ),
+  ownerOnly(
+    "cms/entryTags:suggest",
+    "query",
+    (actor, fixture) => actor.query(api.cms.entryTags.suggest, { text: "ca", locale: "en" }),
+    { check: (value) => expect(value).toMatchObject([{ name: "Cars", hidden: false }]) }
+  ),
+  ownerOnly(
+    "cms/entryTags:namesInEveryLanguage",
+    "query",
+    (actor, fixture) => actor.query(api.cms.entryTags.namesInEveryLanguage, { tagIds: [fixture.entryTagId] }),
+    { check: (value) => expect(value).toMatchObject([{ firstName: "Cars", names: {}, hidden: false }]) }
+  ),
+  allActors(
+    "cms/entryTags:publicNames",
+    "query",
+    (actor, fixture) => actor.query(api.cms.entryTags.publicNames, { tagIds: [fixture.entryTagId], locale: "en" }),
+    { check: (value) => expect(Object.values(value as object)).toEqual(["Cars"]) }
   ),
   ownerOnly(
     "cms/tags:list",

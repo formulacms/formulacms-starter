@@ -2,6 +2,7 @@ import { access } from "node:fs/promises"
 import { join } from "node:path"
 import type { ContentFieldSpec, ContentTypeSpec } from "./spec"
 import { scaffoldContentType } from "./scaffold"
+import { reservedPathPrefixProblem } from "../../../convex/lib/definitions/check"
 import {
   planContentTypeRegistration,
   readContentTypeManifest,
@@ -176,6 +177,9 @@ export async function planContentTypeGeneration(
   if (site && (readListFile(root, LIBRARY_CONTENT_TYPE_MANIFEST, "contentTypes") as { type: string }[]).some((entry) => entry.type === spec.type)) {
     throw new Error(`Content type "${spec.type}" cannot be created: its name belongs to formulacms.`)
   }
+  const reserved = spec.routing && reservedPathPrefixProblem(spec.routing.pathPrefix)
+  if (reserved)
+    throw new Error(`Content type "${spec.type}" cannot be created: ${reserved}`)
   if (
     spec.routing &&
     entries.some(

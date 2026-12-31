@@ -54,6 +54,8 @@ export type BlockRenderContext = {
    * relation is dangling or points at content hidden for this render mode.
    */
   relationCards?: Record<string, RelationCard | null>
+  /** The names of the tags of this entry in its language, by id. A tag that is hidden from visitors is not there. */
+  tagNames?: Record<string, string>
   /** Admin-only occurrence interception; public BlockList wrappers stay canonical. */
   previewBlock?: (
     block: Block,
@@ -147,9 +149,9 @@ export function composeRel(opts: {
  * (link marks with a `pageId` attr embedded in PM-JSON), so the public renderer
  * can batch-fetch every page slug it needs in one query.
  */
-export function collectPageIds(blocks: Block[]): Id<"pages">[] {
+export function collectPageIds(values: readonly unknown[]): Id<"pages">[] {
   const ids = new Set<string>()
-  for (const block of blocks) collectFromValue(block, ids)
+  for (const value of values) collectFromValue(value, ids)
   return [...ids] as Id<"pages">[]
 }
 

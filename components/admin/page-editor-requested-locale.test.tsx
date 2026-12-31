@@ -140,7 +140,9 @@ vi.mock("@/components/admin/command-palette", () => ({
 }))
 
 vi.mock("./content-type-fields-panel", () => ({
-  ContentTypeFieldsPanel: () => null,
+  ContentTypeFieldsPanel: ({ multipleLanguages }: { multipleLanguages?: boolean }) => (
+    <span data-testid="shared-notes">{multipleLanguages ? "shown" : "hidden"}</span>
+  ),
 }))
 vi.mock("./page-editor/components/seo-panel", () => ({ SeoPanel: () => null }))
 vi.mock("./page-editor/components/settings-panel", () => ({
@@ -237,6 +239,18 @@ describe("requested editor locale", () => {
     mocks.siteConfig = undefined
     render(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication} routeDefaultLocale="en" routeEnabledLocales={["en", "fr"]} />, { locale: "fr" })
     expect(screen.getByLabelText("Nom de la page")).toHaveValue("À propos")
+  })
+
+  // Owner, 2026-12-30: the line under a shared field, only with several languages.
+  test.each([
+    { name: "one language", query: ["en"], route: ["en"], notes: "hidden" },
+    { name: "two languages", query: ["en", "fr"], route: ["en", "fr"], notes: "shown" },
+    { name: "two languages, the query has not answered", query: undefined, route: ["en", "fr"], notes: "shown" },
+    { name: "nothing known yet", query: undefined, route: undefined, notes: "hidden" },
+  ])("the line under the shared fields: $name", ({ query, route, notes }) => {
+    mocks.siteConfig = query && { defaultLocale: "en", enabledLocales: query }
+    render(<PageEditor page={source} hasStaging={false} stagingUpdatedAt={undefined} publication={publication} routeDefaultLocale="en" routeEnabledLocales={route} />)
+    expect(screen.getByTestId("shared-notes")).toHaveTextContent(notes)
   })
 
   test("a Not translated language shows the real Heading placeholder in the empty title input", () => {

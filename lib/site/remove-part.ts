@@ -10,8 +10,9 @@ import { REMOVE_SOURCE, lockTargets, withSiteStepLock } from "./step-lock"
 
 /**
  * `pnpm site:remove <name>` removes one optional part of a child's `site/`
- * folder (owner point 4). Blocks and content types are removed only through
- * the admin delete, which counts their uses and rolls back a failed delete.
+ * folder (owner point 4). A block is removed only through the admin delete,
+ * which counts its uses and rolls back a failed delete. The admin has no
+ * delete for a content type: the refusal names the steps by hand.
  * A required item is never removed.
  *
  * Recovery order, as the existing registration-aware deletion does it
@@ -88,8 +89,8 @@ function decide(root: string, name: string): Target {
   if (item.kind === "block") {
     refuse(`"${name}" is a block. Delete a block in the admin, on the Blocks page: the admin counts the pages that use it and undoes a delete that fails. This command only removes optional parts. ${NOTHING_CHANGED}`)
   }
-  if (item.kind === "content-type") {
-    refuse(`"${name}" is a content type. Delete a content type in the admin, on the Content types page: the admin counts its entries and undoes a delete that fails. This command only removes optional parts. ${NOTHING_CHANGED}`)
+  if (item.kind === "content-type" && !item.required) {
+    refuse(`"${name}" is a content type. This command only removes optional parts, and the admin has no delete for a content type. To remove it by hand, first delete all its entries in the admin, also from the Trash. Then take it out of site/content-types.manifest.json, run \`pnpm content-types:sync\` and delete its folder site/content-types/${name}. ${NOTHING_CHANGED}`)
   }
   if (item.required) refuse(`"${name}" is required: your site does not build without it. This command only removes optional parts. ${NOTHING_CHANGED}`)
   if (item.kind !== "part") refuse(`"${name}" is a ${item.kind}, not an optional part. This command only removes optional parts. ${NOTHING_CHANGED}`)

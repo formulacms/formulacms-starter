@@ -14,6 +14,7 @@ import { api } from "@/convex/_generated/api"
 import { assertLocalDevelopment } from "@/lib/assert-local-dev"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { aiBlockFrom, readPaste } from "@/lib/blocks/authoring/code/answer-block"
+import { cardLinkLines } from "@/lib/blocks/authoring/code/card-links"
 import { checkBlockName, diagnostic, hasCodeName, noAnswer, pasteRefusals, sizeWarning, type Reason } from "@/lib/blocks/authoring/code/paste-feedback"
 import type { NotCopied } from "@/lib/blocks/authoring/code/not-copied"
 import { pastedHtml, type FromReact } from "@/lib/blocks/authoring/code/react-paste"
@@ -152,7 +153,7 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
       // The text was proven as one prompt. Codex and the Anthropic API refuse an empty system text.
       systemPrompt: "Answer the request.",
       prompt: pastePrompt(read.code, last && { answer: last.answer, faults: last.faults.map(({ line }) => line) },
-        read.list.leftOut.filter(({ code }) => code === "hidden-part")),
+        read.list.leftOut.filter(({ code }) => code === "hidden-part"), cardLinkLines(read.list)),
       images: [], signal,
     }))
   } catch (error) {

@@ -1,3 +1,4 @@
+import { localeWordProblem } from "../../../convex/lib/definitions/check"
 import {
   LIVE_ROW_FIELD_NAMES,
   LOCALIZED_CONTENT_FIELD_NAMES,
@@ -31,6 +32,7 @@ export type ContentFieldSpec =
         | "image"
         | "link"
         | "geopoint"
+        | "tags"
       optional?: boolean
       public?: boolean
     }
@@ -108,7 +110,7 @@ export type ContentTypeSpec = {
    * type has fields the shared fallback would leave invisible on the page.
    */
   renderer?: "default" | "custom"
-  routing?: { pathPrefix: string }
+  routing?: { pathPrefix: string; pathPrefixByLocale?: Record<string, string> }
   capabilities: ContentTypeCapabilitiesSpec
   sharedFields: Record<string, ContentFieldSpec>
   localizedFields: Record<string, ContentFieldSpec>
@@ -255,6 +257,7 @@ function parseField(value: unknown, path: string): ContentFieldSpec {
     case "image":
     case "link":
     case "geopoint":
+    case "tags":
       return { kind, ...modifiers }
     case "boolean": {
       if (!isRecord(value.config)) fail(`${path}.config is required`)
@@ -662,6 +665,14 @@ function parseContentTypeSpec(value: unknown): ContentTypeSpec {
       fail("routing.pathPrefix must be a non-empty kebab-case URL segment")
     }
     routing = { pathPrefix }
+    if (value.routing.pathPrefixByLocale !== undefined) {
+      if (!isRecord(value.routing.pathPrefixByLocale)) fail("routing.pathPrefixByLocale must be an object")
+      for (const [locale, word] of Object.entries(value.routing.pathPrefixByLocale)) {
+        const wrong = localeWordProblem(pathPrefix, locale, word)
+        if (wrong) fail(`routing.pathPrefixByLocale.${locale}: ${wrong}`)
+      }
+      routing.pathPrefixByLocale = value.routing.pathPrefixByLocale as Record<string, string>
+    }
   }
 
   if (!isRecord(value.referenceCard)) {
