@@ -514,6 +514,7 @@ export function RichText<D extends BlockDescriptor>({
   className,
   id,
   host = "native",
+  holds,
   headingLevel,
   ...stampProps
 }: (
@@ -537,7 +538,10 @@ export function RichText<D extends BlockDescriptor>({
     }
 ) &
   StampProps & {
-    host?: "native" | "inline"
+    /** `control`, for the engine only: the words of a title in a button or link. A box as its heading was, unless a class says another display. */
+    host?: "native" | "inline" | "control"
+    /** For the engine only: the button or link with the words of this title, which stands in its heading. */
+    holds?: ReactNode
   }): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
@@ -553,7 +557,7 @@ export function RichText<D extends BlockDescriptor>({
   const profile = resolved.profile ?? "inline"
   const chosenHost =
     resolved.contract === "title"
-      ? host === "inline"
+      ? host !== "native"
         ? "span"
         : `h${fieldHeadingLevel(outline, field.fieldPath, resolved.headingDefaultLevel)}`
       : headingLevel
@@ -562,6 +566,7 @@ export function RichText<D extends BlockDescriptor>({
   // An empty slot is never a real heading: it would enter the page outline.
   const semanticHost =
     emptyRequired && /^h[1-6]$/.test(chosenHost) ? "div" : chosenHost
+  if (holds) return createElement(semanticHost, TITLE_STYLE, holds)
   // The kit owns the semantic host and therefore intercepts it once. Keep
   // link/media context for rendered rich text while avoiding the legacy
   // RichTextContent interception that would stamp its inner host as well.
@@ -592,7 +597,7 @@ export function RichText<D extends BlockDescriptor>({
   )
   const rendered = createElement(
     semanticHost,
-    { className, id, ...stampProps, ...(resolved.contract === "title" && TITLE_STYLE) },
+    { className: host === "control" ? cn("[:where(&)]:block", className) : className, id, ...stampProps, ...(resolved.contract === "title" && TITLE_STYLE) },
     inner
   )
   if (ctx?.previewRichText) {

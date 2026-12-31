@@ -78,7 +78,8 @@ async function siteDesign() {
 }
 
 const classesOf = ({ tagName, attrs }: D.Element) =>
-  inert.test(tagName) ? [] : attrs.find(({ name }) => name === "class")?.value.split(/\s+/).filter(Boolean) ?? []
+  // `js-1` and the like come from `keepScript`, and say nothing about the look.
+  inert.test(tagName) ? [] : attrs.find(({ name }) => name === "class")?.value.split(/\s+/).filter(name => name && !/^js-\d+$/.test(name)) ?? []
 const stylesOf = (page: D.ParentNode) => [...all(page)].filter(({ tagName }) => tagName === "style")
 /** The names of classes in the paste's own style elements. */
 const ownNames = (page: D.ParentNode) => namesOfStyles([...all(page)])

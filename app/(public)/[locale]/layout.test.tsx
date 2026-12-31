@@ -5,10 +5,12 @@ import { beforeEach, describe, expect, test, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   cacheReads: [] as Array<{ key: string[]; tags: string[] }>,
   fetchQuery: vi.fn(),
+  isPreview: false,
+  siteScripts: (): React.ReactNode => null,
 }))
 
 vi.mock("next/headers", () => ({
-  draftMode: async () => ({ isEnabled: false }),
+  draftMode: async () => ({ isEnabled: mocks.isPreview }),
 }))
 vi.mock("convex/nextjs", () => ({ fetchQuery: mocks.fetchQuery }))
 vi.mock("@/components/providers", () => ({
@@ -59,6 +61,8 @@ vi.mock("@/lib/site/chrome.generated", () => ({
   ),
 }))
 
+vi.mock("@/lib/site/scripts.generated", () => ({ siteScripts: { SiteScripts: () => mocks.siteScripts() } }))
+
 import PublicLayout, { generateMetadata } from "./layout"
 import NotFound from "./not-found"
 
@@ -72,6 +76,8 @@ const dynamicSection = {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.cacheReads.length = 0
+  mocks.isPreview = false
+  mocks.siteScripts = () => null
   mocks.fetchQuery.mockImplementation(async (reference, args) => {
     const name = getFunctionName(reference)
     if (name === "cms/settings:getSiteConfig") {
@@ -175,6 +181,23 @@ test("optional shell outages still render the page with graceful chrome defaults
     })
   )
   expect(screen.getByText("Page survives")).toBeInTheDocument()
+})
+
+// A race team puts its analytics tag in site/scripts.tsx.
+test.each([["a public page", false], ["a draft preview", true]])("the scripts of the site on %s", async (_where, preview) => {
+  mocks.isPreview = preview
+  mocks.siteScripts = () => <i data-testid="analytics" />
+  render(await PublicLayout({ children: <div>Page</div>, params: Promise.resolve({ locale: "fr" }) }))
+  expect(screen.queryAllByTestId("analytics")).toHaveLength(preview ? 0 : 1)
+})
+
+test("a fault in the scripts of the site keeps the page and goes to the log", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {})
+  mocks.siteScripts = () => { throw new Error("The own script is broken") }
+  render(await PublicLayout({ children: <div>Page survives</div>, params: Promise.resolve({ locale: "en" }) }))
+  expect(screen.getByText("Page survives")).toBeInTheDocument()
+  expect(log).toHaveBeenCalledWith("The scripts of the site do not run, because they have an error.", expect.any(Error))
+  log.mockRestore()
 })
 
 test("hydrates each unique dynamic source through a locale-and-limit cache key", async () => {

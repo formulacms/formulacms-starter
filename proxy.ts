@@ -17,6 +17,7 @@ import { reportContainedModuleFailure } from "@/lib/modules/containment"
 import { isHomeAliasPath } from "@/lib/pages/home-aliases"
 import { SUPPORTED_LOCALES } from "@/lib/i18n/config"
 import { BLOCK_SIMULATOR_ROUTE } from "@/config/block-simulator"
+import { PRIVATE_PATHS } from "@/config/private-paths"
 import { fixedSiteMode } from "@/lib/site-mode"
 import { ADMIN_PATH_HEADER } from "@/app/(core)/(auth)/sign-in/safe-next-path"
 import createMiddleware from "next-intl/middleware"
@@ -63,10 +64,7 @@ function splitLocale(
 // its own root layout — without this it'd be rewritten into the public locale
 // tree and 404 in the catch-all.
 const I18N_EXCLUDED = [
-  "/admin",
-  "/setup",
-  "/sign-in",
-  "/recover",
+  ...PRIVATE_PATHS,
   ...(BLOCK_SIMULATOR_ROUTE === null ? [] : [BLOCK_SIMULATOR_ROUTE]),
 ]
 

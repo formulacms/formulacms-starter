@@ -16,6 +16,7 @@ import {
 import { isAllowedSiteImport } from "../../site/import-allowlist"
 import { toCamel } from "./naming"
 import { aiRendererResult, fromCodeRowKey, jsxProps, losesLinkName, losesNameMessage, partForm, type FromCodeFields } from "./renderer-expression-rule"
+import { withoutScriptStep } from "./script-files"
 import { isEditorClass } from "../visual-tweak/spacing-operation"
 
 const listTags = new Set(["ul", "ol", "li"])
@@ -128,6 +129,8 @@ function analyzeRendererBindings(
     initializer?: ts.Expression
     component?: string
     siteButton?: boolean
+    /** A component from `site/parts/`, except the button. */
+    sitePart?: boolean
     engine?: "contact-presentation"
   }
   type Environment = { parent?: Environment; bindings: Map<string, Binding> }
@@ -292,7 +295,7 @@ function analyzeRendererBindings(
       const isButton = (name: ts.Identifier) => SITE_BUTTONS.includes(place) && ts.isImportSpecifier(name.parent) &&
         (name.parent.propertyName ?? name).text === "Button"
       for (const name of names)
-        if (name && !root.bindings.has(name.text)) root.bindings.set(name.text, { component: SITE_COMPONENT, siteButton: isButton(name) })
+        if (name && !root.bindings.has(name.text)) root.bindings.set(name.text, { component: SITE_COMPONENT, siteButton: isButton(name), sitePart: place.startsWith("site/parts/") && !isButton(name) })
     }
   })
   for (const { name } of declarations)
@@ -486,6 +489,7 @@ function analyzeRendererBindings(
       node.arguments.length === 1
     )
       return output(node.arguments[0])
+    if (syntax && withoutScriptStep(node) !== node) return output(withoutScriptStep(node))
     if (syntax && ts.isSpreadElement(node))
       fail("unsupported renderer output array spread")
     if (syntax && ts.isCallExpression(node))
@@ -757,6 +761,10 @@ function analyzeRendererBindings(
   const notPageId = (path: string) =>
     !inventory.some((field) => field.kind === "relation" && path === `${field.path}.pageId`)
   const holdsLinks = (tag: string) => containers.has(tag) || tag === "details"
+  // A part of the site with only children, as in `<MoveCards><ul>…</ul></MoveCards>`: the markup in it stays
+  // the markup of this renderer, so the way up to the row or the section goes through it.
+  const onlyHolds = ({ tagName, attributes }: ts.JsxOpeningLikeElement) =>
+    ts.isIdentifier(tagName) && !attributes.properties.length && !!lookup(tagName.text, tagName)?.sitePart
   const stringProp = (host: ts.JsxOpeningLikeElement, name: string) => {
     const value = attribute(host, name)?.initializer
     return value && ts.isStringLiteral(value) ? value.text : undefined
@@ -882,7 +890,7 @@ function analyzeRendererBindings(
       return path
   }
   type RowMap = { list: string; depth: number; names: string; row?: Binding; indexes: (Binding | undefined)[] }
-  // The row around `child`: literal wrappers up to its `li`, and no other list tag.
+  // The row around `child`: literal wrappers and parts up to its `li`, and no other list tag.
   const rowAround = (child: ts.Node): RowMap | undefined => {
     let li = child.parent
     while (ts.isJsxElement(li) && li.openingElement.tagName.getText(file) !== "li") {
@@ -890,7 +898,7 @@ function analyzeRendererBindings(
       const tag = host.tagName.getText(file)
       const props = stringProp(host, "className") ? ["className"] : []
       if (tag === "nav" && stringProp(host, "aria-label") !== undefined) props.push("aria-label")
-      if (!holdsLinks(tag) || listTags.has(tag) || propNames(host) !== props.join(" ")) return
+      if (!onlyHolds(host) && (!holdsLinks(tag) || listTags.has(tag) || propNames(host) !== props.join(" "))) return
       li = li.parent
     }
     return rowMap(li)
@@ -985,7 +993,7 @@ function analyzeRendererBindings(
     if (pairedContent(node.parent as ts.JsxElement, pattern, own, true)) return pattern
   }
   // Every wrapper through the content section has one literal
-  // shape. A JSX expression (including a guard) interrupts this chain.
+  // shape, or is a part with only children. A JSX expression (including a guard) interrupts this chain.
   function inSection(child: ts.Node) {
     if (!ts.isJsxElement(child.parent)) return false
     let root = child.parent
@@ -996,7 +1004,7 @@ function analyzeRendererBindings(
       if (tag === "nav" && stringProp(host, "aria-label") !== undefined) props.push("aria-label")
       // A block made from a pasted section keeps role="list" of a list.
       if ((tag === "ul" || tag === "ol") && stringProp(host, "role") === "list") props.push("role")
-      if (!holdsLinks(tag) || propNames(host) !== props.join(" ")) return false
+      if (!onlyHolds(host) && (!holdsLinks(tag) || propNames(host) !== props.join(" "))) return false
       if (!ts.isJsxElement(root.parent)) break
       root = root.parent
     }
@@ -1617,10 +1625,12 @@ function analyzeRendererBindings(
     const content = drawn.declarationList.declarations[0]?.initializer
     if (!content || !ts.isParenthesizedExpression(content) || component.parameters.length !== 1 ||
         !/^\{block,ctx,?\}:[^=]*$/.test(plain(component.parameters[0]!)) ||
-        plain(component.body) !== `{constfields=bindBlockFields(${descriptorName},block)const{primary}=block` +
-          `constcontent=${plain(content)}returnctx.previewKitBlock?ctx.previewKitBlock(content):content}`) return false
+        ![`returnctx.previewKitBlock?ctx.previewKitBlock(content):content}`,
+          `returnwithScript(ctx.previewKitBlock?ctx.previewKitBlock(content):content,ctx,BlockScript,wiring)}`].some(ending => plain(component.body!) === `{constfields=bindBlockFields(${descriptorName},block)const{primary}=block` +
+          `constcontent=${plain(content)}${ending}`)) return false
     // `{<Text … />}` is what normalizeRequiredFieldGuards leaves of a guard.
     const written = (node: ts.Node): string => {
+      if (ts.isJsxElement(node) && onlyHolds(node.openingElement)) return node.children.map(written).join("")
       const inner = ts.isJsxExpression(node) && !ts.isJsxAttribute(node.parent) && node.expression && unwrap(node.expression)
       if (inner && (ts.isJsxElement(inner) || ts.isJsxSelfClosingElement(inner))) return written(inner)
       let text = ""
@@ -1656,7 +1666,7 @@ function analyzeRendererBindings(
       const labels = hostsByPath.get(field.path + "Label")
       return hosts?.length === 1 && labels?.every(label => isAncestor(hosts[0], label))
     }
-    // An inner list takes no component of the site (onlyDraws).
+    // An inner list takes no button of the site (onlyDraws).
     const inSite = sourceTarget?.startsWith("site/") && !/\[\].*\[\]/.test(field.path)
     const unproven = `${field.path} needs content unless its label and destination share one canonical link or button. ` +
       `Put the label and the address in one <a>, directly in ${field.path.includes("[]") ? "the list row" : "the section"}${inSite ? " or in the button of the site (site/parts/ui/button) with asChild" : ""}` +

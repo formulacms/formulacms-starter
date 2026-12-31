@@ -154,6 +154,20 @@ it("holds the block of a right answer", async () => {
   expect(record()).toEqual(["admitted", "settleLocalAttempt completed"])
 }, 20_000)
 
+it("keeps the script of a paste beside its block, also in the dark version, and AI never sees it", async () => {
+  const script = `const hours = document.getElementById("hours")\nhours.addEventListener("click", () => hours.classList.toggle("font-bold"))`
+  mocks.generate.mockResolvedValueOnce(says(answer().replace('"text-sm"', '"js-1 text-sm"'))).mockResolvedValueOnce(says('{ "1": "dark:bg-slate-900", "3": "dark:text-white" }'))
+  const round = await first(`${paste}<script>\n${script}\n</script>`)
+  expect(round).toMatchObject({ status: "held", notCopied: [], hasScript: true })
+  if (round.status !== "held") return
+  expect(prompt(0)).not.toMatch(/classList|id="hours"/)
+  const kept = { wiring: { "js-1": [{ attributes: { id: "hours" } }] }, source: expect.stringContaining(script), packages: [] }
+  expect(heldAnswer(round.nonce)).toMatchObject({ script: kept })
+  const dark = await runDarkRound({ dark: round.nonce, again: false }, new AbortController().signal)
+  expect(dark).toMatchObject({ status: "held", hasScript: true })
+  if (dark.status === "held") expect(heldAnswer(dark.nonce)).toMatchObject({ script: kept })
+}, 20_000)
+
 it("makes a block of what stands beside a table, and names the table once, also with the dark version", async () => {
   const table = '\n  <div class="p-2"><table class="w-full"><tr><td><input type="radio" name="plan"> 9 euros</td></tr>\n<tr><td><input type="radio" name="plan"> 19 euros</td></tr></table></div>'
   const code = paste.replace("</svg>", `</svg>${table}`)

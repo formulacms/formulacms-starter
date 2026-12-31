@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { convertedBlock } from "@/test-utils/converted-blocks"
+import { anchor, destination, listOf, none, pair, rows, words } from "@/test-utils/link-blocks"
 import { fieldCoverageInventory } from "./field-coverage"
 import {
   parseBlockSpecJson,
@@ -308,5 +309,60 @@ describe("a link in a button of the site", () => {
         expect.soft(failures).toContain(message(places[place].path))
       }
     }
+  })
+})
+
+// A site owner puts <MoveCards> from site/parts/ round linked cards to move them with a library.
+// The links stay in the renderer, so the part does not change their proof.
+describe("links inside a part of the site", () => {
+  const imports = 'import { MoveCards } from "@/site/parts/move-cards"\nimport { Button } from "@/site/parts/ui/button"\n'
+  const refusal = (path: string) => `${path} needs content unless its label and destination share one canonical link or button`
+  const inner = { ...pair(1), days: listOf(pair(1)) }
+  const spec: BlockSpec = {
+    type: "race-links", label: "Race links", description: "Races with their days.", icon: "Map", group: "misc",
+    coverage: ["primary.link1", "primary.races[].link1", "primary.races[].days[].link1"].map(destination),
+    primary: { kind: "group", fields: { ...pair(1), races: listOf(inner) } },
+    preview: { primary: { link1Label: "All races", link1: none, races: ["Monza", "Spa"].map(name =>
+      ({ link1Label: name, link1: none, days: [{ link1Label: `${name} Sunday`, link1: none }] })) } },
+  }
+  const race = "primary.races[${index0}]."
+  const day = `${race}days[\${index1}].`
+  const allRaces = anchor("primary", 1, "primary.")
+  const oneRace = anchor("item0", 1, race)
+  const body = `<section className="py-8">${allRaces}<ul className="grid">${rows(0, "primary", "races", "p-4",
+    `${oneRace}<ul className="flex">${rows(1, "item0", "days", "p-1", anchor("item1", 1, day))}</ul>`)}</ul></section>`
+  const check = (rendererBody: string, factory: boolean) => {
+    const { rendererSource } = scaffoldBlock(spec, { customRendererBody: rendererBody })
+    const descriptor = { primary: specToPrimitive(spec.primary), coverage: spec.coverage, preview: { primary: spec.preview!.primary } }
+    return validateRendererBindings(imports + rendererSource, spec.type, descriptor, factory, "site/blocks/race-links/renderer.tsx").join("\n")
+  }
+  const round = (what: string, tag = "MoveCards", props = "") => {
+    expect(body).toContain(what)
+    return body.replace(what, `<${tag}${props}>${what}</${tag}>`)
+  }
+  const list = body.slice(body.indexOf("<ul"), body.lastIndexOf("</section>"))
+
+  it.each([
+    ["the whole list", round(list)],
+    ["everything in the section", round(allRaces + list)],
+    ["the link of each card", round(oneRace)],
+    ["a tag that holds the list", round(list).replace("<MoveCards>", '<div className="mt-8"><MoveCards>\n  ').replace("</MoveCards>", "\n</MoveCards></div>")],
+  ])("are proven with the part round %s, for a copy and for verify-block", (_, wrapped) => {
+    for (const factory of [true, false]) expect.soft(check(wrapped, factory)).toBe("")
+  })
+
+  it("still need their own label and address", () => {
+    const loose = round(allRaces + list).replace(allRaces, words("primary.link1Label"))
+    expect(check(loose, false)).toContain(refusal("primary.link1"))
+    const swapped = round(allRaces + list).replace(`\`${day}link1Label\``, `\`${race}link1Label\``)
+    expect(check(swapped, false)).toContain(refusal("primary.races[].days[].link1"))
+  })
+
+  it.each([
+    ["a part with a property", round(allRaces, "MoveCards", " asChild")],
+    ["the button of the site without asChild", round(allRaces, "Button")],
+    ["a part between the link and its label", round(words("primary.link1Label"))],
+  ])("stay refused with %s", (_, wrapped) => {
+    expect(check(wrapped, false)).toContain(refusal("primary.link1"))
   })
 })

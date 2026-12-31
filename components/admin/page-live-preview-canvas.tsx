@@ -1105,6 +1105,7 @@ function AdminBlockPreviewZone({
           {render
             ? render({
                 ...ctx,
+                withoutScripts: true,
                 previewRichText: ({
                   fieldPath: requestedFieldPath,
                   profile,

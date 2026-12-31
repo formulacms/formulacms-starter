@@ -6,7 +6,7 @@ import {
   blockModulePaths, LIBRARY_BLOCK_MANIFEST,
   readListFile, readListSource, SITE_BLOCK_MANIFEST, type ListSource,
 } from "../../site/list-source"
-import { renderSiteChrome, renderSiteFonts, renderSiteParts, renderSiteStyles, renderSiteText } from "../../site/generated-outputs"
+import { renderSiteChrome, renderSiteFonts, renderSiteParts, renderSiteScripts, renderSiteStyles, renderSiteText } from "../../site/generated-outputs"
 import { removedTableNotes, renderSiteTables } from "../../site/own-tables"
 
 /**
@@ -95,6 +95,7 @@ const SITE_FILES = {
   siteStyles: { path: "app/site-styles.generated.css", render: renderSiteStyles },
   siteChrome: { path: "lib/site/chrome.generated.tsx", render: renderSiteChrome },
   siteFonts: { path: "lib/site/fonts.generated.ts", render: renderSiteFonts },
+  siteScripts: { path: "lib/site/scripts.generated.ts", render: renderSiteScripts },
   siteText: { path: "lib/site/text.generated.ts", render: renderSiteText },
   siteTables: { path: "convex/lib/siteTables.generated.ts", render: renderSiteTables },
 }
@@ -134,6 +135,7 @@ const ALL_FILES: RegistrationFile[] = [
   "siteStyles",
   "siteChrome",
   "siteFonts",
+  "siteScripts",
   "siteText",
   "siteTables",
 ]

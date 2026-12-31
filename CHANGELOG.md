@@ -7,6 +7,52 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.3
+
+Run `pnpm site:update` in a site of 0.6.2 to get this version. "Scripts and
+animations" in `docs/starter/site-folder.md` shows each point with an example.
+
+### Added
+
+- Put a script on every page, such as an analytics tag, or only on some pages, such as
+  a booking tool: write it in `site/scripts.tsx`. A new site has this file. Only when
+  your site does not have it yet, run
+  `cp -n lib/site/templates/scripts.tsx site/scripts.tsx`. Then run `pnpm blocks:sync`
+  or restart `pnpm dev`.
+- Use an animation, a carousel or a map package in a block, for example GSAP, Motion,
+  Swiper or Leaflet. Put it in a part in `site/parts/`, around your texts and cards.
+- **From code** keeps the script of a section that you paste, so tabs and sliders work
+  on your site. Each copy of the block on a page runs the script for itself, but functions
+  that the script puts on `window` belong to the last copy. You find the script in
+  `site/blocks/<type>/script.js`.
+- **From code** also takes a section that is made with Motion. It copies the texts and
+  the look, not the movement.
+- Allow a form that sends to another company, the location, the camera or the
+  microphone on your public pages: write it in `site/allow.json`. The admin stays
+  closed.
+
+### Changed
+
+- When a package needs the browser, the error of `pnpm build` says how to load it.
+
+### Fixed
+
+- `pnpm dev` no longer says "Available, not copied" about files that are in your site
+  already.
+- Security updates for hono (GHSA-fchq-xxfc-3c5m), and for the development packages
+  glob, minimatch and postcss-selector-parser (GHSA-67xj-gfww-g738).
+
+### Known limits
+
+- **From code** refuses a pasted section that has CSS of its own. Use **Snapshot**.
+- A pasted script does not run in the page editor or in **Edit** of the Block editor.
+  Look at it in **Preview** or on the public page. A text that a class hides until the
+  script shows it, such as a closed answer, can stay hidden in both editors: correct it in
+  its field in the page editor. A package that starts by its import alone can still react
+  to a click in **Edit**; nothing of that is saved.
+- A library in a pasted script that finds its parts by id or starts itself on the whole
+  page can work in one copy only: put such a block once on a page.
+
 ## 0.6.2
 
 Run `pnpm site:update` in a site of 0.6.1 to get this version. After it, entries that

@@ -1,4 +1,5 @@
-import { createElement, Fragment } from "react"
+import dynamic from "next/dynamic"
+import { createElement, Fragment, type ReactNode } from "react"
 import { useQuery } from "convex/react"
 import { makeFunctionReference } from "convex/server"
 import { describe, expect, test, vi } from "vitest"
@@ -163,6 +164,21 @@ describe("block field coverage in pnpm build", () => {
       "Block field coverage unverified: components/blocks/owner-steps.tsx (block owner-steps, presentation default) could not render."
     )
     expect(text).toContain("Fix the error")
+  })
+
+  // `import L from "leaflet"` in a part reads `window` while the file loads.
+  test("a part whose package needs the browser is told to load it there", () => {
+    const wayOut = "load the package in the browser only: with next/dynamic and ssr: false, or with import() in useEffect. Then run pnpm build again."
+    expect(coverageReport({ catalogError: "window is not defined" }).text).toContain(wayOut)
+    expect(coverageReport([{ ...entry, outcome: "unverified", error: "document is not defined" }]).text).toContain(wayOut)
+  })
+
+  test("a field in a part that draws only in the browser is refused with the way out", () => {
+    function MoveCards({ children }: { children?: ReactNode }) { return createElement("div", null, children) }
+    const Shown = dynamic(async () => MoveCards, { ssr: false })
+    const outcome = checkPresentationCoverage(entry, def, (block, ctx) => createElement(Shown, null, createElement(() => renderer()(block, ctx))))
+    expect(outcome.outcome).toBe("failed")
+    expect(coverageReport([outcome]).text).toContain("load only the library that way, not the part around the field")
   })
 
   test("renderers that cannot load leave the whole catalog unverified", () => {

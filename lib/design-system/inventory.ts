@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
 import ts from "typescript"
+import { withoutScriptStep } from "../blocks/authoring/script-files"
 import {
   referencedVariables,
   scanCss,
@@ -790,7 +791,7 @@ function unwrapPreviewKitRoot(
   expression: ts.Expression,
   body: ts.ConciseBody
 ): ts.Expression {
-  let root = unwrapExpression(expression)
+  let root = unwrapExpression(withoutScriptStep(unwrapExpression(expression)))
   if (ts.isConditionalExpression(root)) {
     const condition = unwrapExpression(root.condition)
     const enabled = unwrapExpression(root.whenTrue)

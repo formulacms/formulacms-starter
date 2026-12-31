@@ -10,6 +10,7 @@ import {
   allowsLocalIpImageOptimization,
   getConvexStorageRemotePatterns,
 } from "./lib/media/next-image-config"
+import { allowedHeaderRules } from "./lib/security/allow-file"
 import {
   getPortableSecurityHeaders,
   IMAGE_CONTENT_SECURITY_POLICY,
@@ -78,6 +79,7 @@ const nextConfig: NextConfig = {
         source: "/(.*)",
         headers: getPortableSecurityHeaders(),
       },
+      ...allowedHeaderRules(process.cwd()),
     ]
   },
   experimental: {

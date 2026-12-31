@@ -32,6 +32,9 @@ const entities = new Set((
   "otimes perp sdot lceil rceil lfloor rfloor loz spades clubs hearts diams"
 ).split(" "))
 const iconPackage = /^(?:@heroicons\/react|lucide-react)(?:\/|$)/
+/** The library Motion, also under its older name. Its tags are read as plain ones, without how they move. */
+const motionPackage = /^(?:framer-motion|motion\/react)(?:[-/]client)?$/
+const movement = /^(?:initial|animate|exit|while[A-Z].*|transition|variants|viewport|custom|inherit|layout.*|drag.*|on[A-Z].*)$/
 const nextTags = new Map([["next/link", "a"], ["next/image", "img"]])
 const onSite = /^(?:[.#~]|@\/)/
 /** What a picture gets, and nothing with words but its `alt`. */
@@ -199,6 +202,18 @@ function read(code: string, use: string, base: number): ReactReading {
     const from = importOf(node, base!)
     return from?.source === "react" && (name ?? from.name) === wanted
   }
+  /** `div` of `motion.div`. */
+  function movingTag(tag: ts.Node) {
+    if (!ts.isPropertyAccessExpression(tag) || !ts.isIdentifier(tag.expression) || !/^[a-z]/.test(tag.name.text)) return
+    const from = importOf(tag, tag.expression.text)
+    return from && motionPackage.test(from.source) && /^(?:motion|\*)$/.test(from.name) ? tag.name.text : undefined
+  }
+  const writtenTag = (tag: Tag) => { const { tagName } = openingOf(tag); return movingTag(tagName) ?? tagName.getText(file) }
+  /** A part that draws only what stands in it: `Fragment`, and two of Motion. */
+  function drawsChildren(tag: ts.Node) {
+    const from = importOf(tag, tag.getText(file))
+    return isReact(tag, "Fragment") || (!!from && motionPackage.test(from.source) && /^(?:AnimatePresence|MotionConfig)$/.test(from.name))
+  }
   /** What a function returns, when it does nothing else. */
   function returned({ body, asteriskToken, modifiers }: Component): ts.Expression | undefined {
     if (!body || asteriskToken || modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) return
@@ -219,7 +234,7 @@ function read(code: string, use: string, base: number): ReactReading {
     if (node && ts.isJsxFragment(node)) return childrenOf(node).length === 1 && isIcon(childrenOf(node)[0], names)
     if (!node || !isTag(node)) return false
     const { tagName } = openingOf(node)
-    if (!ts.isIdentifier(tagName) || tagName.text === "svg") return tagName.getText(file) === "svg"
+    if (!ts.isIdentifier(tagName) || tagName.text === "svg") return writtenTag(node) === "svg"
     const { node: part } = names(tagName.text) ?? {}
     const from = importOf(tagName, tagName.text)
     return isComponent(part) ? isIcon(returned(part), names) : !!from && from.name !== "*" && iconPackage.test(from.source)
@@ -469,9 +484,12 @@ function read(code: string, use: string, base: number): ReactReading {
   }
   /** The attributes of a tag. A component can hand on those of its caller; every other spread is refused. */
   function propsOf({ node, names }: Seen<Tag>): Prop[] {
+    const moves = !!movingTag(openingOf(node).tagName)
     return openingOf(node).attributes.properties.flatMap(prop => {
-      if (ts.isJsxAttribute(prop)) return [{ prop, names }]
+      if (ts.isJsxAttribute(prop)) return moves && movement.test(prop.name.getText(file)) ? [] : [{ prop, names }]
       const { is } = valueOf(prop.expression, names)
+      // `{...fadeUp}`: an object that only says how the tag moves.
+      if (moves && is instanceof Map && [...is.keys()].every(name => movement.test(name))) return []
       // React draws children that are handed on, unless the tag has its own.
       return is instanceof Props && is.caller && (!is.given.has("children") || childrenOf(node).length) ? propsOf(is.caller) : unread(prop)
     })
@@ -575,7 +593,7 @@ function read(code: string, use: string, base: number): ReactReading {
   /** The tag that React draws. `icon`: the place of an icon of a package. `part`: the name of an imported part that is taken as a picture. */
   function tagOf({ node: tag, names }: Seen<Tag>): { name: string; icon?: Span; part?: string } {
     const { tagName } = openingOf(tag)
-    const written = tagName.getText(file)
+    const written = writtenTag(tag)
     if (written === "table") throw new Refused({ code: "table", place: place(tag.getStart(file), tag.end) })
     if (/^[a-z][^.]*$/.test(written)) return { name: written }
     const { node } = valueOf(tagName, names)
@@ -612,7 +630,7 @@ function read(code: string, use: string, base: number): ReactReading {
     const node = transparent(child as ts.Expression)
     if (ts.isJsxFragment(node)) return sideBySide(childrenOf(node), names, depth + 1)
     if (isTag(node)) {
-      if (isReact(openingOf(node).tagName, "Fragment")) return sideBySide(childrenOf(node), names, depth + 1)
+      if (drawsChildren(openingOf(node).tagName)) return sideBySide(childrenOf(node), names, depth + 1)
       const { tagName } = openingOf(node)
       const { node: component, names: outer }: Partial<Value> = /^[a-z][^.]*$/.test(tagName.getText(file)) ? {} : valueOf(tagName, names)
       if (!isComponent(component) || !outer) return count(node, 1), [new Seen(node, names)]
@@ -733,7 +751,7 @@ function read(code: string, use: string, base: number): ReactReading {
    * of it is run: one state drives `aria-expanded` and the closed look of the panel, and the click only turns that state over.
    */
   function nativePart(button: Piece | undefined, next: ts.Node, at: Span, names: Names, depth: number): Element | undefined {
-    if (quiet || !(button instanceof Seen) || openingOf(button.node).tagName.getText(file) !== "button") return
+    if (quiet || !(button instanceof Seen) || writtenTag(button.node) !== "button") return
     const found = quietly(() => {
       const props = propsOf(button)
       const [says, click] = ["aria-expanded", "onClick"].map(name => props.findLast(({ prop }) => prop.name.getText(file) === name))
@@ -757,7 +775,7 @@ function read(code: string, use: string, base: number): ReactReading {
         if (!panel) return { classes: [], closed: true }
         const flag = flags(propsOf(panel))
         const classes = String(flag("classname") ?? "").split(/\s+/)
-        return { panel, classes, closed: closedPart(openingOf(panel.node).tagName.getText(file), flag) || hidesWords(classes) || classes.some(name => closing.test(name)) }
+        return { panel, classes, closed: closedPart(writtenTag(panel.node), flag) || hidesWords(classes) || classes.some(name => closing.test(name)) }
       })
       const [shut, open] = [panelAt(off), panelAt(on)]
       if (!shut?.closed || !open?.panel || open.closed || (shut.panel && shut.panel.node !== open.panel.node)) return
@@ -822,7 +840,7 @@ function read(code: string, use: string, base: number): ReactReading {
   /** A table or a field in a part that is left out counts all the same. */
   function search(node: ts.Node, names: Names) {
     if (isTag(node)) {
-      const inner = openingOf(node).tagName.getText(file)
+      const inner = writtenTag(node)
       if (inner === "table") tagOf(new Seen(node, names))
       if (inner === "form" || looseControl(inner, flags(openingOf(node).attributes.properties.filter(ts.isJsxAttribute).map(prop => ({ prop, names }))))) hasForm = true
     }
@@ -832,6 +850,10 @@ function read(code: string, use: string, base: number): ReactReading {
   function lose(node: ts.Node, key: ReactLost["key"], value?: string) {
     const at = place(node.getStart(file), node.end)
     if (!lost.some(one => one.key === key && one.at === at.start)) lost.push({ key, ...(value && { value }), at: at.start, place: at })
+  }
+  /** Names once that the tags of Motion stand still. */
+  function moves(tag: Tag) {
+    if (movingTag(openingOf(tag).tagName) && !lost.some(({ key }) => key === "movement")) lose(tag, "movement")
   }
   /** A part that is left out whole. */
   function leave({ node, names }: Seen<Tag>, name: string, leftCode: LeftOut["code"], from = leftOut.length, button?: string): TreeNode[] {
@@ -844,6 +866,7 @@ function read(code: string, use: string, base: number): ReactReading {
   function shapeOf(tag: Seen<Tag>, depth: number): Shape {
     const { name, part } = tagOf(tag)
     if (part) refuse(span(tag.node), part)
+    moves(tag.node)
     return { tag: name, attrs: attributesOf(propsOf(tag), false, true), range: span(tag.node),
       children: childrenOf(tag.node).flatMap(child => pieces(child, tag.names, depth)).flatMap(piece => {
         if (piece instanceof Seen) return [shapeOf(piece, depth + 1)]
@@ -867,6 +890,7 @@ function read(code: string, use: string, base: number): ReactReading {
   function element(tag: Seen<Tag>, depth: number): TreeNode[] {
     const { name, icon, part } = tagOf(tag)
     if (part) lose(tag.node, "picture-part", part)
+    moves(tag.node)
     if (icon && childrenOf(tag.node).some(child => !ts.isJsxText(child) || child.text.trim())) unread(tag.node)
     const range = span(tag.node)
     const props = propsOf(tag)

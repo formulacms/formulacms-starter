@@ -32,7 +32,7 @@ const FIDELITY_RULES: LintRule[] = [
         name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
       ).join("|")})["']`
     ),
-    msg: "heavy interaction/animation dependency import — public block renderers must not pull animation, carousel, or 3D libraries into visitor routes by default",
+    msg: "heavy interaction/animation dependency import — public block renderers must not pull animation, carousel, or 3D libraries into visitor routes by default; put this in a client part in site/parts",
   },
   ...RENDERER_UNSAFE_RULES,
 ]

@@ -83,6 +83,10 @@ export const contentItems: readonly FirstCopyItem[] = [
     kind: "styles", name: "shadcn", template: "shadcn.css", required: false,
     files: [{ to: "site/shadcn.css", from: "lib/site/templates/shadcn.css" }],
   },
+  {
+    kind: "settings", name: "scripts", template: "scripts.tsx", required: false,
+    files: [{ to: "site/scripts.tsx", from: "lib/site/templates/scripts.tsx", imports: {} }],
+  },
   wordsItem("en"),
   wordsItem("fr"),
   {

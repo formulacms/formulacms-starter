@@ -13,6 +13,7 @@ import type { Block } from "@/convex/lib/blocks"
 import { group } from "@/convex/lib/blocks/primitives"
 import { specToPrimitive } from "@/lib/blocks/authoring/scaffold"
 import { aiRendererResult } from "@/lib/blocks/authoring/renderer-expression-rule"
+import { withWiring } from "@/lib/site/with-script"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { deriveOutlineDescriptor, resolvePageOutline } from "@/lib/blocks/page-outline"
 import { heldBlock } from "./held"
@@ -69,7 +70,9 @@ export async function renderPreview(nonce: string) {
     `"use strict";\n${outputText}\nreturn view`)
   const registry = {
     [type]: (_block: Block, ctx: BlockRenderContext) =>
-      view(React, Text, RichText, KitImage, KitIcon, fields, ctx, blockLinkAttrs, sample, sample.primary),
+      // With its attributes, but without its script: that starts in the created block.
+      withWiring(view(React, Text, RichText, KitImage, KitIcon, fields, ctx, blockLinkAttrs, sample, sample.primary),
+        held.source === "paste" && held.script ? held.script.wiring : {}),
   }
   return (
     <SiteFonts>

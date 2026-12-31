@@ -27,6 +27,7 @@ import { PREVIEW_ENTRY_CASES, PREVIEW_ENTRY_TYPES, createPreviewEntryFixture } f
 import en from "@/messages/admin/en.json"
 import fr from "@/messages/admin/fr.json"
 import * as React from "react"
+import { withScript } from "@/lib/site/with-script"
 import { createPortal } from "react-dom"
 import { RichTextEditor, Toolbar, type PreviewToolbarInfo } from "./rich-text-editor"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
@@ -1212,6 +1213,15 @@ describe("B1 parent draft and uncontrolled inline DOM", () => {
     expect(view.queryByText(sentence)).toBeNull()
     expect(view.getByText("Lake")).toBeInTheDocument()
     quiet.mockRestore()
+  })
+
+  it("a pasted script does not start where the owner writes in the page", blockProfile([]), () => {
+    const Script = vi.fn(({ children }: { children: React.ReactNode }) => children)
+    const view = setup(undefined, {
+      renderPage: (blocks, context) => context.previewBlock?.(blocks[0]!, (ctx) => withScript(<p>12000</p>, ctx, Script, {})),
+    })
+    expect(view.getByText("12000")).toBeInTheDocument()
+    expect(Script).not.toHaveBeenCalled()
   })
 
   it("NEW blocks a public link and routes unsupported fields to the sidebar", blockProfile([]), () => {

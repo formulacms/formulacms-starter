@@ -1,7 +1,7 @@
 import { vi } from "vitest"
 
 // The tests prove formulacms, not the look or the words of one site. So each of them gets the header, the footer,
-// the parts, the fonts and the words of formulacms, also where the site owner has files of their own in site/.
+// the parts, the fonts, the scripts and the words of formulacms, also where the site owner has files of their own in site/.
 // The same for Hero, Rich text and Contact form: a test that writes a page with them uses the ones of formulacms, whose
 // files stay in every site. The blocks of the site owner are checked in lib/blocks/authoring/coverage-build.node.test.ts.
 vi.mock("@/lib/site/text.generated", () => ({ siteText: {} }))
@@ -11,6 +11,7 @@ vi.mock("@/lib/site/chrome.generated", async () => ({
   SiteHeader: (await import("@/lib/site/templates/header")).SiteHeader,
   SiteFooter: (await import("@/lib/site/templates/footer")).SiteFooter,
 }))
+vi.mock("@/lib/site/scripts.generated", async () => ({ siteScripts: await import("@/lib/site/templates/scripts") }))
 const block = async (path: string) => (await import("@/test-utils/library-blocks")).libraryBlock(path)
 vi.mock("@/site/blocks/hero/descriptor", () => block("convex/lib/blocks/hero.ts"))
 vi.mock("@/site/blocks/hero/renderer", () => block("components/blocks/hero.tsx"))

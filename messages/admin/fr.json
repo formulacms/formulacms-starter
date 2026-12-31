@@ -3961,6 +3961,7 @@
         "noTailwind": "Cette section ne peut pas être copiée. Utilisez plutôt Capture.",
         "noAnswer": "L’IA n’a pas répondu. Réessayez.",
         "expired": "Cet aperçu a expiré. Appuyez sur Aperçu pour le recréer.",
+        "scriptStarts": "Le script ne fonctionne pas dans cet aperçu. Il démarre une fois le bloc créé.",
         "notCopied": {
           "title": "Non copié",
           "form": "Formulaire",
@@ -3976,6 +3977,11 @@
           "link-in-sentence": "Lien sur un titre",
           "whole-card-link": "Lien autour d’une carte",
           "hidden-part": "Partie masquée",
+          "movement": "Mouvement (Motion)",
+          "script-file": "Script",
+          "script-error": "Script avec une erreur",
+          "script-part": "Partie que le script cherche",
+          "script-package": "Paquet pour le script",
           "script-button": "Bouton",
           "script-reveal": "Partie affichée par un script",
           "title-format": "Saut de ligne ou style dans un titre",
@@ -3984,6 +3990,10 @@
             "colour": "Couleur « {value} »",
             "font": "Police « {value} »",
             "style": "Style « {value} »",
+            "script-file": "Script « {value} »",
+            "script-error": "Script avec une erreur : « {value} »",
+            "script-part": "Partie que le script cherche : « {value} »",
+            "script-package": "Paquet pour le script. Lancez « pnpm add {value} » avant d’appuyer sur Créer.",
             "script-button": "Bouton « {value} »",
             "picture-part": "Code de « {value} » (remplacé par un champ d’image)"
           }

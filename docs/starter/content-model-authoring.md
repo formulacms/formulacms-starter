@@ -285,7 +285,7 @@ yours and do not copy these files: they would replace yours. To have it:
 
    ```sh
    mkdir -p site/content-types/post
-   cp lib/site/templates/post/descriptor.ts lib/site/templates/post/renderer.tsx site/content-types/post/
+   cp -n lib/site/templates/post/descriptor.ts lib/site/templates/post/renderer.tsx site/content-types/post/
    ```
 
 2. Copy everything in `lib/site/templates/post/content-type.json` into the list
@@ -471,7 +471,9 @@ name. **Duplicate** in the admin gives a copy the right names.
    page. Then commit all changes.
 
 For a block with data of its own, such as bookings, see
-[Show it in a block](site-folder.md#show-it-in-a-block).
+[Show it in a block](site-folder.md#show-it-in-a-block). For an animation, a
+carousel or a script, see
+[Scripts and animations](site-folder.md#scripts-and-animations).
 
 ### What the code of a block needs
 
@@ -481,7 +483,7 @@ field the owner clicks. `pnpm check:blocks:coverage` checks this, and
 `pnpm build` runs it after `pnpm check:factories` and stops when a field is
 missing. The message names the file, the field and the repair. When the check
 cannot draw a block with its sample, it calls the block "unverified" and the
-build continues.
+build stops too. The message gives the error.
 
 The owner can then edit in the page preview. A title,
 an inline or basic rich-text field and a one-line `text()` field open in

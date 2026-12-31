@@ -22,6 +22,8 @@ When the folder is not there yet, `pnpm dev` makes it with copies that work. The
 | The page of a post | `site/content-types/post/renderer.tsx` |
 | A content type | `site/content-types/<type>/` |
 | Your own data tables | `site/tables/<name>.ts`, see [Your own data](#your-own-data) |
+| Scripts, such as an analytics tag or a booking tool | `site/scripts.tsx`, see [Scripts and animations](#scripts-and-animations) |
+| Forms that send to another company, location, camera, microphone | `site/allow.json`, see [Open forms, location, camera and microphone](#open-forms-location-camera-and-microphone) |
 
 The menus, the pages and their texts are content: change them in the admin.
 
@@ -211,6 +213,189 @@ Publish the page of the trip once. Then add the block Boat trip to it, choose th
 `api` also names the functions of formulacms. Use only your own, and never `internal`: an update can rename the functions of formulacms.
 
 A part that asks with `useQuery` instead of `useLiveData`, or that fails, shows "No sample for this part" in the Block editor. You can still change the rest of the block.
+
+## Scripts and animations
+
+Add only scripts that you trust. A script can read and change everything on your public pages. It also runs on the same address as the admin: in the browser of a site owner who is signed in, it can act as that owner.
+
+| You want | Where |
+| --- | --- |
+| A script on every page, such as an analytics tag | `SiteScripts` in `site/scripts.tsx` |
+| A script on some pages, such as a booking tool | `PageScripts` in `site/scripts.tsx` |
+| An animation, a carousel or a map in a block | a package in a file in `site/parts/` |
+| A section from the internet with its own script | paste it in **From code** |
+
+The scripts of `site/scripts.tsx` never run in the previews of the admin. Look at the public page.
+
+### A script on every page
+
+A new site has the file `site/scripts.tsx`. Only when your site does not have it yet, copy it, then run `pnpm blocks:sync` or restart `pnpm dev`. With `-n`, the command never replaces a file that is there.
+
+```bash
+cp -n lib/site/templates/scripts.tsx site/scripts.tsx
+```
+
+This file puts an analytics tag on every page, and a booking button on two pages:
+
+```tsx
+// site/scripts.tsx
+import Script from "next/script"
+import { BookingButton } from "@/site/parts/booking-button"
+
+export function SiteScripts() {
+  return <Script src="https://plausible.io/js/script.js" data-domain="example.com" />
+}
+
+export function PageScripts({ path }: { path: string }) {
+  return ["/book", "/fr/reserver"].includes(path) ? <BookingButton /> : null
+}
+```
+
+- Code without an address of its own needs an `id`: ``<Script id="my-code">{`console.log("Hello")`}</Script>``.
+- Use one `<Script>` for each address. A second one with the same address does not load.
+- `strategy="beforeInteractive"` works only in `SiteScripts`, and not on "not found" pages. ESLint warns about it: put `// eslint-disable-next-line @next/next/no-before-interactive-script-outside-document` above that line.
+- For Google Analytics, Next.js prefers its package `@next/third-parties/google`, but does not require it: the tag that Google gives you works here too. The package does not come with formulacms.
+
+When this file has a fault, the page stays and its scripts do not run. `pnpm site:prod` stops and names the file and the line.
+
+### A script on one page
+
+`PageScripts` gets the public address of the page. The guide of Next.js puts such a script in the file of the page; here all pages share one file, so you choose by address. Write the address of each language, and change it here when you change it in the page.
+
+`onLoad`, `onReady` and `onError` work only in a file that starts with `"use client"`. This is the button of the example above, with the booking tool Calendly:
+
+```tsx
+// site/parts/booking-button.tsx
+"use client"
+
+import { useEffect, useState } from "react"
+import Script from "next/script"
+
+type Calendly = { initBadgeWidget(options: Record<string, string>): void; destroyBadgeWidget(): void }
+const calendly = () => (window as Window & { Calendly?: Calendly }).Calendly
+
+export function BookingButton() {
+  const [isLoaded, setIsLoaded] = useState(false)
+  useEffect(() => {
+    if (!isLoaded) return
+    calendly()?.initBadgeWidget({
+      url: "https://calendly.com/your-name",
+      text: "Book a tour",
+      color: "#0069ff",
+      textColor: "#ffffff",
+    })
+    // Takes the button away when the visitor goes to another page.
+    return () => calendly()?.destroyBadgeWidget()
+  }, [isLoaded])
+  const loaded = () => setIsLoaded(true)
+  return (
+    <>
+      <link rel="stylesheet" href="https://assets.calendly.com/assets/external/widget.css" precedence="default" />
+      <Script src="https://assets.calendly.com/assets/external/widget.js" onLoad={loaded} onReady={loaded} />
+    </>
+  )
+}
+```
+
+A script that is loaded stays until the visitor loads a page again. So take away what it added, as the `useEffect` above does. A slow script can also be ready after the visitor left the page: `onLoad` and `onReady` run then too. So let them only set a state, and start the tool in `useEffect`, which does not run on a page that the visitor left. Give both: when the visitor comes back before the script has loaded, only `onLoad` runs, and when it was loaded before, only `onReady`.
+
+### A library in a block
+
+Install the package, and commit `package.json` and `pnpm-lock.yaml`:
+
+```bash
+pnpm add gsap @gsap/react
+```
+
+Use it in a file in `site/parts/` that starts with `"use client"`, never in `renderer.tsx`: the build stops there and says so. This part lets its content come up when the visitor scrolls to it:
+
+```tsx
+// site/parts/reveal.tsx
+"use client"
+
+import { useRef, type ReactNode } from "react"
+import { useGSAP } from "@gsap/react"
+import gsap from "gsap"
+import { ScrollTrigger } from "gsap/ScrollTrigger"
+
+gsap.registerPlugin(useGSAP, ScrollTrigger)
+
+export function Reveal({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null)
+  useGSAP(
+    () => {
+      // No movement for visitors who asked their device for less motion.
+      gsap.matchMedia().add("(prefers-reduced-motion: no-preference)", () => {
+        gsap.from(box.current, { y: 40, opacity: 0, duration: 0.6, scrollTrigger: box.current })
+      })
+    },
+    { scope: box }
+  )
+  return <div ref={box}>{children}</div>
+}
+```
+
+In `site/blocks/<type>/renderer.tsx`, import the part and put it inside `<section>`, around the content. This is the block of [Write a block by hand](content-model-authoring.md#write-a-block-by-hand):
+
+```tsx
+import { Reveal } from "@/site/parts/reveal"
+```
+
+```tsx
+<section className="mx-auto max-w-prose-content">
+  <Reveal>
+    <Text fields={fields} fieldPath="primary.hours" ctx={ctx} />
+  </Reveal>
+</section>
+```
+
+- Keep the texts, the links and their classes in `renderer.tsx`. You can then still correct them in the Block editor.
+- Two copies of a block can be on one page. Give each copy its own `ref` and clean up when it goes: `useGSAP` with `scope` does both. In Anime.js, use `createScope` and `revert`.
+- A part can import the CSS of its package, for example `import "swiper/css"`.
+- A part with a setting of its own, such as `<Slides speed={3}>`, around links needs an address in the sample of these links, in `descriptor.ts`.
+- Some packages work only in the browser, for example Leaflet. Load such a package inside `useEffect`, with `import("leaflet")`. It can arrive after the visitor left the page: let the function that `useEffect` returns set `isGone = true`, and make the map only while `isGone` is `false`. For a part without texts of the block you can also use `next/dynamic` with `ssr: false`. Never load the whole section that way: visitors first get the page without it.
+
+### A section that you paste with its script
+
+Open **Settings**, **Blocks**, **Add block**, **From code** and paste the HTML together with its `<script>`. The script is kept in `site/blocks/<type>/script.js`. Its lines stay as you pasted them, but its imports move to the top of the file, and what stood in the tags, such as `onclick`, moves to the end. The file `wiring.json` beside it holds the ids and other attributes that the script looks for. **Duplicate** copies both files and **Delete** deletes them.
+
+The script runs on the public page and in **Preview** of the Block editor. It does not run in **Edit** or in the page editor, so that you can correct the texts there. A text that a class hides until the script shows it, such as a closed answer, can stay hidden in both: correct it in its field in the page editor. A package that starts by its import alone can still react to a click in **Edit**; nothing of that is saved. Each copy of the block on a page runs its own script, but a library that finds its parts by id or starts itself on the whole page can work in one copy only.
+
+- **A library that listens to the window**, such as a slider: end the function `start` in `script.js` with a line that stops it, for example `return () => slider.destroy()`. It runs when the visitor leaves the page.
+- **Classes such as `js-1`** connect the script to the block. Do not delete them.
+- **Counters:** a number that counts up ends at the number that you write in the block. This works when the tag has that number in one attribute, such as `data-target="120"`, and shows it, shows 0 or is empty. Any other number stands in `wiring.json` or `script.js`: change it there. A text without a number does not work. A comma or a point before exactly three digits groups thousands, so `99.999` becomes 99999 (only after 0 it starts the decimals, as in `0.125`): write two decimals, such as `99.99`, or write `99.999` in `wiring.json` too.
+- **A new row in a list:** it gets the `onclick` of the other rows when that is the same in each row, or when only its number counts, such as `open(1)`, `open(2)`. In any other list, the new row does nothing on a click until you add it at the end of `script.js`.
+- **A moved row in a list:** when the rows have different clicks that do not count, such as `copyText(this, "a")` and `copyText(this, "b")`, a click belongs to the place in the list. A row that you move gets the click of its new place: change the order at the end of `script.js` too. Tabs and questions whose ids stand in the tags go on working, because the ids stay with the place too. When the tabs and their texts are two lists, move the row in both.
+- **An import of a file**, such as `import { slide } from "../js/slider.js"`: that file did not come with the paste. With `../` at the start, **Create** stops. With `./`, the block is made, but its script does not work. With `/`, the whole script is left out. Take the import out before you paste, or put the code of that file into the paste.
+- **A library that starts at the `load` event of the page** usually does not start for visitors when you only import it, such as `import "some-library"`. Call its own start function in the paste: `import { initLibrary } from "some-library"`, and then `initLibrary()`. The documentation of the library has the real name.
+- **A package that is missing:** the Block creator names it. Run the `pnpm add` that it shows before you select **Create**.
+- **Hidden parts**, such as the second tab, stay hidden when the script fails or when a visitor has JavaScript off.
+- **Less motion** for visitors who ask for it is the work of the script. The labels for screen readers that stand in `wiring.json` have one language.
+
+### Open forms, location, camera and microphone
+
+A browser blocks a form that sends to another company, the location, the camera and the microphone on your site, until you allow them. Make the file `site/allow.json`:
+
+```json
+{
+  "forms": ["https://example.us1.list-manage.com"],
+  "location": ["self", "https://maps.example.com"]
+}
+```
+
+- The names are `forms`, `location`, `camera` and `microphone`. Write only the ones that you need.
+- Write each address with `https://` and without a path. `"self"` is your own site. In `location`, `camera` and `microphone` it must be in the list.
+- A form can go on to a second address, for example a thank-you page of the mail service. List that address too.
+- A map or a video call in an `<iframe>` also needs the permission in its tag, for example `allow="geolocation"`.
+
+Restart `pnpm dev`, or build the site again. The file opens all public pages, and never the admin or the sign-in. When it has a mistake, the build stops and says what to write.
+
+### What does not work
+
+- A pasted section that has CSS of its own, in a `<style>`: **From code** refuses it. Use **Snapshot**, or write the block by hand.
+- Alpine and htmx in a pasted section, `document.write`, and a library that starts only at the `load` event of the page and has no start function that you can call.
+- In a pasted script, `document` and `window` are limited to the block. `observe(document, …)` and `gsap.to(window, { scrollTo: … })` fail: observe `document.body`, and scroll with `window.scrollTo(…)`.
+- With two copies of a pasted section on a page, both copies have the same ids, and share the functions that the script puts on `window`. jQuery that the script imports as a module searches the whole page. A library that finds its parts by id or starts itself on the whole page, such as some accordions, can work in one copy only: put a block with such a library once on a page.
 
 ## When a file has a fault
 

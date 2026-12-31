@@ -21,8 +21,8 @@ export type CommandRunner = (
 /** What a page build left out, with the place in the files of the site. The message of the error does not pass: it can hold words of a page. */
 function pageFaults(output: string): string[] {
   const faults = new Map<string, string>()
-  for (const part of output.split(/(?=The (?:block|header|footer) |Block field coverage unverified: )/)) {
-    const [shown, name] = part.match(/^The (?:block "([a-z0-9-]+)"(?: on the page \/[\p{L}\p{N}_.:/%-]*)?|(?:header|footer) of the site) is not shown, because it has an error\./u) ?? []
+  for (const part of output.split(/(?=The (?:block|header|footer|scripts) |Block field coverage unverified: )/)) {
+    const [shown, name] = part.match(/^The (?:block "([a-z0-9-]+)"(?: on the page \/[\p{L}\p{N}_.:/%-]*)?|(?:header|footer) of the site) is not shown, because it has an error\.|^The scripts of the site do not run, because they have an error\./u) ?? []
     const block = name ?? part.match(/^Block field coverage unverified: \S+ \(block ([a-z0-9-]+), /)?.[1]
     if (!shown && !block) continue
     const fault = shown ?? `The block "${block}" is not shown, because it has an error.`
@@ -52,10 +52,11 @@ export const runCommand: CommandRunner = (command, args, options) =>
     let diagnosticTail = ""
     const inspectDiagnostic = (chunk: string) => {
       diagnosticTail = (diagnosticTail + chunk).slice(-16_384)
-      // Only our fixed strict-build instruction is allowed through. Never
-      // replay provider errors, document contents, secrets or setup banners.
+      // Only our fixed strict-build instruction and our sentence about
+      // site/allow.json are allowed through. Never replay provider
+      // errors, document contents, secrets or setup banners.
       const match = diagnosticTail.match(
-        /The build could not read [\p{L}\p{N}_.:/%-]{1,1024} from the live site\. Put your site online in two steps: first with the new backend function but without a page that uses it, then with the pages that use it\./u
+        /The build could not read [\p{L}\p{N}_.:/%-]{1,1024} from the live site\. Put your site online in two steps: first with the new backend function but without a page that uses it, then with the pages that use it\.|The file site\/allow\.json [\p{L}\p{N}\p{P}\p{S} ]{1,1024}\./u
       )
       if (match) diagnostic = match[0]
     }

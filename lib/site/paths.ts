@@ -20,6 +20,14 @@ export function blockPaths(type: string, root = process.cwd()) {
   }
 }
 
+/** The two files of a pasted script, beside the renderer. Most blocks have none. */
+export function blockScriptPaths(type: string, root = process.cwd()): { script: string; wiring: string } {
+  const { renderer } = blockPaths(type, root)
+  return renderer.startsWith("site/")
+    ? { script: `site/blocks/${type}/script.js`, wiring: `site/blocks/${type}/wiring.json` }
+    : { script: `components/blocks/${type}-script.js`, wiring: `components/blocks/${type}-wiring.json` }
+}
+
 /** Resolve exactly the descriptor imported by registration, and its renderer. */
 export function contentTypePaths(type: string, module: string, root = process.cwd()) {
   if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(type) || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(module))

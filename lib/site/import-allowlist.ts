@@ -13,8 +13,9 @@ import allowedModules from "./import-allowlist.json"
  *
  * A file under `site/` may import:
  * - relative paths that stay inside `site/`, and `@/site/...`;
- * - `react`, `next/*`, `node:*` and npm packages, except the animation, carousel
- *   and 3D packages that the block quality rules already refuse;
+ * - `react`, `next/*`, `node:*` and npm packages. Only a `renderer.tsx` may not
+ *   import the animation, carousel and 3D packages that the block quality rules
+ *   refuse there: they belong in a client part;
  * - the formulacms modules in ALLOWED_MOTHER_MODULES, written with `@/`.
  *
  * Test files are outside the list: a file under `site/`
@@ -103,8 +104,8 @@ export function isAllowedMotherModule(path: string): boolean {
   return findAllowedMotherModule(path) !== undefined
 }
 
-function packageRefused(specifier: string): boolean {
-  return HEAVY_INTERACTION_PACKAGES.some((name) => specifier === name || specifier.startsWith(`${name}/`))
+function packageRefused(file: string, specifier: string): boolean {
+  return posix.basename(file) === "renderer.tsx" && HEAVY_INTERACTION_PACKAGES.some((name) => specifier === name || specifier.startsWith(`${name}/`))
 }
 
 /** Name the site copy when a refused module is one of formulacms's own block modules. */
@@ -144,8 +145,8 @@ function judge(file: string, specifier: string): string | undefined {
   if (!PACKAGE_NAME.test(specifier) || specifier.split("/").includes("..")) {
     return `${file} imports "${specifier}", which is not a package name or a path inside site/. Use "@/site/..." or a relative path inside site/.`
   }
-  if (packageRefused(specifier)) {
-    return `${file} imports "${specifier}", an animation, carousel or 3D package. Public blocks do not use these, because they add weight to every visitor page. Remove the import, or use CSS transitions.`
+  if (packageRefused(file, specifier)) {
+    return `${file} imports "${specifier}", an animation, carousel or 3D package. Put this in a client part in site/parts: a file that starts with "use client". Then import that part here and put it around your cards or texts.`
   }
   return undefined
 }

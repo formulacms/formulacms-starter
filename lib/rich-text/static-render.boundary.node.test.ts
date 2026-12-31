@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import ts from "typescript"
 import { describe, expect, it } from "vitest"
@@ -10,6 +11,12 @@ const publicClientWitnesses = [
 ]
 
 const COMPUTED = "computed import: "
+
+/** The browser loads it from an address, so none of our code comes with it: an import that the bundler has to leave alone, as for the
+ * libraries of a pasted script, or one in the script itself that a site owner pasted. */
+function isLoadedByBrowser(source: ts.SourceFile, call: ts.CallExpression, target: ts.Expression): boolean {
+  return /\bturbopackIgnore: true\b/.test(source.text.slice(call.expression.end, target.getStart(source))) || /\/site\/blocks\/[^/]+\/script\.js$/.test(source.fileName)
+}
 
 function runtimeSpecifiers(file: string): string[] {
   const source = ts.createSourceFile(
@@ -44,7 +51,8 @@ function runtimeSpecifiers(file: string): string[] {
         node.arguments.length > 0
       ) {
         const [target] = node.arguments
-        imports.push(ts.isStringLiteralLike(target) ? target.text : `${COMPUTED}${target.getText(source)}`)
+        if (ts.isStringLiteralLike(target)) imports.push(target.text)
+        else if (!isLoadedByBrowser(source, node, target)) imports.push(`${COMPUTED}${target.getText(source)}`)
       }
       ts.forEachChild(node, visit)
     }
@@ -233,6 +241,26 @@ describe("R1 import and client-island boundaries", () => {
         )
       })
       expect(offenders, relative).toEqual([])
+    }
+  })
+
+  it("follows the code of a pasted script, but not the address of its library", () => {
+    const folder = mkdtempSync(join(tmpdir(), "pasted-script-"))
+    const write = (path: string, text: string) => {
+      mkdirSync(join(folder, path, ".."), { recursive: true })
+      writeFileSync(join(folder, path), text)
+      return join(folder, path)
+    }
+    try {
+      const script = write("site/blocks/tabs/script.js", `import { x } from "@tiptap/core"\nimport { pastedScript } from "@/lib/site/pasted-script"\nconst load = (name) => import(name)`)
+      const graph = runtimeGraph(script)
+      expect(graph.map(({ file }) => file)).toContain(resolve(root, "lib/site/pasted-script.tsx"))
+      expect(graph.map(({ specifier }) => specifier)).toContain("@tiptap/core")
+      // In every other file, an import that this test cannot read still stops it.
+      const other = write("components/tabs.tsx", `export const load = (name: string) => import(name)`)
+      expect(() => runtimeGraph(other)).toThrow("cannot follow computed import: name")
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
     }
   })
 

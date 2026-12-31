@@ -9,6 +9,7 @@ import { assertNameUnused } from "@/lib/blocks/authoring/name-reservation"
 import { fetchAuthQuery, requireAuth } from "@/lib/auth/server"
 import { requireInstallationOwner } from "@/lib/owner-server"
 import type { BlockSpec } from "@/lib/blocks/authoring/scaffold"
+import type { ScriptFiles } from "@/lib/blocks/authoring/script-files"
 import type { PersistedBlock } from "@/lib/blocks/authoring/persist"
 import type { BlockReferenceVariant } from "@/lib/blocks/authoring/reference"
 import {
@@ -141,7 +142,12 @@ async function saveHeldBlock(...input: [id: string]) {
       const { bytes, mediaType, cssWidth, variant } = held.image
       design = { file: new File([Buffer.from(bytes, "base64")], "design", { type: mediaType }), cssWidth, variant }
     }
-    return { spec: held.spec, rendererBody: held.body, styleSource: held.styleSource, design, held: id }
+    let script: ScriptFiles | undefined
+    if (held.source === "paste" && held.script) {
+      const { buildableScript, isInstalled } = await import("@/lib/blocks/authoring/code/keep-script")
+      script = { source: buildableScript(held.script, isInstalled).source, wiring: held.script.wiring }
+    }
+    return { spec: held.spec, rendererBody: held.body, styleSource: held.styleSource, design, held: id, script }
   })
 }
 
@@ -155,6 +161,7 @@ async function saveBlock<Refusal extends HeldBlockRefusal = never>(prepare: () =
   styleSource?: string
   design: ReturnType<typeof readSourceReference>
   held?: string
+  script?: ScriptFiles
 } | Refusal>): Promise<PersistedBlock | AdmissionRefusal | BlockNameRefusal | Refusal> {
   await requireAuth("Sign in to create blocks.")
   assertLocalDevelopment("Block creation")
@@ -168,7 +175,7 @@ async function saveBlock<Refusal extends HeldBlockRefusal = never>(prepare: () =
     const prepared = await prepare()
     // Refused before persistence: nothing is written.
     if ("status" in prepared) return prepared
-    const { spec, rendererBody, styleSource, design, held } = prepared
+    const { spec, rendererBody, styleSource, design, held, script } = prepared
     const [{ createBlockRecoverably }, { persistBlockReference }] = await Promise.all([
       loadRecoverableBlockCreation(), loadBlockReferences(),
     ])
@@ -179,7 +186,7 @@ async function saveBlock<Refusal extends HeldBlockRefusal = never>(prepare: () =
         rendererBody: rendererBody ?? undefined,
         styleSource,
         // Only the server names the rules: those of an answer that it holds.
-        ...(held ? { bodyRules: "ai" as const } : {}),
+        ...(held ? { bodyRules: "ai" as const, script } : {}),
         finalizers: [
           {
             async run() {

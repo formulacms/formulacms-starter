@@ -176,11 +176,12 @@ describe("the list", () => {
     expect(refused(FILE, 'import x from "@/../outside"')).toHaveLength(1)
   })
 
-  test.each(HEAVY_INTERACTION_PACKAGES)("refuses the animation package %s, from the shared quality-rule list", (name) => {
+  test.each(HEAVY_INTERACTION_PACKAGES)("takes the package %s in a part, and refuses it in a renderer with the place where it belongs", (name) => {
+    ok("site/parts/move-cards.tsx", `"use client"\nimport x from "${name}"\nimport y from "${name}/more"`)
     const [refusal, ...rest] = refused(FILE, `import x from "${name}"`)
     expect(rest).toEqual([])
-    expect(refusal.message).toContain(`"${name}"`)
-    expect(refusal.message).toContain("animation")
+    expect(refusal.message).toContain(`${FILE} imports "${name}"`)
+    expect(refusal.message).toContain("Put this in a client part in site/parts")
     expect(refused(FILE, `import x from "${name}/more"`)).toHaveLength(1)
   })
 

@@ -6,9 +6,9 @@ import { readPlace } from "../place"
 /**
  * The generated files through which formulacms code reaches what the site owner
  * has in `site/` (ADR-0060): the parts, the style files, the header and the
- * footer, the fonts and the words. In a site, each comes from `site/` when the
- * file is there; in this repository, and for a file that a site does not have, it
- * comes from formulacms. `pnpm blocks:sync` writes these files; it never writes
+ * footer, the fonts, the scripts and the words. In a site, each comes from
+ * `site/` when the file is there; in this repository, and for a file that a site
+ * does not have, it comes from formulacms. `pnpm blocks:sync` writes these files; it never writes
  * in `site/`. The names are the ones that formulacms code uses, so
  * `pnpm typecheck` refuses a file of the site that lost one of them.
  */
@@ -67,6 +67,16 @@ export function renderSiteFonts(root: string): string {
   return [
     `// ${NOTE}: change the fonts in site/fonts.ts.`,
     `export { fontClassName } from "@/${siteModule(root, "site/fonts", ".ts", "lib/fonts")}"`,
+    "",
+  ].join("\n")
+}
+
+/** The scripts of the public site. The whole file as one value: a file of the site may lack an export, or have others. */
+export function renderSiteScripts(root: string): string {
+  return [
+    `// ${NOTE}: change the scripts in site/scripts.tsx.`,
+    'import "server-only"',
+    `export * as siteScripts from "@/${siteModule(root, "site/scripts", ".tsx", "lib/site/templates/scripts")}"`,
     "",
   ].join("\n")
 }

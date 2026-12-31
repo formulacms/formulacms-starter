@@ -1,31 +1,9 @@
-import { registerHooks } from "node:module"
-import { pathToFileURL } from "node:url"
-import { resolve as resolvePath } from "node:path"
 import { markLocalStateInUse } from "@/lib/local-state/directory"
 import { parseVerifyBlockArgs } from "./lib/verify-block-options"
+import { registerBlockStubs } from "./verify-block-stubs"
 
-// Redirect next/image + next/link to local stubs BEFORE any import pulls
-// render-helpers. Without this, Node's CJS↔ESM interop under tsx exposes the
-// Next modules as plain objects, and SSR through renderToStaticMarkup throws
-// "Element type is invalid". The verify gate only checks the renderer runs
-// without throwing — visual fidelity isn't its job — so plain HTML wrappers
-// are faithful enough.
-const STUBS: Record<string, string> = {
-  "next/image": pathToFileURL(
-    resolvePath(import.meta.dirname, "verify-block-stubs-image.mjs")
-  ).href,
-  "next/link": pathToFileURL(
-    resolvePath(import.meta.dirname, "verify-block-stubs-link.mjs")
-  ).href,
-}
-
-registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const stub = STUBS[specifier]
-    if (stub) return { url: stub, shortCircuit: true, format: "module" }
-    return nextResolve(specifier, context)
-  },
-})
+// Before any import pulls render-helpers.
+registerBlockStubs()
 
 // First: the server-start move must not rename local state this run uses
 // (diffs land in a fidelity run folder inside it).

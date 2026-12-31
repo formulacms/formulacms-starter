@@ -1,5 +1,6 @@
 import ts from "typescript"
 import type { FieldContract } from "@/convex/lib/richtext/contracts"
+import { withoutScriptStep } from "./script-files"
 
 /**
  * Every semantic heading in a block renderer is editor-authored inline rich
@@ -478,7 +479,7 @@ function isScaffoldContentEnvelope(
       !contentDeclaration.initializer
     )
       continue
-    const expression = unwrapExpression(returned.expression)
+    const expression = unwrapExpression(withoutScriptStep(returned.expression))
     if (!expression || !ts.isConditionalExpression(expression)) continue
     if (
       !isProperty(expression.condition, "ctx", "previewKitBlock") ||

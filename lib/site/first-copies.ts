@@ -383,7 +383,9 @@ export async function runFirstCopies(options: RunOptions): Promise<string[]> {
     await step("content-types-synced")
     if (plan.kind === "rerun") {
       const known = new Set([...plan.record.items.map((item) => `${item.kind}:${item.name}`), ...plan.record.deleted.map((item) => `${item.kind}:${item.name}`)])
-      const available = list.items.filter((item) => !known.has(`${item.kind}:${item.name}`)).map((item) => item.name)
+      // The record does not know what the owner copied by hand: the line would lead to a second copy, over their work.
+      const isThere = (item: FirstCopyList["items"][number]) => item.files.every((file) => existsSync(join(root, file.to)))
+      const available = list.items.filter((item) => !known.has(`${item.kind}:${item.name}`) && !isThere(item)).map((item) => item.name)
       if (available.length > 0) log(`Available, not copied: ${available.join(", ")}.`)
       log("The block and content-type lists are up to date.")
     } else if (plan.shallow) log(SHALLOW_NOTE)

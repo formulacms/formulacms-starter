@@ -4,6 +4,7 @@ import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import { PublicSiteShell } from "@/components/public/public-site-shell"
 import { renderPublicSiteChrome } from "@/lib/blocks/public-site-chrome.server"
+import { SiteScriptsPlace } from "@/lib/blocks/site-scripts.server"
 import { loadPublicBranding } from "@/lib/blocks/public-site-shell.server"
 import { Providers } from "@/components/providers"
 import { ThemeProvider } from "@/components/theme-provider"
@@ -104,6 +105,7 @@ export default async function PublicLayout({
               closeButtonAriaLabel: messages.accessibility.closeToast,
             }}
           />
+          {!isPreview && <SiteScriptsPlace />}
         </>
       )
 

@@ -1,7 +1,6 @@
 import { existsSync, readdirSync } from "node:fs"
 import path from "node:path"
-import { fileURLToPath, pathToFileURL } from "node:url"
-import { registerHooks } from "node:module"
+import { fileURLToPath } from "node:url"
 import {
   chromium,
   type Browser,
@@ -29,6 +28,7 @@ import {
   type FieldBox,
 } from "./lib/block-sim-measure"
 import { checkOpenParts, selfTestOpenParts } from "./lib/verify-block-parts"
+import { registerBlockStubs } from "./verify-block-stubs"
 import { absentSampleTextPaths, classifyMissingTextFields, describeTextFields, emptySampleTextPaths, sampleTextPaths } from "./lib/block-text-fields"
 
 type AxeViolation = {
@@ -703,15 +703,7 @@ async function createContext(browser: Browser, viewport: ViewportName) {
 
 async function main() {
   // Match the coverage command's renderer stubs before loading its catalog.
-  const stubs: Record<string, string> = {
-    "next/image": pathToFileURL(path.join(repoRoot, "scripts/verify-block-stubs-image.mjs")).href,
-    "next/link": pathToFileURL(path.join(repoRoot, "scripts/verify-block-stubs-link.mjs")).href,
-    "server-only": "data:text/javascript,export{}",
-  }
-  registerHooks({ resolve(specifier, context, nextResolve) {
-    const stub = stubs[specifier]
-    return stub ? { url: stub, shortCircuit: true, format: "module" } : nextResolve(specifier, context)
-  } })
+  registerBlockStubs()
   const { checkBlockFieldCoverage } = await import("../lib/blocks/authoring/verify-coverage")
   const coverage = await checkBlockFieldCoverage()
   const proofs = new Map(coverage.filter((outcome) => outcome.presentation === "default" && outcome.outcome === "passed").map((outcome) => [outcome.type, outcome.outcome === "passed" ? outcome.labProofs ?? [] : []]))

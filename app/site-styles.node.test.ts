@@ -59,11 +59,12 @@ test("a global rule of site/styles stands after the base of formulacms and befor
   root.path = mkdtempSync(join(tmpdir(), "site-styles-"))
   for (const folder of [".formulacms", "site/styles", "app"]) mkdirSync(join(root.path, folder), { recursive: true })
   writeFileSync(join(root.path, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "child" }))
-  writeFileSync(join(root.path, "site/styles/public.css"), "[data-public-ui] h1 { font-size: 7rem; }")
+  writeFileSync(join(root.path, "site/styles/public.css"), "[data-public-ui] h1 { font-size: 7.0625rem; }")
   writeFileSync(join(root.path, "app/site-styles.generated.css"), renderSiteStyles(root.path))
+  // Sizes that no block has: the CSS below also holds the classes of the blocks of this site.
   const source = readFileSync("app/site.css", "utf8")
     .replace("./site-styles.generated.css", join(root.path, "app/site-styles.generated.css"))
-    + '\n@source inline("[&&&]:text-[40px]");'
+    + '\n@source inline("[&&&]:text-[40.0625px]");'
   const { root: css } = await postcss([tailwind({ base: process.cwd(), optimize: false })]).process(source, { from: resolve(GLOBALS) }) as { root: CssRoot }
 
   const order: string[] = []
@@ -78,8 +79,8 @@ test("a global rule of site/styles stands after the base of formulacms and befor
     })
     return found
   }
-  expect(layersOf("7rem")).toEqual(["site-public"])
-  expect(layersOf("40px")).toEqual(["utilities"])
+  expect(layersOf("7.0625rem")).toEqual(["site-public"])
+  expect(layersOf("40.0625px")).toEqual(["utilities"])
   expect(order.indexOf("base")).toBeLessThan(order.indexOf("site-public"))
   expect(order.indexOf("public-tokens-overrides")).toBeLessThan(order.indexOf("site-public"))
   expect(order.indexOf("site-public")).toBeLessThan(order.indexOf("utilities"))

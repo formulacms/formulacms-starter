@@ -3961,6 +3961,7 @@
         "noTailwind": "This section can't be copied. Use Snapshot instead.",
         "noAnswer": "AI did not answer. Try again.",
         "expired": "This preview has expired. Press Preview to create it again.",
+        "scriptStarts": "The script does not run in this preview. It starts when you have created the block.",
         "notCopied": {
           "title": "Not copied",
           "form": "Form",
@@ -3976,6 +3977,11 @@
           "link-in-sentence": "Link on a title",
           "whole-card-link": "Link around a card",
           "hidden-part": "Hidden part",
+          "movement": "Movement (Motion)",
+          "script-file": "Script",
+          "script-error": "Script with an error",
+          "script-part": "Part that the script looks for",
+          "script-package": "Package for the script",
           "script-button": "Button",
           "script-reveal": "Part shown by a script",
           "title-format": "Line break or style in a title",
@@ -3984,6 +3990,10 @@
             "colour": "Colour “{value}”",
             "font": "Font “{value}”",
             "style": "Style “{value}”",
+            "script-file": "Script “{value}”",
+            "script-error": "Script with an error: “{value}”",
+            "script-part": "Part that the script looks for: “{value}”",
+            "script-package": "Package for the script. Run “pnpm add {value}” before you press Create.",
             "script-button": "Button “{value}”",
             "picture-part": "Code of “{value}” (replaced by an image field)"
           }

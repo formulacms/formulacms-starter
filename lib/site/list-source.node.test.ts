@@ -173,10 +173,10 @@ test("the sync adds the style files of site/styles, in a layer before the classe
 })
 
 // Release 0.5.8, unit B: the site owner's header, footer, fonts and words are in site/, and the public site takes them from there.
-test("the sync takes the header, the footer, the fonts and the words of the site, else those of formulacms, and never writes in site/", async () => {
+test("the sync takes the header, the footer, the fonts, the scripts and the words of the site, else those of formulacms, and never writes in site/", async () => {
   const root = await registrationFixture()
   const styles = "app/site-styles.generated.css"
-  const outputs = [styles, "lib/site/chrome.generated.tsx", "lib/site/fonts.generated.ts", "lib/site/text.generated.ts"]
+  const outputs = [styles, "lib/site/chrome.generated.tsx", "lib/site/fonts.generated.ts", "lib/site/scripts.generated.ts", "lib/site/text.generated.ts"]
   const shipped = await libraryGeneratedFiles()
   await copyLibraryPaths(root, outputs)
   const regs = manifestToRegistrations(await readManifest(root))
@@ -188,6 +188,7 @@ test("the sync takes the header, the footer, the fonts and the words of the site
     "site/header/index.tsx": "export const SiteHeader = () => null\n",
     "site/header/header.css": "",
     "site/fonts.ts": 'export const fontClassName = "mine"\n',
+    "site/scripts.tsx": "export const PageScripts = () => null\n",
     "site/text/pt-br.json": "{}\n",
     "site/text/en.json": "{}\n",
     "site/text/notes.md": "",
@@ -203,7 +204,8 @@ test("the sync takes the header, the footer, the fonts and the words of the site
   expect(read(styles)).toContain('@import "../site/header/header.css" layer(site-public);')
   expect(read(styles)).toContain('@source not "../lib/site/templates/header";')
   expect(read(outputs[2]!)).toContain('export { fontClassName } from "@/site/fonts"')
-  expect(read(outputs[3]!).split("\n").slice(1)).toEqual([
+  expect(read(outputs[3]!)).toContain('export * as siteScripts from "@/site/scripts"')
+  expect(read(outputs[4]!).split("\n").slice(1)).toEqual([
     'import text0 from "@/site/text/en.json"',
     'import text1 from "@/site/text/pt-br.json"',
     'export const siteText: Readonly<Record<string, unknown>> = { "en": text0, "pt-br": text1 }',

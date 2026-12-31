@@ -170,6 +170,16 @@
       "reason": "one heading tag at the level that the page asks for; the accordion part puts its trigger in it"
     },
     {
+      "path": "lib/site/with-script",
+      "kind": "behaviour",
+      "reason": "gives a block the attributes that its pasted script looks for, and starts the script"
+    },
+    {
+      "path": "lib/site/pasted-script",
+      "kind": "behaviour",
+      "reason": "runs the pasted script of a block for each copy on a page"
+    },
+    {
       "path": "components/blocks/render-helpers",
       "kind": "frozen",
       "reason": "link, image, button and icon helpers; hold look until L1a splits them"

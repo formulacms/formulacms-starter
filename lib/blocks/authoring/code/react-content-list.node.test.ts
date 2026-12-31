@@ -339,6 +339,35 @@ describe("a React section and its HTML twin give the same list", () => {
   })
 })
 
+// The way of the examples of Motion: tags that move, with their settings in the tag or beside it.
+it("reads the tags of Motion as plain ones and names their movement once", () => {
+  const motion = readReactContentList(`"use client"
+import { AnimatePresence, motion, MotionConfig } from "motion/react"
+const fadeUp = { initial: { opacity: 0, y: 20 }, whileInView: { opacity: 1, y: 0 }, viewport: { once: true } }
+const list = { hidden: {}, show: { transition: { staggerChildren: 0.1 } } }
+export function Tours() {
+  return (
+    <MotionConfig transition={{ duration: 0.4 }}>
+      <motion.section className="p-8" initial="hidden" whileInView="show" variants={list}>
+        <motion.h2 {...fadeUp} className="text-3xl">Our tours</motion.h2>
+        <AnimatePresence mode="wait">
+          {["Coast", "Hills"].map((name, i) => <motion.div key={name} className="card" whileHover={{ scale: 1.05 }} transition={{ delay: i * 0.1 }}><p>{name}</p></motion.div>)}
+        </AnimatePresence>
+        <svg className="size-6" viewBox="0 0 24 24"><motion.path d="M4 4h9" initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} /></svg>
+      </motion.section>
+    </MotionConfig>
+  )
+}`)
+  if (!motion.ok) throw new Error(JSON.stringify(motion.refused))
+  expect(facts(motion.list)).toEqual(facts(listOf(readContentList(`<section class="p-8"><h2 class="text-3xl">Our tours</h2>
+    <div class="card"><p>Coast</p></div><div class="card"><p>Hills</p></div>
+    <svg class="size-6" viewBox="0 0 24 24"><path d="M4 4h9"/></svg></section>`))))
+  expect(motion.lost.map(({ key }) => key)).toEqual(["movement"])
+  // Another part of the library stays a part that is not read.
+  expect(refusal(`import { motion, Reorder } from "framer-motion"
+export default () => <motion.div><Reorder.Group><p>Text</p></Reorder.Group></motion.div>`)).toMatchObject({ code: "unread" })
+})
+
 describe("the words as React draws them", () => {
   it("draws a space for {\" \"}, and none for a line break between two tags", () => {
     const second = (between: string) => read(`<p className="a"><b className="text-xl">$20</b>${between}<span>/month</span></p>`).items[1]!.spaceBefore ?? false

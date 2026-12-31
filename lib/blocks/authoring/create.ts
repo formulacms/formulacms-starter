@@ -5,6 +5,7 @@ import { withBlockWrite } from "./write-lock"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import type { BlockSpec } from "./scaffold"
+import type { ScriptFiles } from "./script-files"
 import {
   persistBlockSpec,
   blockCreationPersistencePaths,
@@ -27,6 +28,8 @@ export type CreateBlockRecoverablyOptions = {
   styleSource?: string
   finalizers?: readonly BlockCreationFinalizer[]
   bodyRules?: BodyRules
+  /** The pasted script of the block. */
+  script?: ScriptFiles
   /** Additional root-relative files a finalizer may move, replace, or delete.
    *  Pending original-reference uploads are the primary caller. */
   extraRollbackPaths?: readonly string[]
@@ -78,7 +81,7 @@ export async function createBlockRecoverably(
     { block: spec.type, source: "createBlockRecoverably" },
     async () => {
       const rollbackPaths = [
-        ...blockCreationPersistencePaths(spec, root),
+        ...blockCreationPersistencePaths(spec, root, !!options.script),
         ...blockReferencePaths(spec.type),
         ...blockOriginalReferencePaths(spec.type, root),
         // The tracked contract is written alongside the reference, so a failed
@@ -107,6 +110,7 @@ export async function createBlockRecoverably(
           rendererBody: options.rendererBody,
           styleSource: options.styleSource,
           bodyRules: options.bodyRules,
+          script: options.script,
         }).catch((error: unknown) => {
           // An initial refusal must not restore snapshots over intervening edits.
           if (!checked && isBlockNameError(error)) return error

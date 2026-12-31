@@ -8,8 +8,9 @@ import { scanCss, walkCss } from "@/lib/design-system/css-scan"
 import { resolveBlockPresentation, type BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import { SITE_PRESENTATION_DEFAULTS } from "@/components/blocks/presentations/site-defaults"
 import { LIBRARY_BLOCK_MANIFEST, readListFile, readListSource } from "../../site/list-source"
-import { assertSiteBlockWritable, blockPaths } from "../../site/paths"
+import { assertSiteBlockWritable, blockPaths, blockScriptPaths } from "../../site/paths"
 import { isAllowedSiteImport } from "../../site/import-allowlist"
+import type { Wiring } from "../../site/with-script"
 import { resolveToRootModule } from "../../site/rewrite-imports"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { PLAIN_PROSE } from "./code/adapt-paste"
@@ -55,9 +56,15 @@ async function snapshot(type: string, root: string) {
     readFile(rootFile(root, paths.renderer), "utf8"),
     existsSync(style) ? readFile(style, "utf8") : null,
   ])
+  const files = blockScriptPaths(type, root)
+  const [scriptSource, wiring] = await Promise.all(Object.values(files).map(path => {
+    const file = rootFile(root, path)
+    return existsSync(file) ? readFile(file, "utf8") : null
+  }))
+  const script = scriptSource && wiring ? { source: scriptSource, wiring: JSON.parse(wiring) as Wiring } : undefined
   const revision = createHash("sha256")
-    .update(JSON.stringify([paths, { ...entry, archived: undefined }, descriptor, renderer, css])).digest("hex")
-  return { entry, entries, paths, descriptor, renderer, css, revision }
+    .update(JSON.stringify([paths, { ...entry, archived: undefined }, descriptor, renderer, css, ...(script ? [scriptSource, wiring] : [])])).digest("hex")
+  return { entry, entries, paths, descriptor, renderer, css, script, revision }
 }
 
 export async function duplicateRevision(type: string, root = process.cwd()) {
@@ -137,7 +144,9 @@ function prepareRebind(source: string, from: string, to: string, label: string, 
   if (Reflect.get(file, "parseDiagnostics")?.length) refuse("source")
   // The copy gets no other file of the folder, so an import from it would break or tie the copy to the first block.
   const site = path.startsWith("site/")
-  const mayImport = (specifier: string) => site
+  // The pasted script goes with it, under the same names.
+  const isScript = (specifier: string) => renderer && ["./script", "./wiring.json", `./${from}-script`, `./${from}-wiring.json`].includes(specifier)
+  const mayImport = (specifier: string) => isScript(specifier) || specifier === "@/lib/site/with-script" ? true : site
     ? isAllowedSiteImport(path, specifier) &&
       !`${resolveToRootModule(path, specifier)}/`.startsWith(`@/${posix.dirname(path)}/`)
     : shared.has(specifier)
@@ -167,6 +176,7 @@ function prepareRebind(source: string, from: string, to: string, label: string, 
       if (renderer && definitions.includes(path.text))
         replace(path, '"@/convex/lib/blocks"')
       else if (!mayImport(path.text)) refuse("source")
+      else if (path.text.startsWith(`./${from}-`)) replace(path, JSON.stringify(path.text.replace(`./${from}-`, `./${to}-`)))
     }
     if (ts.isExportDeclaration(node) || ts.isImportEqualsDeclaration(node) ||
       ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
@@ -320,7 +330,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
         }
         assertSiteBlockWritable(type, root, true)
         const targets = blockPaths(type, root)
-        if (Object.values(targets).some(path => existsSync(rootFile(root, path)))) refuse("taken")
+        if ([...Object.values(targets), ...Object.values(blockScriptPaths(type, root))].some(path => existsSync(rootFile(root, path)))) refuse("taken")
         if ((await findBlockCreationReferenceConflicts(type, root)).length) refuse("taken")
         checkRegistrationNames(root, type)
       }
@@ -368,7 +378,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
       if (pageFields.length) spec.coverage = [...spec.coverage ?? [],
         ...pageFields.map(path => ({ path, status: "structural" as const, reason: "Page field" }))]
       admitBlockSpec(spec)
-      await persistCreation(spec, { root, styleSource, afterStage: async stage => {
+      await persistCreation(spec, { root, styleSource, script: current.script, afterStage: async stage => {
         await checks.afterStage?.(stage)
         if (stage === "cleanup" && !(await checks.unused(type))) refuse("taken")
       } },

@@ -87,12 +87,21 @@ test.each([
     .rejects.toThrow(`Build failed (exit 1). ${instruction}`)
 })
 
+test("a wrong value in site/allow.json: the owner reads the sentence, and nothing else of the build", async () => {
+  const sentence = 'The file site/allow.json has a wrong value in "forms", "http://buttondown.com": write the exact https address without a path, such as "https://example.com".'
+  const options = { cwd: process.cwd(), env: { NODE_ENV: "test" as const } }
+  const args = ["-e", "process.stderr.write('private fixture before\\nError: ' + process.argv[1] + '\\n    at private.ts:1'); process.exitCode = 1", sentence]
+  const message = await checkedCommand(runCommand, "Build", process.execPath, args, options).catch((error: Error) => error.message)
+  expect(message).toBe(`Build failed (exit 1). ${sentence}`)
+})
+
 const place = "\n    at site/blocks/price-list/renderer.tsx:11"
 const log = (sentence: string) => `${sentence} Error: No mark for Vera's order\n    at ad (components/ui/badge.tsx:4:2)\n    at x (site/blocks/price-list/renderer.tsx:11:38)\n    at y (site/blocks/price-list/renderer.tsx:30:1)\n`
 const onPrices = 'The block "price-list" on the page /en/prices is not shown, because it has an error.'
 test.each([
   { name: "a block on two pages, one of them twice", code: 0, stderr: log(onPrices) + log(onPrices) + log(onPrices.replace("/en/prices", "/fr/équipe")), names: [onPrices + place, onPrices.replace("/en/prices", "/fr/équipe") + place] },
   { name: "the footer", code: 0, stderr: "The footer of the site is not shown, because it has an error. Error: Vera's order\n    at a (site/footer/index.tsx:7:3)\n", names: ["The footer of the site is not shown, because it has an error.\n    at site/footer/index.tsx:7"] },
+  { name: "the scripts", code: 0, stderr: "The scripts of the site do not run, because they have an error. Error: Vera's order\n    at a (site/scripts.tsx:7:3)\n", names: ["The scripts of the site do not run, because they have an error.\n    at site/scripts.tsx:7"] },
   { name: "a block that fails for every value", code: 1, stderr: "Block field coverage unverified: site/blocks/price-list/renderer.tsx (block price-list, presentation default) could not render.\n  Vera's order\n", names: ['The block "price-list" is not shown, because it has an error.'] },
 ])("a page build without $name stops and names it, never the message of the error", async ({ code, stderr, names }) => {
   const options = { cwd: process.cwd(), env: { NODE_ENV: "test" as const } }

@@ -457,6 +457,8 @@ export function SimSampleFrame({
   }
   const ctx: BlockRenderContext = {
     ...context,
+    withoutScripts: mode === "edit",
+    scriptKey: JSON.stringify(editedBlock),
     previewLinklessButtons: true,
     previewRichText: ({ fieldPath, rendered }) =>
       intercept(fieldPath, rendered),

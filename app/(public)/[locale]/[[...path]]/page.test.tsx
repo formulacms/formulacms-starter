@@ -107,6 +107,12 @@ vi.mock("@/convex/lib/contentTypes/routing", async (importOriginal) => {
 vi.mock("@/convex/lib/contentTypes/exposure", () => ({
   publicFieldsOf: () => ({}),
 }))
+vi.mock("@/lib/site/scripts.generated", () => ({
+  siteScripts: {
+    PageScripts: ({ path }: { path: string }) =>
+      ["/book", "/fr/reserver"].includes(path) ? <i data-testid="booking" /> : null,
+  },
+}))
 import CmsPage, { generateMetadata } from "./page"
 import AdminPreviewPage from "@/app/(core)/admin/(authenticated)/pages/[id]/preview/page"
 
@@ -362,6 +368,25 @@ describe("public localized Page route", () => {
     )
     expect(queryNames).not.toContain("cms/pages:getPublicLocaleAlternates")
     expect(queryNames).not.toContain("cms/settings:getBrandingUrls")
+  })
+
+  // A race team puts its booking script on /book and /fr/reserver, by the address that visitors see.
+  test.each<[string, string, string[], boolean, number]>([
+    ["/book", "en", ["book"], false, 1],
+    ["/book", "en", ["en", "book"], false, 1],
+    ["/fr/reserver", "fr", ["reserver"], false, 1],
+    ["/contact", "en", ["contact"], false, 0],
+    ["/book", "en", ["book"], true, 0],
+  ])("a script for one page: %s (%s, %j, draft preview %s)", async (canonicalPublic, locale, path, preview, times) => {
+    mocks.isPreview = preview
+    page.content[locale] = { title: "Book", blocks: [] }
+    mocks.fetchQuery.mockImplementation(async (reference, args) =>
+      getFunctionName(reference) === "cms/pages:getPublicLocaleAlternates"
+        ? [{ locale, url: canonicalPublic, indexable: true }]
+        : queryResult(reference, args)
+    )
+    render(await CmsPage({ params: Promise.resolve({ locale, path }) }))
+    expect(screen.queryAllByTestId("booking")).toHaveLength(times)
   })
 
   test("renders requested-locale content when it is available", async () => {

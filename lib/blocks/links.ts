@@ -85,6 +85,10 @@ export type BlockRenderContext = {
     /** As in `previewRichText`. */
     emptyRequired?: boolean
   }) => ReactNode
+  /** In the page editor, and while the Block editor is in Edit: the pasted script of a block does not start (`with-script.tsx`). */
+  withoutScripts?: boolean
+  /** A preview of what is being written: with another key the block is drawn anew, and its script starts again on the new text. */
+  scriptKey?: string
   /** Marks an occurrence whose renderer is bound to descriptor field paths. */
   previewKitBlock?: (rendered: ReactNode) => ReactNode
 }

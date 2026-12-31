@@ -16,7 +16,8 @@ import { fetchAuthQuery } from "@/lib/auth/server"
 import { aiBlockFrom, readPaste } from "@/lib/blocks/authoring/code/answer-block"
 import { cardLinkLines } from "@/lib/blocks/authoring/code/card-links"
 import { checkBlockName, diagnostic, hasCodeName, noAnswer, pasteRefusals, sizeWarning, type Reason } from "@/lib/blocks/authoring/code/paste-feedback"
-import type { NotCopied } from "@/lib/blocks/authoring/code/not-copied"
+import { buildableScript, isInstalled, keepScript, marksWithoutPlace } from "@/lib/blocks/authoring/code/keep-script"
+import { notCopied, type NotCopied } from "@/lib/blocks/authoring/code/not-copied"
 import { pastedHtml, type FromReact } from "@/lib/blocks/authoring/code/react-paste"
 import { readAiAnswer } from "@/lib/blocks/authoring/code/read-answer"
 import type { RepairFault } from "@/lib/blocks/authoring/code/repair"
@@ -25,7 +26,7 @@ import { assertNameUnused, BlockNameReservedError, isBlockNameError, type BlockN
 import { pastePrompt } from "@/lib/blocks/authoring/paste-prompts"
 import { readManifest } from "@/lib/blocks/authoring/registration"
 import { requireInstallationOwner } from "@/lib/owner-server"
-import { blockPaths, isSiteBlockWritable } from "@/lib/site/paths"
+import { blockPaths, blockScriptPaths, isSiteBlockWritable } from "@/lib/site/paths"
 import { BlockCreatorSetupError, prepareBlockCreatorRun } from "./ai-creator-run"
 
 /** `press`: the id of one press of Preview, made by the browser. */
@@ -33,8 +34,8 @@ export type PasteRoundInput = { press: string; pasted: Paste } | { id: string }
 
 export type PasteRound =
   /** The block that the server holds, as `previewAnswerAction` gives it, and what it could not take over.
-   * `designOnly`: a part of a described section needs a script, which the block does not have. */
-  | { status: "held"; nonce: string; until: number; type: string; notCopied: NotCopied; designOnly?: true }
+   * `designOnly`: a part of a described section needs a script, which the block does not have. `hasScript`: the paste brought its script. */
+  | { status: "held"; nonce: string; until: number; type: string; notCopied: NotCopied; designOnly?: true; hasScript?: true }
   /** The answer has faults. The id starts the repair, once. */
   | { status: "next"; id: string }
   /** `nameInfo`: the sentence of Create about this name, which the screen shows in place of `reasonInfo`. */
@@ -95,7 +96,7 @@ export async function freeName(label: string, root = process.cwd()) {
     if (!name || "reason" in checked || !/^[a-z]/.test(checked.type)) return label
     const { type } = checked
     const { descriptor, renderer, style } = blockPaths(type, root)
-    if ([descriptor, renderer, style].some(path => existsSync(join(root, path)))) continue
+    if ([descriptor, renderer, style, ...Object.values(blockScriptPaths(type, root))].some(path => existsSync(join(root, path)))) continue
     if (registered.has(type) || !isSiteBlockWritable(type, root, true) || (await findBlockCreationReferenceConflicts(type, root)).length) continue
     try {
       await assertNameUnused(type, type => fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }))
@@ -104,6 +105,12 @@ export async function freeName(label: string, root = process.cwd()) {
       if (!(error instanceof BlockNameReservedError)) throw error
     }
   }
+}
+
+/** The script of the block, and what its site owner must know about it beside what the block could not take over. */
+function scriptOf({ script, lost }: ReturnType<typeof keepScript>, { body, notCopied: before }: { body: string; notCopied: NotCopied }) {
+  const missing = script ? buildableScript(script, isInstalled).missing.map(value => ({ key: "script-package" as const, value, at: Infinity })) : []
+  return { script, notCopied: [...before, ...notCopied([...lost, ...(script ? marksWithoutPlace(script, body) : []), ...missing], [])] }
 }
 
 /** Throws the reason of `signal` when it is cancelled: then nothing is held and no other round can start. */
@@ -123,7 +130,9 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
   if (!given.ok) return refused(given.reason, given.reasonInfo, given.details)
   const { html: code, react } = given
   // Trimmed once, for AI and for the comparison: the faults name lines of the text that AI got.
-  const paste = code.trim()
+  // AI never sees the script of the paste. It goes into a file of its own when the block is created.
+  const kept: ReturnType<typeof keepScript> = react ? { paste: code.trim(), lost: [] } : keepScript(code.trim())
+  const { paste } = kept
   if (paste.length > MAX_MARKUP_CHARS) return tooLong()
   let read: Awaited<ReturnType<typeof readPaste>>
   try {
@@ -169,7 +178,7 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
     faults = block.faults
     // A line without `same` is a wish: it goes with the faults, and starts no round alone.
     if (!faults.some(({ same }) => same !== undefined)) return block.ok
-      ? { status: "held", ...holdAnswer([code, name.trim(), look], answer.answer, block) }
+      ? { status: "held", ...holdAnswer([kept.script ? paste : code, name.trim(), look], answer.answer, { ...block, ...scriptOf(kept, block) }) }
       : refused(block.reason, block.reasonInfo, block.details)
   } else faults = answer.faults
   signal.throwIfAborted()

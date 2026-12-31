@@ -54,6 +54,7 @@ test.each(["mother", "child"])(
       "app/site-styles.generated.css",
       "lib/site/chrome.generated.tsx",
       "lib/site/fonts.generated.ts",
+      "lib/site/scripts.generated.ts",
       "lib/site/text.generated.ts",
       "convex/lib/siteTables.generated.ts",
     ]
@@ -62,7 +63,7 @@ test.each(["mother", "child"])(
     await syncBlockRegistration(root, false)
     await syncBlockRegistration(root, true)
     // A lost file: the site would build without its own parts or styles, and the check would say "up to date".
-    for (const file of files.slice(-6)) {
+    for (const file of files.slice(-7)) {
       await rm(join(root, file))
       for (const check of [true, false])
         await expect(syncBlockRegistration(root, check)).rejects.toThrow(`The generated file ${file} is missing.`)

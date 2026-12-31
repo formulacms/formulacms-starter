@@ -9,6 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel"
 import type { Block } from "@/convex/lib/blocks"
 import { refreshBlockImageUrls } from "@/lib/blocks/media-urls"
 import { loadPublicBranding as loadBrandingUrls } from "@/lib/blocks/public-site-shell.server"
+import { PageScriptsPlace } from "@/lib/blocks/site-scripts.server"
 import { readInIdGroups } from "@/lib/cms/batched-read"
 import { fillPageLists } from "@/lib/cms/fill-page-lists"
 import { buildBlockRenderContext } from "@/lib/blocks/render-context"
@@ -611,6 +612,9 @@ async function renderCmsPage(
           renderLocale={renderLocale}
           defaultLocale={config.defaultLocale}
         />
+      )}
+      {!isPreview && canonicalPublic !== undefined && (
+        <PageScriptsPlace path={canonicalPublic} />
       )}
     </>
   )

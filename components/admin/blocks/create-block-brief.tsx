@@ -1158,6 +1158,7 @@ export function CreateBlockBrief({
           )}
           {!!preview.notCopied?.length && <NamesNotice testId="not-copied" title={t("code.notCopied.title")} names={preview.notCopied.map((part) => partWord(part, t))} />}
           {!!preview.kept?.length && <NamesNotice testId="kept" title={t("code.kept")} names={placeWords(preview.kept, t)} />}
+          {preview.hasScript && <AmberNotice testId="script-starts">{t("code.scriptStarts")}</AmberNotice>}
           {preview.designOnly && <AmberNotice testId="design-only">{t("prompt.designOnly")}</AmberNotice>}
           <Card>
             <CardHeader className="flex flex-wrap items-center justify-between gap-2">
@@ -1627,7 +1628,7 @@ function ProposalFieldGroup({
 /** The word for a part of the paste that the block does not have. The types ask for one for each key. */
 const partWord = ({ key, value }: NotCopied[number], t: Translate) =>
   key === "picture-part" ? t("code.notCopied.named.picture-part", { value: value ?? "" })
-  : value && (key === "colour" || key === "font" || key === "style" || key === "script-button") ? t(`code.notCopied.named.${key}`, { value }) : t(`code.notCopied.${key}`)
+  : value && (key === "colour" || key === "font" || key === "style" || key === "script-button" || key === "script-file" || key === "script-error" || key === "script-part" || key === "script-package") ? t(`code.notCopied.named.${key}`, { value }) : t(`code.notCopied.${key}`)
 const placeWords = (places: PlaceName[], t: Translate) =>
   places.map((place) => "text" in place ? place.text : partWord({ key: "colour", value: place.colour }, t))
 
@@ -1682,9 +1683,9 @@ function RendererFailureNotice({
 
 type Held = Extract<PasteRound, { status: "held" }>
 type Refused = Extract<PasteRound, { status: "refused" }>
-/** `notCopied`: what the block could not take over. `designOnly`: a part of it needs a script. The names of places: of the version for the site. */
+/** `notCopied`: what the block could not take over. `designOnly`: a part of it needs a script. `hasScript`: the paste brought its script. The names of places: of the version for the site. */
 type CodePreview =
-  | { creatable: true; reasonInfo?: undefined } & Pick<Held, "nonce" | "until" | "type"> & Partial<Pick<Held, "notCopied" | "designOnly"> & PlaceNames>
+  | { creatable: true; reasonInfo?: undefined } & Pick<Held, "nonce" | "until" | "type"> & Partial<Pick<Held, "notCopied" | "designOnly" | "hasScript"> & PlaceNames>
   | { creatable: false; nonce: null } & Pick<Refused, "reasonInfo" | "nameInfo">
 
 /** Shows a change at once and takes the keyboard to it, so that a screen reader says it. The page scrolls to `view`. */

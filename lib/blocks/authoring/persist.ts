@@ -1,4 +1,5 @@
-import { blockPaths, assertBlockNotArchived, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
+import { posix } from "node:path"
+import { blockPaths, blockScriptPaths, assertBlockNotArchived, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
 import { readListSource, SITE_BLOCK_MANIFEST } from "../../site/list-source"
 import { FieldChangeRefusedError, REMOVED_FIELDS_PATH, removedNotice, removedPaths, withRemovals } from "../../site/removed-fields"
 import { siteCss } from "../../site/generated-outputs"
@@ -108,6 +109,7 @@ import {
   STARTER_SHIP_LIST_PATH,
 } from "@/lib/blocks/starter-ship"
 import { isButtonDefinition } from "./field-coverage"
+import { rendererWithScript, type ScriptFiles } from "./script-files"
 
 type JsonRecord = Record<string, unknown>
 
@@ -152,6 +154,7 @@ export type BlockPersistenceStage =
   | "registration:siteStyles"
   | "registration:siteChrome"
   | "registration:siteFonts"
+  | "registration:siteScripts"
   | "registration:siteText"
   | "registration:siteTables"
   | "cleanup"
@@ -1812,13 +1815,14 @@ export async function siteSpacingRemStep(root: string): Promise<number | null> {
   }
 }
 
-export function blockCreationPersistencePaths(spec: BlockSpec, root = projectRoot()): string[] {
+export function blockCreationPersistencePaths(spec: BlockSpec, root = projectRoot(), hasScript = false): string[] {
   const scaffold = scaffoldBlock(spec, { root })
   const { style: stylePath } = blockPaths(spec.type, root)
   return [
     scaffold.descriptorPath,
     scaffold.rendererPath,
     stylePath,
+    ...(hasScript ? Object.values(blockScriptPaths(spec.type, root)) : []),
     readListSource(root).blocks,
     INDEX_PATH,
     BLOCK_STYLES_PATH,
@@ -1838,7 +1842,7 @@ type CreationCopy = { descriptorSource: string; rendererSource: string; check: (
 async function checkNewBlock(
   inputSpec: BlockSpec,
   root: string,
-  options: { rendererBody?: string; bodyRules?: BodyRules },
+  options: { rendererBody?: string; bodyRules?: BodyRules; script?: ScriptFiles },
   copy?: CreationCopy
 ) {
   assertNewPairedLinkCoverage(inputSpec)
@@ -1874,6 +1878,12 @@ async function checkNewBlock(
   )
   // An AI answer was already tidied before it was shown: its body must be written as it came in.
   if (options.bodyRules) assertFromCodeBodyKept(scaffold.rendererSource, options.rendererBody!)
+  // The renderer of a copy names its script already.
+  if (options.script && !copy) {
+    const { script, wiring } = blockScriptPaths(spec.type, root)
+    scaffold.rendererSource = rendererWithScript(scaffold.rendererSource,
+      { script: `./${posix.basename(script, ".js")}`, wiring: `./${posix.basename(wiring)}` })
+  }
   return { spec, scaffold, rendererBody, canonicalized: [...(canonical?.changes ?? [])] }
 }
 
@@ -1978,6 +1988,8 @@ export async function persistBlockSpec(
         styleSource?: string
         root?: string
         bodyRules?: BodyRules
+        /** The pasted script of the block. Only the server gives it: from the paste that it holds, or from the block that is copied. */
+        script?: ScriptFiles
         afterStage?: (stage: BlockPersistenceStage) => void | Promise<void>
       } = {}
 ): Promise<PersistedBlock> {
@@ -2014,6 +2026,10 @@ export async function persistCreation(
       if (await fileExists(rootFile(root, stylePath))) {
         throw new Error(`Style file already exists: ${stylePath}`)
       }
+      const scriptPaths = blockScriptPaths(spec.type, root)
+      for (const path of Object.values(scriptPaths)) {
+        if (await fileExists(rootFile(root, path))) throw new Error(`Script file already exists: ${path}`)
+      }
 
       // Final source/ownership check outside rollback. A refusal must never
       // restore snapshots over a conflicting writer's files.
@@ -2028,7 +2044,7 @@ export async function persistCreation(
         specToManifestEntry(spec, await authoredBlockOrigin(root)),
       ]
 
-      const rollbackPaths = blockCreationPersistencePaths(spec, root)
+      const rollbackPaths = blockCreationPersistencePaths(spec, root, !!options.script)
 
       return withFileRollback(root, rollbackPaths, async () => {
         await writeNewSource(
@@ -2047,6 +2063,10 @@ export async function persistCreation(
         // the owner writes the rules. It exists before the sync below so the
         // generated index lists it in the same write.
         await writeNewSource(root, stylePath, options.styleSource ?? "")
+        if (options.script) {
+          await writeNewSource(root, scriptPaths.script, options.script.source)
+          await writeNewSource(root, scriptPaths.wiring, `${JSON.stringify(options.script.wiring, null, 2)}\n`)
+        }
         await options.afterStage?.("style")
         await writeManifest(root, next)
         await options.afterStage?.("manifest")
@@ -2086,6 +2106,7 @@ export async function persistCreation(
             scaffold.descriptorPath,
             scaffold.rendererPath,
             stylePath,
+            ...(options.script ? Object.values(scriptPaths) : []),
             readListSource(root).blocks,
             ...synced.files,
             ...cleanup.files,
@@ -2364,6 +2385,7 @@ export function blockDeletionSnapshotPaths(type: string, root = projectRoot()): 
     paths.descriptor,
     paths.renderer,
     paths.style,
+    ...Object.values(blockScriptPaths(type, root)),
     ...blockOwnedTestPaths(type, root),
     ...thumbnailPaths(type),
     ...comparisonSnapshotPaths(type),
@@ -2460,6 +2482,10 @@ export async function deleteBlockType(
       })
       await removeSourceIfExists(root, descriptorPath)
       await removeSourceIfExists(root, rendererPath)
+      const removedScript: string[] = []
+      for (const path of Object.values(blockScriptPaths(blockType, root))) {
+        if (await removeSourceIfExists(root, path)) removedScript.push(path)
+      }
       const removedTests: string[] = []
       for (const testPath of blockOwnedTestPaths(blockType, root)) {
         if (await removeSourceIfExists(root, testPath))
@@ -2494,6 +2520,7 @@ export async function deleteBlockType(
           descriptorPath,
           rendererPath,
           ...(removedStyle ? [stylePath] : []),
+          ...removedScript,
           ...removedTests,
           readListSource(root).blocks,
           ...(firstCopy ? [RECORD_PATH] : []),
