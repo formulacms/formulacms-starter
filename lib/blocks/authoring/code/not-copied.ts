@@ -2,11 +2,13 @@ import type { CompareResult, LossId, Place } from "./check-types"
 import { classParts } from "./paint-containment"
 
 type Key = "form" | "table" | "video" | "audio" | "map" | "embedded-page" | "script-file" | "script-error" | "script-part" | "script-package" | "colour" | "font" | "style" | "picture-part" | "movement" |
+  "picture-file" | "font-file" | "style-file" | "fixed-part" |
   Exclude<LossId, "page-overlay" | "first-tag-outside" | "separate-paragraphs" | "identifier" | "hidden-words" | "refused-class" | "style-attribute">
 /** What a block could not take over, in the order of the paste: each key with its value once. The screen has the words for a key.
  * `picture-part`: a part of a React paste whose code is not in the paste, taken as a picture.
  * `movement`: how tags of the library Motion move.
  * `script-file`: a script that is not in the paste, or of a kind that no block can run. `script-error`: one that cannot be read.
+ * Of the paste's own CSS, `picture-file`, `font-file`, `style-file`: a file that is not in the paste. `fixed-part`: what stays in place while scrolling.
  * `script-part`: what the script looks for and the block does not have. `script-package`: what it needs from npm and is not installed. */
 export type NotCopied = { key: Key; value?: string }[]
 /** One such thing, and where it stands in the paste. */

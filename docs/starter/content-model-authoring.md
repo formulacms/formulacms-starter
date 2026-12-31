@@ -279,7 +279,7 @@ it out of `renderer.tsx` only.
 
 **Add Post to an older site.** An update does not add it: `pnpm dev` only says
 `Available, not copied: post`. When you have a type named `post` already, keep
-yours and do not copy these files: they would replace yours. To have it:
+yours and do not copy these files. To have it:
 
 1. Copy the two files:
 
@@ -287,6 +287,8 @@ yours and do not copy these files: they would replace yours. To have it:
    mkdir -p site/content-types/post
    cp -n lib/site/templates/post/descriptor.ts lib/site/templates/post/renderer.tsx site/content-types/post/
    ```
+
+   `cp` on Linux can warn that `-n` is not portable. A file that is there is kept.
 
 2. Copy everything in `lib/site/templates/post/content-type.json` into the list
    `contentTypes` in `site/content-types.manifest.json`, as a new entry after a

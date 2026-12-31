@@ -148,6 +148,12 @@ test("where the site owner writes, no script starts, every panel stands open and
   expect(container.querySelectorAll("#panel-2")).toHaveLength(1)
 })
 
+test("the fonts of a pasted section load also where the site owner writes", () => {
+  const address = "https://fonts.googleapis.com/css2?family=Lora"
+  render(<Block>{withScript(drawn, { withoutScripts: true }, pastedScript(() => {}, { fonts: [address] }), {})}</Block>)
+  expect(document.head.querySelectorAll(`link[rel="stylesheet"][href="${address}"]`)).toHaveLength(1)
+})
+
 test("a tab that the site owner adds goes on with the ids of the tabs before it", () => {
   const { container } = render(withWiring([1, 2, 3].map(n => <p key={n} className="js-1">{n}</p>), wiring))
   expect([...container.querySelectorAll("button")].map(tab => tab.id)).toEqual(["tab-1", "tab-2", "tab-3"])

@@ -1,8 +1,8 @@
-import { createRequire } from "node:module"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { parse, parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import type { __unstable__loadDesignSystem as LoadDesignSystem } from "tailwindcss"
+import { hasRule, pluginRequire, readCss } from "./css-tools"
 import { colourProperties } from "./dark-colours"
 import type { Lost } from "./not-copied"
 import { classParts } from "./paint-containment"
@@ -69,11 +69,10 @@ function siteHeaderOrFooter(body: D.ParentNode) {
 }
 
 // The theme and utilities of the site, through the installed Tailwind that draws the preview.
-async function siteDesign() {
+export async function siteDesign() {
   const app = join(process.cwd(), "app")
-  const plugin = createRequire(join(process.cwd(), "package.json")).resolve("@tailwindcss/postcss")
   const tailwind: { __unstable__loadDesignSystem: (css: string, options: { base: string }) =>
-    ReturnType<typeof LoadDesignSystem> } = createRequire(plugin)("@tailwindcss/node")
+    ReturnType<typeof LoadDesignSystem> } = pluginRequire()("@tailwindcss/node")
   return tailwind.__unstable__loadDesignSystem(readFileSync(join(app, "site.css"), "utf8"), { base: app })
 }
 
@@ -83,6 +82,24 @@ const classesOf = ({ tagName, attrs }: D.Element) =>
 const stylesOf = (page: D.ParentNode) => [...all(page)].filter(({ tagName }) => tagName === "style")
 /** The names of classes in the paste's own style elements. */
 const ownNames = (page: D.ParentNode) => namesOfStyles([...all(page)])
+
+/** Whether the look of a paste is its own CSS: its style elements define at least as many of its class names as Tailwind knows. A name that
+ * the paste defines counts as its own. CSS without any class, such as rules for `h1` and `p` only, is a look too. */
+export async function hasOwnCss(code: string) {
+  const page = read(code)
+  if (!stylesOf(page).some(givesLook)) return false
+  const names = [...new Set([...all(bodyOf(page) ?? page)].flatMap(classesOf))], own = ownNames(page)
+  const others = names.filter(name => !own.has(name))
+  return (await siteDesign()).candidatesToCss(others).filter(Boolean).length <= names.length - others.length
+}
+function givesLook(style: D.Element) {
+  try {
+    return hasRule(readCss(style.childNodes.map(child => "value" in child ? child.value : "").join("")))
+  } catch {
+    // The browser reads the rest of such a style element. Here nobody can say what it means.
+    return false
+  }
+}
 
 /** Fewer than one third of the different class names are known. Names of the paste's own style element are not. */
 async function withoutTailwind(page: D.ParentNode, body: D.ParentNode) {
@@ -98,7 +115,7 @@ async function withoutTailwind(page: D.ParentNode, body: D.ParentNode) {
  * The one judge of an HTML paste, before the conversion. It counts the elements as pasted: `tree` has
  * already lost forms and hidden parts, and only says whether the syntax holds and the paste is mostly a form.
  */
-export async function pasteRefusal(code: string, { warnings }: BlockTree): Promise<keyof typeof pasteRefusals | undefined> {
+export async function pasteRefusal(code: string, { warnings }: BlockTree, isReact = false): Promise<keyof typeof pasteRefusals | undefined> {
   if (warnings.some(warning => isSyntaxError(warning))) return
   const page = read(code)
   const body = bodyOf(page) ?? page
@@ -106,8 +123,10 @@ export async function pasteRefusal(code: string, { warnings }: BlockTree): Promi
   if (siteHeaderOrFooter(body)) return "code.siteHeaderOrFooter"
   if ([...all(body)].some(({ tagName }) => tagName === "table") && !outsideTable(body)) return "code.onlyTable"
   if (warnings.some(({ code }) => code === "form-mostly")) return "code.mostlyForm"
-  if (roots.length > 1 || looseText(body) || severalParts(body)) return "code.severalBlocks"
-  if (await withoutTailwind(page, body)) return "code.noTailwind"
+  // The part of a page that has its CSS beside it often has no element around it. It gets one.
+  const isOwnLook = !isReact && await hasOwnCss(code)
+  if ((!isOwnLook && (roots.length > 1 || looseText(body))) || severalParts(body)) return "code.severalBlocks"
+  if (!isOwnLook && await withoutTailwind(page, body)) return isReact ? "code.noTailwind" : "code.noLook"
 }
 
 // A size, such as the wrong `text-md`, and an opacity of Tailwind 3 are no colour.

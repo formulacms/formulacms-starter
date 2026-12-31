@@ -1,6 +1,7 @@
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { cn } from "@/lib/utils"
 import { aiClassAllowed } from "../renderer-expression-rule"
+import { hasPastedCss } from "./adapt-paste"
 import { allowedLosses, escapes } from "./allowed-losses"
 import type { BlockReading, BlockToCheck, Check, CompareResult, ContentElement, ContentGroup, ContentItem, ContentList,
   Finding, LossId, Occurrence, Place, RowDifference } from "./check-types"
@@ -975,7 +976,9 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   /** What a link that was a button in the paste needs: a browser draws a button as a box with a centred label, and a link as words
    * in the line. Only what the paste does not set itself, at every width and in every state. */
   const buttonBox = new Map<string, string[]>()
-  for (const { items: [item], drawn } of pairs) for (const { element } of drawn) {
+  // Pasted CSS gives them their box, and a class would win over it.
+  const boxed = hasPastedCss(list) ? [] : pairs
+  for (const { items: [item], drawn } of boxed) for (const { element } of drawn) {
     const [was, there] = [pasted.get(item!.element), drawnTags.get(element)]
     if (was?.tag !== "button" || there?.tag !== "a") continue
     const sets = (test: (name: string) => boolean) => was.classes.some(token => !classParts(token).conditions.length && test(classParts(token).name))
@@ -985,7 +988,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     const [lacks, known] = [box.filter(name => !there.classes.includes(name)), result.buttons?.find(({ offset }) => offset === there.offset)]
     if (lacks.length && !known) (result.buttons ??= []).push({ offset: there.offset, classes: lacks })
   }
-  for (const { items: [item], drawn: [found] } of pairs) {
+  for (const { items: [item], drawn: [found] } of boxed) {
     const [was, there] = [pasted.get(item!.element), drawnTags.get(found!.element)]
     if (was?.tag !== "a" || there?.tag !== "a" || !leftBox(was, there) || there.classes.some(name => name !== "block" && setsDisplay(name))) continue
     buttonBox.set(there.id, ["block"])
@@ -993,7 +996,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   }
   // The ring of the keyboard follows the corners of the tag that has the focus. So a link that was the row itself in the paste, with its look
   // on the li, has the corners of that row too, unless AI gave it corners.
-  for (const { items: [item], drawn: [found] } of pairs) {
+  for (const { items: [item], drawn: [found] } of boxed) {
     const [was, there] = [pasted.get(item!.element), drawnTags.get(found!.element)]
     const li = drawnTags.get(there?.parent ?? "")
     if (!/^(?:a|button)$/.test(was?.tag ?? "") || there?.tag !== "a" || li?.tag !== "li" || li.holds.length !== there.holds.length) continue
@@ -1079,11 +1082,12 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   }
 
   /** Why several fields may hold the parts of one sentence: a part with a text size or a line of its own, a button, a link with an icon,
+   * a tag with a look of its own CSS that also holds an icon,
    * an icon or hidden words between them, or a bold or coloured label at the start. Never a link. */
   function mayPart(item: ContentItem, { letters, starts }: NonNullable<ReturnType<typeof compareWords>>) {
     const links = linksIn([item])
     const linked = (item.parts ?? []).filter(({ mark }) => mark === "link" || mark === "button")
-    const separate = (part: Part) => part.mark === "button" || standsApart(part.mark === "link" ? "a" : "span", part.classes) ||
+    const separate = (part: Part) => part.mark === "button" || (part.hasIcon && !linked.includes(part)) || standsApart(part.mark === "link" ? "a" : "span", part.classes) ||
       (linked.includes(part) && items.some(({ inLink, kind }) => inLink === links[linked.indexOf(part)]?.id && (kind === "icon" || kind === "drawing")))
     return starts.slice(1).every(start => {
       const [last, next] = [letters[start - 1], letters[start]]

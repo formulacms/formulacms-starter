@@ -1,5 +1,5 @@
 import { posix } from "node:path"
-import { blockPaths, blockScriptPaths, assertBlockNotArchived, assertSiteBlockWritable, isSiteBlockSource, removeEmptySiteBlockDirectory } from "../../site/paths"
+import { blockPaths, blockScriptPaths, assertBlockNotArchived, assertSiteBlockWritable, isSiteBlockSource, pastedCssPath, removeEmptySiteBlockDirectory } from "../../site/paths"
 import { readListSource, SITE_BLOCK_MANIFEST } from "../../site/list-source"
 import { FieldChangeRefusedError, REMOVED_FIELDS_PATH, removedNotice, removedPaths, withRemovals } from "../../site/removed-fields"
 import { siteCss } from "../../site/generated-outputs"
@@ -1478,7 +1478,7 @@ async function readSource(root: string, file: string): Promise<string> {
 async function writeNewSource(
   root: string,
   file: string,
-  source: string
+  source: string | Buffer
 ): Promise<void> {
   const target = rootFile(root, file)
   assertAuthoringPath(root, target)
@@ -1815,14 +1815,19 @@ export async function siteSpacingRemStep(root: string): Promise<number | null> {
   }
 }
 
-export function blockCreationPersistencePaths(spec: BlockSpec, root = projectRoot(), hasScript = false): string[] {
+/** A file that the CSS of a block loads, such as a photo beside it. */
+export type CssFile = { path: string; contents: Buffer }
+
+export function blockCreationPersistencePaths(spec: BlockSpec, root = projectRoot(), { script, pastedCss, cssFiles }: { script?: ScriptFiles; pastedCss?: string; cssFiles?: CssFile[] } = {}): string[] {
   const scaffold = scaffoldBlock(spec, { root })
   const { style: stylePath } = blockPaths(spec.type, root)
   return [
     scaffold.descriptorPath,
     scaffold.rendererPath,
     stylePath,
-    ...(hasScript ? Object.values(blockScriptPaths(spec.type, root)) : []),
+    ...(script ? Object.values(blockScriptPaths(spec.type, root)) : []),
+    ...(pastedCss ? [pastedCssPath(spec.type, root)] : []),
+    ...(cssFiles ?? []).map(({ path }) => path),
     readListSource(root).blocks,
     INDEX_PATH,
     BLOCK_STYLES_PATH,
@@ -1990,6 +1995,10 @@ export async function persistBlockSpec(
         bodyRules?: BodyRules
         /** The pasted script of the block. Only the server gives it: from the paste that it holds, or from the block that is copied. */
         script?: ScriptFiles
+        /** The own CSS of the pasted section, given like `script`. */
+        pastedCss?: string
+        /** Only Duplicate gives them: the files that the CSS of the copied block loads. */
+        cssFiles?: CssFile[]
         afterStage?: (stage: BlockPersistenceStage) => void | Promise<void>
       } = {}
 ): Promise<PersistedBlock> {
@@ -2030,6 +2039,8 @@ export async function persistCreation(
       for (const path of Object.values(scriptPaths)) {
         if (await fileExists(rootFile(root, path))) throw new Error(`Script file already exists: ${path}`)
       }
+      const cssPath = pastedCssPath(spec.type, root)
+      if (await fileExists(rootFile(root, cssPath))) throw new Error(`Style file already exists: ${cssPath}`)
 
       // Final source/ownership check outside rollback. A refusal must never
       // restore snapshots over a conflicting writer's files.
@@ -2044,7 +2055,7 @@ export async function persistCreation(
         specToManifestEntry(spec, await authoredBlockOrigin(root)),
       ]
 
-      const rollbackPaths = blockCreationPersistencePaths(spec, root, !!options.script)
+      const rollbackPaths = blockCreationPersistencePaths(spec, root, options)
 
       return withFileRollback(root, rollbackPaths, async () => {
         await writeNewSource(
@@ -2059,6 +2070,8 @@ export async function persistCreation(
           scaffold.rendererSource
         )
         await options.afterStage?.("renderer")
+        // Before the CSS that names them: the dev server compiles in between.
+        for (const file of options.cssFiles ?? []) await writeNewSource(root, file.path, file.contents)
         // Empty unless the caller passes built content (the design's values):
         // the owner writes the rules. It exists before the sync below so the
         // generated index lists it in the same write.
@@ -2067,6 +2080,7 @@ export async function persistCreation(
           await writeNewSource(root, scriptPaths.script, options.script.source)
           await writeNewSource(root, scriptPaths.wiring, `${JSON.stringify(options.script.wiring, null, 2)}\n`)
         }
+        if (options.pastedCss) await writeNewSource(root, cssPath, options.pastedCss)
         await options.afterStage?.("style")
         await writeManifest(root, next)
         await options.afterStage?.("manifest")
@@ -2107,6 +2121,8 @@ export async function persistCreation(
             scaffold.rendererPath,
             stylePath,
             ...(options.script ? Object.values(scriptPaths) : []),
+            ...(options.pastedCss ? [cssPath] : []),
+            ...(options.cssFiles ?? []).map(({ path }) => path),
             readListSource(root).blocks,
             ...synced.files,
             ...cleanup.files,
@@ -2385,6 +2401,7 @@ export function blockDeletionSnapshotPaths(type: string, root = projectRoot()): 
     paths.descriptor,
     paths.renderer,
     paths.style,
+    pastedCssPath(type, root),
     ...Object.values(blockScriptPaths(type, root)),
     ...blockOwnedTestPaths(type, root),
     ...thumbnailPaths(type),
@@ -2474,9 +2491,12 @@ export async function deleteBlockType(
       await writeManifest(root, next)
       if (record && firstCopy) writeBlockFileAtomically(root, RECORD_PATH, serializeRecord(withDeletedItem(record, firstCopy)))
       const shipList = isSiteBlockSource(root) ? undefined : await removeStarterShippedIfPresent(blockType, root)
-      // Remove the style file before the sync: the generated index lists only
+      // Remove the style files before the sync: the generated index lists only
       // files that exist, so the sync then drops its import. Older blocks have none.
-      const removedStyle = await removeSourceIfExists(root, stylePath)
+      const removedStyle: string[] = []
+      for (const path of [stylePath, pastedCssPath(blockType, root)]) {
+        if (await removeSourceIfExists(root, path)) removedStyle.push(path)
+      }
       const synced = await syncRegistration(manifestToRegistrations(next), {
         root,
       })
@@ -2519,7 +2539,7 @@ export async function deleteBlockType(
         files: [
           descriptorPath,
           rendererPath,
-          ...(removedStyle ? [stylePath] : []),
+          ...removedStyle,
           ...removedScript,
           ...removedTests,
           readListSource(root).blocks,

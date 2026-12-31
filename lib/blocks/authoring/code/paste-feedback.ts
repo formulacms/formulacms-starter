@@ -39,12 +39,13 @@ export function reasonOf(error: Error): Reason {
 
 export const linkReason = "Link destination with a separately bound text label."
 
-/** The refusals of a paste before AI reads it (paste-refusal.ts). */
+/** The refusals of a paste before AI reads it (paste-refusal.ts). `code.noTailwind`: also when AI could not make the block. */
 export const pasteRefusals = {
   "code.siteHeaderOrFooter": "This is a site header or footer, not a block. Paste or describe one page section.",
   "code.onlyTable": "Tables can't be copied yet.",
   "code.mostlyForm": "Forms can't be copied yet.",
   "code.severalBlocks": "Please paste one block at a time.",
+  "code.noLook": "The look of this section is not in the paste. Paste its CSS too, inside a style tag.",
   "code.noTailwind": "This section can't be copied. Use Snapshot instead.",
 } as const
 /** AI failed or took too long. The paste is kept. */

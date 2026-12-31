@@ -10,7 +10,7 @@ import { ConvexError } from "convex/values"
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
 import { dropAnswer, heldAnswer, holdAnswer } from "@/app/(sim)/block-sim/from-code/held"
 import type { AdapterGenerationRequest } from "@/lib/ai/execution-contract"
-import { bound, words } from "@/test-utils/link-blocks"
+import { anchor, bound, none, pair, words } from "@/test-utils/link-blocks"
 import { SERVER_ACTION_BODY_LIMIT_BYTES } from "@/lib/server-action-body-limit"
 import { runSubscriptionCliProcess, type SpawnSubscriptionCli } from "@/scripts/lib/subscription-cli-process"
 import { writeHtml } from "@/lib/blocks/authoring/code/react-html"
@@ -166,6 +166,50 @@ it("keeps the script of a paste beside its block, also in the dark version, and 
   const dark = await runDarkRound({ dark: round.nonce, again: false }, new AbortController().signal)
   expect(dark).toMatchObject({ status: "held", hasScript: true })
   if (dark.status === "held") expect(heldAnswer(dark.nonce)).toMatchObject({ script: kept })
+}, 20_000)
+
+it("keeps the CSS of a paste beside its block, also in its other versions, and AI never sees it", async () => {
+  const code = `<style>
+html { font-size: 62.5%; }
+.container { max-width: 900px; padding: 4rem; }
+.flex { display: grid; grid-template-columns: 2fr 1fr; }
+.box { border: 2px solid #b45309; }
+.card { padding: 1.6rem; background: white; }
+.card:nth-child(2) { background: #fde68a; }
+.p-4 { padding: 4px; }
+.btn { display: inline-block; padding: 1rem 2rem; color: white; }
+.bg-primary { background: #b45309; }
+.note { margin-top: 2rem; }
+.card.active { box-shadow: 0 0 0 4px #b45309; }
+</style>
+<div class="container">
+  <div class="flex">
+    <div class="card box"><h2>Fresh bread every morning</h2><p class="p-4">Baked in our own oven.</p><a href="#" class="btn bg-primary">See the shop</a></div>
+    <div class="card box"><img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='200'/%3E" alt="Bread"><p>Second card</p></div>
+  </div>
+  <p class="note">Hidden by the script</p>
+</div>
+<script>document.querySelector(".note").classList.add("hidden"); document.querySelector(".card").classList.add("active")</script>`
+  const fields = { heading: { kind: "richText", config: { contract: "title", heading: { role: "blockTitle", level: 2 } } }, intro: { kind: "text" }, ...pair(1), photo: { kind: "image" }, second: { kind: "text" }, note: { kind: "text" } }
+  const sample = { heading: "Fresh bread every morning", intro: "Baked in our own oven.", link1: none, link1Label: "See the shop", photo: { alt: "Bread" }, second: "Second card", note: "Hidden by the script" }
+  const body = `<section className="tag-body"><div className="own-container"><div className="own-flex">
+    <div className="js-1 card box"><RichText ${bound("primary.heading", "tag-h2")} />${words("primary.intro", "p", "tag-p own-p-4")}${anchor("primary", 1, "primary.", "btn own-bg-primary")}</div>
+    <div className="js-1 card box"><KitImage ${bound("primary.photo", "tag-img")} />${words("primary.second", "p", "tag-p")}</div>
+  </div>${words("primary.note", "p", "js-2 tag-p note")}</div></section>`
+  mocks.generate.mockResolvedValueOnce(says(`\`\`\`json\n${JSON.stringify({ fields, sample, lost: [], unknown: [] })}\n\`\`\`\n\`\`\`jsx\n${body}\n\`\`\``))
+  const round = await first(code)
+  expect(round).toMatchObject({ status: "held", notCopied: [], hasScript: true })
+  if (round.status !== "held") return
+  expect(prompt(0)).toContain("CSS, not Tailwind.")
+  expect(prompt(0)).not.toMatch(/62\.5%|#fde68a|classList/)
+  const held = heldAnswer(round.nonce)
+  expect(held).toMatchObject({ css: { source: expect.stringContaining('.card:nth-child(2) { background: #fde68a; }'), fonts: [] }, script: { packages: [] } })
+  // Their classes have no colours that AI or the site could change, so AI is not paid.
+  for (const other of [await runDarkRound({ dark: round.nonce, again: false }, new AbortController().signal), await runSiteRound({ site: round.nonce, again: false }, new AbortController().signal)]) {
+    expect(other.status).toBe("held")
+    if (other.status === "held") expect(heldAnswer(other.nonce)).toMatchObject({ body: held!.body, css: held!.css })
+  }
+  expect(mocks.generate).toHaveBeenCalledOnce()
 }, 20_000)
 
 it("makes a block of what stands beside a table, and names the table once, also with the dark version", async () => {

@@ -17,6 +17,8 @@ import { aiBlockFrom, readPaste } from "@/lib/blocks/authoring/code/answer-block
 import { cardLinkLines } from "@/lib/blocks/authoring/code/card-links"
 import { checkBlockName, diagnostic, hasCodeName, noAnswer, pasteRefusals, sizeWarning, type Reason } from "@/lib/blocks/authoring/code/paste-feedback"
 import { buildableScript, isInstalled, keepScript, marksWithoutPlace } from "@/lib/blocks/authoring/code/keep-script"
+import { keepCss } from "@/lib/blocks/authoring/code/keep-css"
+import { withLooseCss } from "@/lib/blocks/authoring/code/loose-css"
 import { notCopied, type NotCopied } from "@/lib/blocks/authoring/code/not-copied"
 import { pastedHtml, type FromReact } from "@/lib/blocks/authoring/code/react-paste"
 import { readAiAnswer } from "@/lib/blocks/authoring/code/read-answer"
@@ -26,7 +28,7 @@ import { assertNameUnused, BlockNameReservedError, isBlockNameError, type BlockN
 import { pastePrompt } from "@/lib/blocks/authoring/paste-prompts"
 import { readManifest } from "@/lib/blocks/authoring/registration"
 import { requireInstallationOwner } from "@/lib/owner-server"
-import { blockPaths, blockScriptPaths, isSiteBlockWritable } from "@/lib/site/paths"
+import { blockPaths, blockScriptPaths, isSiteBlockWritable, pastedCssPath } from "@/lib/site/paths"
 import { BlockCreatorSetupError, prepareBlockCreatorRun } from "./ai-creator-run"
 
 /** `press`: the id of one press of Preview, made by the browser. */
@@ -96,7 +98,7 @@ export async function freeName(label: string, root = process.cwd()) {
     if (!name || "reason" in checked || !/^[a-z]/.test(checked.type)) return label
     const { type } = checked
     const { descriptor, renderer, style } = blockPaths(type, root)
-    if ([descriptor, renderer, style, ...Object.values(blockScriptPaths(type, root))].some(path => existsSync(join(root, path)))) continue
+    if ([descriptor, renderer, style, ...Object.values(blockScriptPaths(type, root)), pastedCssPath(type, root)].some(path => existsSync(join(root, path)))) continue
     if (registered.has(type) || !isSiteBlockWritable(type, root, true) || (await findBlockCreationReferenceConflicts(type, root)).length) continue
     try {
       await assertNameUnused(type, type => fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }))
@@ -122,23 +124,24 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
   const pasted = "id" in input ? last!.pasted : input.pasted
   validate(pasted)
   if ("press" in input && !firstTime(input.press)) return notAnswered()
-  const [field, , look] = pasted
+  const [field, , from] = pasted
   let [, name] = pasted
   if (field.trim().length > MAX_MARKUP_CHARS) return tooLong()
   // From here a React paste is an HTML paste: for AI, the repair, the held block and its other versions.
-  const given = last ? { ok: true as const, html: field, react: last.react } : pastedHtml(field)
+  const given = last ? { ok: true as const, html: field, react: last.react } : pastedHtml(withLooseCss(field))
   if (!given.ok) return refused(given.reason, given.reasonInfo, given.details)
   const { html: code, react } = given
-  // Trimmed once, for AI and for the comparison: the faults name lines of the text that AI got.
-  // AI never sees the script of the paste. It goes into a file of its own when the block is created.
-  const kept: ReturnType<typeof keepScript> = react ? { paste: code.trim(), lost: [] } : keepScript(code.trim())
-  const { paste } = kept
-  if (paste.length > MAX_MARKUP_CHARS) return tooLong()
-  let read: Awaited<ReturnType<typeof readPaste>>
+  let kept: ReturnType<typeof keepScript>, look: Awaited<ReturnType<typeof keepCss>>, read: Awaited<ReturnType<typeof readPaste>>
   try {
     // All such names have one code name, so another name does not help the site owner. A number does.
     if (!last && !hasCodeName(name)) name = await freeName(name)
-    read = await readPaste(paste, name, undefined, react)
+    // Trimmed once, for AI and for the comparison: the faults name lines of the text that AI got.
+    // AI never sees the script and the own CSS of the paste. They go into files of their own when the block is created.
+    const { type = "" } = checkBlockName(name) as { type?: string }
+    look = react ? { paste: code.trim(), lost: [] } : await keepCss(code.trim(), type)
+    kept = react ? { paste: look.paste, lost: [] } : keepScript(look.paste, look.css)
+    if (kept.paste.length > MAX_MARKUP_CHARS) return tooLong()
+    read = await readPaste(kept.paste, name, undefined, react, look.css)
     if (!read.ok) return refused(read.reason, read.reasonInfo, read.details)
     // A name that Create would refuse pays for nothing. Create asks again: the answer can change.
     if (!last) await assertNameUnused(read.type, type => fetchAuthQuery(api.cms.blockLibrary.getBlockUsageSummary, { type }))
@@ -147,6 +150,7 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
     return nameRefused(error)
   }
 
+  const { paste } = kept, { css } = look
   let run: Awaited<ReturnType<typeof prepareBlockCreatorRun>>
   try {
     run = await prepareBlockCreatorRun("renderer-jsx")
@@ -162,7 +166,7 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
       // The text was proven as one prompt. Codex and the Anthropic API refuse an empty system text.
       systemPrompt: "Answer the request.",
       prompt: pastePrompt(read.code, last && { answer: last.answer, faults: last.faults.map(({ line }) => line) },
-        read.list.leftOut.filter(({ code }) => code === "hidden-part"), cardLinkLines(read.list)),
+        read.list.leftOut.filter(({ code }) => code === "hidden-part"), cardLinkLines(read.list), !!css),
       images: [], signal,
     }))
   } catch (error) {
@@ -173,12 +177,13 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
   let faults: RepairFault[]
   const answer = readAiAnswer(text)
   if (answer.ok) {
-    const block = await aiBlockFrom(paste, name, answer.answer, undefined, react)
+    const block = await aiBlockFrom(paste, name, answer.answer, undefined, react, css)
     signal.throwIfAborted()
     faults = block.faults
     // A line without `same` is a wish: it goes with the faults, and starts no round alone.
     if (!faults.some(({ same }) => same !== undefined)) return block.ok
-      ? { status: "held", ...holdAnswer([kept.script ? paste : code, name.trim(), look], answer.answer, { ...block, ...scriptOf(kept, block) }) }
+      ? { status: "held", ...holdAnswer([kept.script || css ? paste : code, name.trim(), from], answer.answer,
+        { ...block, ...scriptOf({ ...kept, lost: [...look.lost, ...kept.lost] }, block), css: css && { source: css.source, fonts: css.fonts } }) }
       : refused(block.reason, block.reasonInfo, block.details)
   } else faults = answer.faults
   signal.throwIfAborted()
@@ -186,6 +191,6 @@ export async function runPasteRound(input: PasteRoundInput, signal: AbortSignal)
   const again = last?.faults.some(({ same }) => same !== undefined && faults.some(fault => fault.same === same))
   if (rounds === MAX_ROUNDS || again) return refused(pasteRefusals["code.noTailwind"], { key: "code.noTailwind" })
   const id = randomUUID()
-  waiting().set(id, { kind: "paste", pasted: [code, name, look], react, answer: text, faults, rounds, until: Date.now() + HOUR })
+  waiting().set(id, { kind: "paste", pasted: [code, name, from], react, answer: text, faults, rounds, until: Date.now() + HOUR })
   return { status: "next", id }
 }

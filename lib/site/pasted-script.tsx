@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react"
-import { numberIn, type Counter } from "./with-script"
+import { numberIn, styleLinks, type Counter } from "./with-script"
 
 /** One library of a pasted script, from the address that stood in the paste. `script`: gives its names to the window. `module`: is imported. */
 type Library = { script: string; integrity?: string } | { module: string }
@@ -193,9 +193,11 @@ export function startScript(block: HTMLElement, start: Start, libraries: readonl
   return end
 }
 
-/** The component that `script.js` beside a block exports. It draws the block as it is, and then starts the script in it. */
-export function pastedScript(start: Start, { libraries, styles = [], counters }: { libraries?: readonly Library[]; styles?: readonly string[]; counters?: readonly Counter[] } = {}) {
-  return function BlockScript({ children }: { children: ReactNode }) {
+/** The component that `script.js` beside a block exports. It draws the block as it is, and then starts the script in it.
+ * `fonts` load also in an editor, where the script does not start.
+ * `isScript`: the start of a pasted script takes the page; a block that only has fonts gives an empty one. */
+export function pastedScript(start: Start, { libraries, styles = [], fonts = [], counters }: { libraries?: readonly Library[]; styles?: readonly string[]; fonts?: readonly string[]; counters?: readonly Counter[] } = {}) {
+  return Object.assign(function BlockScript({ children }: { children: ReactNode }) {
     const end = useRef<HTMLSpanElement>(null)
     useEffect(() => {
       const block = end.current?.closest<HTMLElement>("[data-block]")
@@ -205,8 +207,8 @@ export function pastedScript(start: Start, { libraries, styles = [], counters }:
       <>
         {children}
         <span ref={end} hidden />
-        {styles.map(address => <link key={address} rel="stylesheet" href={address} precedence="default" />)}
+        {styleLinks([...styles, ...fonts])}
       </>
     )
-  }
+  }, { fonts, isScript: start.length > 0 })
 }

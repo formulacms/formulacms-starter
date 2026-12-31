@@ -414,13 +414,28 @@ export { part }
 /** For a repair: the answer before and its faults, a line each (code/repair.ts). */
 type Last = { answer: string; faults: readonly string[] }
 
-/** The input for one answer to a paste.
+/** For a paste whose look is its own CSS (code/keep-css.ts). */
+const ownCss = `THE CLASSES OF THIS SECTION
+This section has CSS of its own, which the block keeps. Its classes are the names of that
+CSS, not Tailwind. Where a line above says something else, these lines count.
+- Keep each class on its element exactly as written, also tag-h2, own-flex, js-1 and with-1.
+  Never read a class name as a size, a colour or a place.
+- Add no class: no size, no aspect ratio, no corners and no display, also not to an icon, a
+  placeholder or a link that was a button. Write no placeholderClassName. The only class that
+  you may add is hidden, on a part that the page keeps closed.
+- Write place="pasted" for every icon.
+- Styled words in a sentence whose tag also holds an icon are a field of their own. Keep
+  that tag around the field and the icon.
+- The outer <section className="tag-body"> is the page. Keep it and each element in it, also
+  a <section> and an element that holds only one other.`
+
+/** The input for one answer to a paste. `hasOwnCss`: its look is its own CSS.
  * `hidden`: the parts of this paste that our reader leaves out, because only a script shows them or needs them. */
-export function pastePrompt(paste: string, last?: Last, hidden: readonly Pick<LeftOut, "detail" | "place">[] = [], covers: readonly { place: Place; what: string }[] = []) {
+export function pastePrompt(paste: string, last?: Last, hidden: readonly Pick<LeftOut, "detail" | "place">[] = [], covers: readonly { place: Place; what: string }[] = [], hasOwnCss = false) {
   const lineAt = (end: number) => paste.slice(0, end).split("\n").length
   const places = hidden.map(({ detail, place: { line, end } }) => `- the <${detail}> in ${lineAt(end) > line ? `lines ${line} to ${lineAt(end)}` : `line ${line}`}`)
   return input([prompt, parts, limits, repair], "code", paste, last, ...(places.length ? [`${leaveOut}\n${places.join("\n")}`] : []),
-    ...(covers.length ? [`${cardLinks}\n${covers.map(({ place, what }) => `- line ${place.line}: ${what}`).join("\n")}`] : []))
+    ...(covers.length ? [`${cardLinks}\n${covers.map(({ place, what }) => `- line ${place.line}: ${what}`).join("\n")}`] : []), ...(hasOwnCss ? [ownCss] : []))
 }
 
 const siteRules = `<site> says for which site the section is. The site owner wrote it in the settings. It

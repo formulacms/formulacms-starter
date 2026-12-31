@@ -4,6 +4,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync 
 import { dirname, join, relative } from "node:path"
 import { aiBlockWithoutPaste, heldSpec, heldSpecWithoutPaste, type AiAnswer, type AiBlock } from "@/lib/blocks/authoring/code/answer-block"
 import type { PastedScript } from "@/lib/blocks/authoring/code/keep-script"
+import type { PastedCss } from "@/lib/blocks/authoring/code/keep-css"
 import type { NotCopied } from "@/lib/blocks/authoring/code/not-copied"
 import { rootFile } from "@/lib/blocks/authoring/paths"
 import type { ReferenceImage } from "@/lib/blocks/authoring/reference"
@@ -22,9 +23,10 @@ function heldFile(id: string) {
   if (nameForm.test(`${id}.jsx`)) return rootFile(root, relative(root, join(localStateDirectory(root), "from-code", `${id}.jsx`)))
 }
 
-/** What AI answered. What only a paste has stays with the paste (`script`: what `keepScript` set aside; `notCopied`: what the block could not take over; `copyOf`: the id of the copy that this dark version, or this version with the styles of the site, was made from); an image stands here as it arrived, in base64. */
+type HeldCss = Pick<PastedCss, "source" | "fonts">
+/** What AI answered. What only a paste has stays with the paste (`script`: what `keepScript` set aside; `css`: what `keepCss` set aside; `notCopied`: what the block could not take over; `copyOf`: the id of the copy that this dark version, or this version with the styles of the site, was made from); an image stands here as it arrived, in base64. */
 type Source =
-  | { source: "paste"; paste: string; name: string; look: Paste[2]; notCopied: NotCopied; script?: PastedScript; copyOf?: string }
+  | { source: "paste"; paste: string; name: string; look: Paste[2]; notCopied: NotCopied; script?: PastedScript; css?: HeldCss; copyOf?: string }
   | { source: "description" }
   | { source: "image"; image: Omit<ReferenceImage, "source"> & { bytes: string } }
 /** The header of the file, encoded: the class build of the frame must see the classes of the checked body only. */
@@ -35,12 +37,12 @@ type Header = Source & {
   answer: AiAnswer
 } & Omit<AiBlock, "body">
 
-export const holdAnswer = ([paste, name, look]: Paste, answer: AiAnswer, { notCopied, script, ...block }: AiBlock & { notCopied: NotCopied; script?: PastedScript }) =>
-  ({ ...hold({ source: "paste", paste, name, look, notCopied, script }, answer, block), notCopied, ...(script && { hasScript: true as const }) })
+export const holdAnswer = ([paste, name, look]: Paste, answer: AiAnswer, { notCopied, script, css, ...block }: AiBlock & { notCopied: NotCopied; script?: PastedScript; css?: HeldCss }) =>
+  ({ ...hold({ source: "paste", paste, name, look, notCopied, script, css }, answer, block), notCopied, ...(script && { hasScript: true as const }) })
 
 /** Holds another version of a held copy, as an entry of its own with its own hour. */
-export const holdVersion = (copyOf: string, { paste, name, look, notCopied, script, answer, spec, styleSource }: NonNullable<ReturnType<typeof heldAnswer>>, body: string) =>
-  ({ ...hold({ source: "paste", paste, name, look, notCopied, script, copyOf }, answer, { spec, styleSource, body }), notCopied, ...(script && { hasScript: true as const }) })
+export const holdVersion = (copyOf: string, { paste, name, look, notCopied, script, css, answer, spec, styleSource }: NonNullable<ReturnType<typeof heldAnswer>>, body: string) =>
+  ({ ...hold({ source: "paste", paste, name, look, notCopied, script, css, copyOf }, answer, { spec, styleSource, body }), notCopied, ...(script && { hasScript: true as const }) })
 
 /** Makes and holds the block of an answer to a description, or to an `image`, which Save then keeps beside the block.
  * A refusal has its reasons in `details`, and nothing is held. */

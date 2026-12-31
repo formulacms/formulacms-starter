@@ -1,4 +1,4 @@
-@layer theme, base, base-tokens, admin-tokens, admin-base, public-tokens, public-base, public-tokens-overrides, components, site-public, utilities, motion, site-blocks;
+@layer theme, base, base-tokens, admin-tokens, admin-base, public-tokens, public-base, public-tokens-overrides, components, site-public, site-pasted, utilities, motion, site-blocks;
 
 @import "tailwindcss";
 @import "tw-animate-css";

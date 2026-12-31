@@ -8,17 +8,18 @@ import { scanCss, walkCss } from "@/lib/design-system/css-scan"
 import { resolveBlockPresentation, type BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import { SITE_PRESENTATION_DEFAULTS } from "@/components/blocks/presentations/site-defaults"
 import { LIBRARY_BLOCK_MANIFEST, readListFile, readListSource } from "../../site/list-source"
-import { assertSiteBlockWritable, blockPaths, blockScriptPaths } from "../../site/paths"
+import { assertSiteBlockWritable, blockPaths, blockScriptPaths, pastedCssPath } from "../../site/paths"
 import { isAllowedSiteImport } from "../../site/import-allowlist"
 import type { Wiring } from "../../site/with-script"
 import { resolveToRootModule } from "../../site/rewrite-imports"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { PLAIN_PROSE } from "./code/adapt-paste"
+import { cssForCopy, cssString } from "./code/keep-css"
 import { blockDefinitionToSpec, loadCurrentBlockDefinition } from "./despec"
 import { admitBlockSpec } from "./factory-policy"
 import { CODE_NAME_LIMIT, rendererComponentName, toCamel, toPascal } from "./naming"
 import { rootFile } from "./paths"
-import { persistCreation, type BlockPersistenceStage } from "./persist"
+import { persistCreation, type BlockPersistenceStage, type CssFile } from "./persist"
 import { findBlockCreationReferenceConflicts } from "./create"
 import { readManifest, registrationIdentifiers } from "./registration"
 import type { FieldSpec } from "./scaffold"
@@ -50,25 +51,52 @@ async function snapshot(type: string, root: string) {
   if (matches.length !== 1) refuse("source")
   const entry = matches[0]
   if (!entry || entry.selected === false) refuse("source")
-  const style = rootFile(root, paths.style)
-  const [descriptor, renderer, css] = await Promise.all([
+  const textOf = (path: string) => { const file = rootFile(root, path); return existsSync(file) ? readFile(file, "utf8") : null }
+  const [descriptor, renderer, css, pastedCss] = await Promise.all([
     readFile(rootFile(root, paths.descriptor), "utf8"),
     readFile(rootFile(root, paths.renderer), "utf8"),
-    existsSync(style) ? readFile(style, "utf8") : null,
+    textOf(paths.style),
+    textOf(pastedCssPath(type, root)),
   ])
-  const files = blockScriptPaths(type, root)
-  const [scriptSource, wiring] = await Promise.all(Object.values(files).map(path => {
-    const file = rootFile(root, path)
-    return existsSync(file) ? readFile(file, "utf8") : null
-  }))
+  const [scriptSource, wiring] = await Promise.all(Object.values(blockScriptPaths(type, root)).map(textOf))
   const script = scriptSource && wiring ? { source: scriptSource, wiring: JSON.parse(wiring) as Wiring } : undefined
   const revision = createHash("sha256")
-    .update(JSON.stringify([paths, { ...entry, archived: undefined }, descriptor, renderer, css, ...(script ? [scriptSource, wiring] : [])])).digest("hex")
-  return { entry, entries, paths, descriptor, renderer, css, script, revision }
+    .update(JSON.stringify([paths, { ...entry, archived: undefined }, descriptor, renderer, css, ...(script ? [scriptSource, wiring] : []), ...(pastedCss ? [pastedCss] : [])])).digest("hex")
+  return { entry, entries, paths, descriptor, renderer, css, pastedCss, script, revision }
 }
 
 export async function duplicateRevision(type: string, root = process.cwd()) {
   try { return (await snapshot(type, root)).revision } catch { return null }
+}
+
+/** The pieces of CSS that tell its files. A comment, a string and a sign after a backslash are each one piece, as CSS reads them. */
+const cssPieces = new RegExp([String.raw`/\*[^]*?\*/|\\[^]|type\(\s*(?:${cssString})\s*\)|(image-set\(|@(?:import|reference)\b)|([;{}/])`,
+  String.raw`(?<![\w-])url\(\s*(?:(${cssString})\s*|((?:[^"'()\\]|\\[^])*))\)|(${cssString})`].join("|"), "gi")
+const unescaped = (text: string) => text.replace(/\\(?:([\da-f]{1,6})\s?|\r?\n|([^]))/gi, (_, code?: string, sign = "") => code ? String.fromCodePoint(parseInt(code, 16)) : sign)
+
+/** The files that the CSS of a block loads from its own folder, as they go beside the CSS of the copy. */
+async function filesOfCss(css: string, from: string, to: string, root: string): Promise<CssFile[]> {
+  // Blocks that share a folder share these files too.
+  if (from === to) return []
+  const names = new Set<string>()
+  // A string is the name of a file only after one of these: `image-set(`, `@import` or `@reference`.
+  let after = ""
+  for (const [, start, end, quoted, bare, string] of css.matchAll(cssPieces)) {
+    if (start || end) after = start ?? ""
+    const written = quoted ?? (after ? string : undefined)
+    const address = unescaped(written?.slice(1, -1) ?? bare?.trim() ?? "").split(/[?#]/)[0]!
+    // The build leaves these as they are: a part of the page (`#…`, empty here), an address of the site (`/…`) and one with a scheme.
+    if (!/^[^/]/.test(address) || /^[a-z][a-z\d+.-]*:/i.test(address)) continue
+    const name = posix.normalize(address)
+    // A file outside the folder stays where it is, and the copy loads the same one.
+    if (/^\.\.?(?:\/|$)/.test(name)) continue
+    if (!after.startsWith("@")) names.add(name)
+    // Such a file has rules for the first block, and can load files itself. A name without `./` is a package.
+    else if (address.startsWith("./")) refuse("source")
+  }
+  return Promise.all([...names].map(async name => {
+    try { return { path: posix.join(to, name), contents: await readFile(rootFile(root, posix.join(from, name))) } } catch { return refuse("source") }
+  }))
 }
 
 const normalized = (value: string) => value.trim().toLowerCase().replace(/\s+/g, "-")
@@ -319,6 +347,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
     return await withBlockWrite(root, { block: type, source: "duplicate" }, async () => {
       const current = await snapshot(from, root)
       if (current.revision !== expected) refuse("stale")
+      const cssFiles = await filesOfCss(`${current.pastedCss ?? ""}\n${current.css ?? ""}`, posix.dirname(current.paths.style), posix.dirname(blockPaths(type, root).style), root)
       async function available(latest: typeof current) {
         if (latest.revision !== expected) refuse("stale")
         const library = readListFile(root, LIBRARY_BLOCK_MANIFEST, "blocks") as typeof latest.entries
@@ -330,7 +359,7 @@ export async function duplicateBlock(from: string, expected: string, name: strin
         }
         assertSiteBlockWritable(type, root, true)
         const targets = blockPaths(type, root)
-        if ([...Object.values(targets), ...Object.values(blockScriptPaths(type, root))].some(path => existsSync(rootFile(root, path)))) refuse("taken")
+        if ([...Object.values(targets), ...Object.values(blockScriptPaths(type, root)), pastedCssPath(type, root), ...cssFiles.map(({ path }) => path)].some(path => existsSync(rootFile(root, path)))) refuse("taken")
         if ((await findBlockCreationReferenceConflicts(type, root)).length) refuse("taken")
         checkRegistrationNames(root, type)
       }
@@ -378,7 +407,8 @@ export async function duplicateBlock(from: string, expected: string, name: strin
       if (pageFields.length) spec.coverage = [...spec.coverage ?? [],
         ...pageFields.map(path => ({ path, status: "structural" as const, reason: "Page field" }))]
       admitBlockSpec(spec)
-      await persistCreation(spec, { root, styleSource, script: current.script, afterStage: async stage => {
+      await persistCreation(spec, { root, styleSource, script: current.script, cssFiles,
+        ...(current.pastedCss && { pastedCss: cssForCopy(current.pastedCss, from, type) }), afterStage: async stage => {
         await checks.afterStage?.(stage)
         if (stage === "cleanup" && !(await checks.unused(type))) refuse("taken")
       } },

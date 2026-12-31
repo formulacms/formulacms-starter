@@ -1,5 +1,6 @@
 import { cloneElement, createElement, isValidElement, type ComponentType, type ReactElement, type ReactNode } from "react"
 import type { BlockRenderContext } from "../blocks/links"
+import { StandOpen } from "./stand-open"
 
 /** What one element of a pasted section had besides its look. `tag`: only when the block draws another tag, such as a box for a button. */
 type Row = { readonly tag?: string; readonly class?: string; readonly attributes?: Readonly<Record<string, Value>> }
@@ -88,9 +89,15 @@ export function withWiring(drawn: ReactNode, wiring: Wiring, isEdited = false): 
 const around = (title: ReactElement<Props>, control: ReactElement<Props>) => cloneElement(title, { key: control.key ?? undefined, holds: control })
 const holdsOther = (node: ReactNode): boolean => Array.isArray(node) ? node.some(holdsOther) : isValidElement<Props>(node) && (typeof node.type === "string" ? node.type !== "li" : !!node.props.holds)
 
+/** React puts each address once in the head of the page, however many blocks ask for it. */
+export const styleLinks = (addresses: readonly string[] = []) => addresses.map(address => <link key={address} rel="stylesheet" href={address} precedence="default" />)
+
 /** The last step of a block with a pasted script: `script.js` beside it starts when the block stands in the page.
- * In the page editor and while the Block editor is in Edit, no script runs: what it changes there could be taken for what the site owner wrote. */
-export function withScript(drawn: ReactNode, ctx: Pick<BlockRenderContext, "withoutScripts" | "scriptKey">, Script: ComponentType<{ children: ReactNode }>, wiring: Wiring): ReactNode {
+ * In the page editor and while the Block editor is in Edit, no script runs: what it changes there could be taken for what the site owner wrote.
+ * What the CSS hides until the script shows it stands open there. */
+export function withScript(drawn: ReactNode, ctx: Pick<BlockRenderContext, "withoutScripts" | "scriptKey">, Script: ComponentType<{ children: ReactNode }> & { fonts?: readonly string[]; isScript?: boolean }, wiring: Wiring): ReactNode {
   const wired = withWiring(drawn, wiring, ctx.withoutScripts)
-  return ctx.withoutScripts ? wired : <Script key={ctx.scriptKey}>{wired}</Script>
+  if (!ctx.withoutScripts) return <Script key={ctx.scriptKey}>{wired}</Script>
+  const edited = <>{wired}{styleLinks(Script.fonts)}</>
+  return Script.isScript ? <StandOpen>{edited}</StandOpen> : edited
 }

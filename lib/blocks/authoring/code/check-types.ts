@@ -15,7 +15,7 @@ export type ContentItem = {
   inLink?: string                                                  // id of the link or button around it
   level?: 1 | 2 | 3 | 4 | 5 | 6                                     // heading in the paste
   heading?: "main" | "row" | "none"                                // the right role; only a hand-written list states it
-  parts?: { words: string; mark: Mark | "link" | "button" | "other"; classes: string[]; at?: number }[] // styled words inside one text; at: their place in value
+  parts?: { words: string; mark: Mark | "link" | "button" | "other"; classes: string[]; at?: number; hasIcon?: true }[] // styled words inside one text; at: their place in value; hasIcon: their tag also holds an icon or a picture of a section with its own CSS
   breaks?: { at: number; element: string; may?: true }[]           // the line breaks in the words, before place `at` of value; may: not on every screen
   goesOn?: string                                                  // text after an icon or a picture between two words: id of the text before it
   follows?: string                                                 // text of a paragraph: id of the paragraph before it, when both belong to one text

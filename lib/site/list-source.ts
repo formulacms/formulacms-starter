@@ -69,6 +69,9 @@ export function blockModulePaths(type: string, source?: ListSource) {
       }
 }
 
+/** `custom.css` holds what the site owner writes, and it wins. `pasted.css` holds the look of a pasted section. */
+export const pastedCssBeside = (stylePath: string) => stylePath.replace(/custom\.css$/, "pasted.css")
+
 export function contentTypeDescriptorModule(type: string, module: string, source?: ListSource): string {
   return source?.contentTypes === SITE_CONTENT_TYPE_MANIFEST
     ? `../../../site/content-types/${type}/descriptor`

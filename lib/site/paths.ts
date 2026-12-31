@@ -1,7 +1,7 @@
 import { existsSync, rmdirSync } from "node:fs"
 import { dirname, join, relative } from "node:path"
 import {
-  blockModulePaths, readListFile, readListSource,
+  blockModulePaths, pastedCssBeside, readListFile, readListSource,
   LIBRARY_BLOCK_MANIFEST, SITE_BLOCK_MANIFEST,
   contentTypeDescriptorModule, SITE_CONTENT_TYPE_MANIFEST,
 } from "./list-source"
@@ -27,6 +27,9 @@ export function blockScriptPaths(type: string, root = process.cwd()): { script: 
     ? { script: `site/blocks/${type}/script.js`, wiring: `site/blocks/${type}/wiring.json` }
     : { script: `components/blocks/${type}-script.js`, wiring: `components/blocks/${type}-wiring.json` }
 }
+
+/** The own CSS of a pasted section, beside the style file of its block. Most blocks have none. */
+export const pastedCssPath = (type: string, root = process.cwd()) => pastedCssBeside(blockPaths(type, root).style)
 
 /** Resolve exactly the descriptor imported by registration, and its renderer. */
 export function contentTypePaths(type: string, module: string, root = process.cwd()) {
@@ -70,10 +73,13 @@ export function assertBlockNotArchived(type: string, root = process.cwd()): void
     throw new BlockWriteRefusal({ kind: "archived" })
 }
 
+/** The folder of the blocks, of one block, or of the files beside its CSS. */
+export const siteBlockDirectory = /^site\/blocks(?:\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?:\/(?!\.\.?(?:\/|$))[^/\\]+)*)?$/
+
 /** Journal missing site parents before the first file write, so crash recovery
  * removes only directories created by that transaction. */
 export function missingSiteBlockDirectories(root: string, path: string): string[] {
-  if (!/^site\/blocks\/[^/]+\/(?:descriptor\.ts|renderer\.tsx)$/.test(path)) return []
+  if (!siteBlockDirectory.test(dirname(path))) return []
   return missingSiteDirectories(root, path, "site/blocks")
 }
 
@@ -93,8 +99,7 @@ function missingSiteDirectories(root: string, path: string, parent: string): str
 }
 
 export function removeEmptySiteBlockDirectory(root: string, directory: string): void {
-  if (!/^site\/blocks(?:\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?$/.test(directory))
-    throw new Error("Invalid block directory.")
+  if (!siteBlockDirectory.test(directory)) throw new Error("Invalid block directory.")
   removeEmptySiteDirectory(root, directory)
 }
 

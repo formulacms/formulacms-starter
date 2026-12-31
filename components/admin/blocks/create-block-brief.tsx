@@ -1627,7 +1627,7 @@ function ProposalFieldGroup({
 
 /** The word for a part of the paste that the block does not have. The types ask for one for each key. */
 const partWord = ({ key, value }: NotCopied[number], t: Translate) =>
-  key === "picture-part" ? t("code.notCopied.named.picture-part", { value: value ?? "" })
+  key === "picture-part" || key === "picture-file" || key === "font-file" || key === "style-file" ? t(`code.notCopied.named.${key}`, { value: value ?? "" })
   : value && (key === "colour" || key === "font" || key === "style" || key === "script-button" || key === "script-file" || key === "script-error" || key === "script-part" || key === "script-package") ? t(`code.notCopied.named.${key}`, { value }) : t(`code.notCopied.${key}`)
 const placeWords = (places: PlaceName[], t: Translate) =>
   places.map((place) => "text" in place ? place.text : partWord({ key: "colour", value: place.colour }, t))

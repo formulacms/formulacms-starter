@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import ts from "typescript"
 import { afterEach, expect, test, vi } from "vitest"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
-import { blockPaths, blockScriptPaths } from "@/lib/site/paths"
+import { blockPaths, blockScriptPaths, pastedCssPath } from "@/lib/site/paths"
 import * as kit from "@/components/block-kit"
 import { blockLinkAttrs } from "@/components/blocks/render-helpers"
 import * as primitives from "@/convex/lib/blocks/primitives"
@@ -16,7 +16,8 @@ import * as scripts from "@/lib/site/pasted-script"
 import * as wiring from "@/lib/site/with-script"
 import { anchor, external, listOf, none, pair, rows, savedEntry } from "@/test-utils/link-blocks"
 import { aiBlockFrom } from "./code/answer-block"
-import { buildableScript, keepScript } from "./code/keep-script"
+import { keepCss } from "./code/keep-css"
+import { buildableScript, fontFiles, keepScript } from "./code/keep-script"
 import { duplicateBlock, duplicateRevision } from "./duplicate"
 import { deleteBlockType, persistBlockSpec } from "./persist"
 
@@ -90,7 +91,7 @@ const answer = {
   body: `<section className="p-4">${list("tabs", ' className="js-1 flex gap-2"', `js-2 ${tab} text-center`, text("tabs", "label", "span"))}${list("panels", "", "js-3 mt-6 text-gray-700", text("panels", "copy", "p"))}</section>`,
 } as unknown as Parameters<typeof aiBlockFrom>[2]
 
-async function create(root: string, change: { afterStage?: () => void } = {}) {
+async function create(root: string, change: { afterStage?: (stage: string) => void } = {}) {
   const kept = keepScript(pasted)
   expect(kept.lost).toEqual([])
   const block = await aiBlockFrom(kept.paste, "Visitor numbers", answer)
@@ -98,6 +99,11 @@ async function create(root: string, change: { afterStage?: () => void } = {}) {
   const script = { source: kept.script!.source, wiring: kept.script!.wiring }
   const saved = persistBlockSpec(block.spec, { root, rendererBody: block.body, styleSource: block.styleSource, bodyRules: "ai", script, ...change })
   return { type: block.spec.type, script, saved }
+}
+async function catalogWith(type: string, root: string) {
+  const real = await readBlockPresentationCatalog()
+  return async () => ({ ...real, installedTypes: [...real.installedTypes, type as never], contractDigests: { ...real.contractDigests, [type]: "0".repeat(64) },
+    entries: [...real.entries.map(entry => ({ ...entry, rendererSource: blockPaths(entry.type, root).renderer })), savedEntry(type, root)] })
 }
 const read = (root: string, path: string) => readFileSync(join(root, path), "utf8")
 
@@ -111,9 +117,7 @@ test.each(["mother", "child"] as const)("the script lives and goes with its bloc
   expect(JSON.parse(read(root, files.wiring))).toEqual(script.wiring)
   expect(renderer).toContain("return withScript(ctx.previewKitBlock ? ctx.previewKitBlock(content) : content, ctx, BlockScript, wiring)")
 
-  const real = await readBlockPresentationCatalog()
-  const catalog = async () => ({ ...real, installedTypes: [...real.installedTypes, type as never], contractDigests: { ...real.contractDigests, [type]: "0".repeat(64) },
-    entries: [...real.entries.map(entry => ({ ...entry, rendererSource: blockPaths(entry.type, root).renderer })), savedEntry(type, root)] })
+  const catalog = await catalogWith(type, root)
   const revision = (await duplicateRevision(type, root))!
   // A line that the site owner changed in the script goes into the copy too.
   writeFileSync(join(root, files.script), `${script.source}// mine\n`)
@@ -192,4 +196,112 @@ test("a creation that fails leaves no script file", { timeout: 120_000 }, async 
   const { type, saved } = await create(root, { afterStage: () => { throw new Error("no space left") } })
   await expect(saved).rejects.toThrow("no space left")
   expect(Object.values(blockScriptPaths(type, root)).filter(path => existsSync(join(root, path)))).toEqual([])
+})
+
+const styled = `<style>
+@import url("https://fonts.googleapis.com/css2?family=Lora");
+.card { font-family: Lora, serif; padding: 24px; animation: rise 1s; }
+@keyframes rise { from { opacity: 0; } }
+</style>
+<section class="card"><p>Fresh bread</p></section>`
+async function createStyled(root: string, change: { afterStage?: (stage: string) => void } = {}) {
+  const { paste, css } = await keepCss(styled, "bread-card")
+  const block = await aiBlockFrom(paste, "Bread card", { fields: { copy: { kind: "text" } }, sample: { copy: "Fresh bread" },
+    body: `<section className="${/class="([^"]*)"/.exec(paste)![1]}"><Text fields={fields} fieldPath="primary.copy" ctx={ctx} as="p" /></section>` } as unknown as Parameters<typeof aiBlockFrom>[2], undefined, undefined, css)
+  if (!block.ok) throw new Error(JSON.stringify(block))
+  return { css: css!, saved: persistBlockSpec(block.spec, { root, rendererBody: block.body, styleSource: block.styleSource, bodyRules: "ai", pastedCss: css!.source, script: fontFiles(css!.fonts), ...change }) }
+}
+
+test.each(["mother", "child"] as const)("the CSS and the font of a pasted section live and go with their block (%s)", { timeout: 120_000 }, async kind => {
+  const root = place(kind), type = "bread-card", path = pastedCssPath(type, root), copy = pastedCssPath("second-card", root)
+  const index = () => read(root, "components/blocks/block-styles.css").split("\n").filter(line => line.includes("-card")).map(line => /[^/"]*(?:\/[^/"]*)?\.css.*/.exec(line)![0])
+  const { css, saved } = await createStyled(root)
+  expect((await saved).files).toContain(path)
+  expect(read(root, path)).toBe(css.source)
+  expect(read(root, blockScriptPaths(type, root).script)).toContain('fonts: ["https://fonts.googleapis.com/css2?family=Lora"]')
+  const lines = (name: string) => kind === "child" ? [`${name}/pasted.css";`, `${name}/custom.css" layer(site-blocks);`] : [`./${name}.pasted.css";`, `./${name}.custom.css" layer(site-blocks);`]
+  expect(index()).toEqual(lines(type))
+
+  const before = (await duplicateRevision(type, root))!, checks = { root, catalog: await catalogWith(type, root), unused: async () => true }
+  // The site owner changed a value in it by hand.
+  writeFileSync(join(root, path), css.source.replace("24px", "32px"))
+  expect(await duplicateBlock(type, before, "Second card", checks)).toMatchObject({ reason: expect.anything() })
+  expect(await duplicateBlock(type, (await duplicateRevision(type, root))!, "Second card", checks)).toEqual({ type: "second-card" })
+  expect(read(root, copy)).toContain("32px")
+  // The two blocks share no rule and no movement.
+  expect(read(root, copy)).not.toContain(type)
+  expect(read(root, copy)).toContain("@keyframes second-card-rise")
+  expect(index()).toEqual([...lines(type), ...lines("second-card")])
+
+  await deleteBlockType(type, root)
+  expect(existsSync(join(root, path))).toBe(false)
+  if (kind === "child") expect(existsSync(join(root, "site/blocks", type))).toBe(false)
+  expect(index()).toEqual(lines("second-card"))
+})
+
+test("a creation that fails leaves no pasted CSS", { timeout: 120_000 }, async () => {
+  const root = place("child")
+  let wasWritten = false
+  const fail = (stage: string) => {
+    if (stage !== "style") return
+    wasWritten = existsSync(join(root, pastedCssPath("bread-card", root)))
+    throw new Error("no space left")
+  }
+  await expect((await createStyled(root, { afterStage: fail })).saved).rejects.toThrow("no space left")
+  expect(wasWritten).toBe(true)
+  expect(existsSync(join(root, pastedCssPath("bread-card", root)))).toBe(false)
+})
+
+// The walk of 0.6.4: the copy named a photo that it did not have, and the whole site answered 500.
+test("Duplicate takes the files that the CSS loads from the folder of the block, and leaves nothing when it fails", { timeout: 120_000 }, async () => {
+  const root = place("child"), type = "bread-card", folder = join(root, "site/blocks"), photo = Buffer.from([0xff, 0xd8, 0xff, 0x00, 0x80])
+  await (await createStyled(root)).saved
+  mkdirSync(join(folder, type, "images"))
+  for (const name of ["photo.jpg", "été.jpg", "(1).jpg", "chef's.jpg", "photo (1).jpg", "bread-card-rise.jpg", "images/paper.png", "notes.txt"]) writeFileSync(join(folder, type, name), photo)
+  mkdirSync(join(folder, "other"))
+  writeFileSync(join(folder, "other/wall.jpg"), photo)
+  writeFileSync(join(folder, "other/shared.css"), "")
+  const css = pastedCssPath(type, root), custom = blockPaths(type, root).style, scope = `[data-block="${type}"]`
+  writeFileSync(join(root, css), String.raw`@import "../other/shared.css";
+${read(root, css)}
+${scope} a { background: url('chef\'s.jpg'), url(photo\ \(1\).jpg); }
+${scope} .card { animation: "bread-card-rise" 1s; background: linear-gradient(red, blue), url("./photo.jpg"), url("./bread-card-rise.jpg"); }
+${scope} h2 { background: url("été.jpg"), url("(1).jpg"), url(#shape); }
+${scope} p { background: url("../other/wall.jpg"), url(https://example.com/a.jpg), url(/logo.svg), url("data:image/svg+xml,%3Csvg/%3E"); }
+/* url(old.jpg) */`)
+  writeFileSync(join(root, custom), `${scope} { background-image: url(images/paper.png?v=2); }`)
+  const checks = { root, catalog: await catalogWith(type, root), unused: async () => true }
+  const copy = async (name: string, change = {}) => duplicateBlock(type, (await duplicateRevision(type, root))!, name, { ...checks, ...change })
+
+  let wasWritten = false
+  expect(await copy("Second card", { afterStage: (stage: string) => {
+    wasWritten ||= existsSync(join(folder, "second-card/images/paper.png"))
+    if (stage === "cleanup") throw new Error("no space left")
+  } })).toHaveProperty("reason")
+  expect([wasWritten, existsSync(join(folder, "second-card"))]).toEqual([true, false])
+
+  expect(await copy("Second card")).toEqual({ type: "second-card" })
+  for (const name of ["photo.jpg", "été.jpg", "(1).jpg", "chef's.jpg", "photo (1).jpg", "bread-card-rise.jpg", "images/paper.png"]) expect(readFileSync(join(folder, "second-card", name))).toEqual(photo)
+  expect(["notes.txt", "wall.jpg", "old.jpg"].filter(name => existsSync(join(folder, "second-card", name)))).toEqual([])
+  expect(read(root, pastedCssPath("second-card", root))).toContain('url("./photo.jpg")')
+  expect(read(root, pastedCssPath("second-card", root))).toContain('@import "../other/shared.css"')
+  // The animation gets a name of its own, also in quotes. A file with the same name keeps its name.
+  expect(read(root, pastedCssPath("second-card", root))).toContain('animation: "second-card-rise" 1s')
+  expect(read(root, pastedCssPath("second-card", root))).toContain('url("./bread-card-rise.jpg")')
+  expect(read(root, pastedCssPath("second-card", root))).toMatch(/animation: second-card-rise 1s[^]*@keyframes second-card-rise/)
+
+  // Delete leaves a file that the site owner added, so its name is not free for a copy.
+  await deleteBlockType("second-card", root)
+  writeFileSync(join(folder, "second-card/photo.jpg"), "mine")
+  expect(await copy("Second card")).toEqual({ reason: "taken" })
+  expect(readFileSync(join(folder, "second-card/photo.jpg"), "utf8")).toBe("mine")
+  // A style file of the folder has rules for the first block.
+  const written = read(root, css)
+  writeFileSync(join(folder, type, "own.css"), "")
+  writeFileSync(join(root, css), `@import "./own.css";\n${written}`)
+  expect(await copy("Third card")).toEqual({ reason: "source" })
+  writeFileSync(join(root, css), written)
+  rmSync(join(folder, type, "photo.jpg"))
+  expect(await copy("Third card")).toEqual({ reason: "source" })
+  expect(existsSync(join(folder, "third-card"))).toBe(false)
 })

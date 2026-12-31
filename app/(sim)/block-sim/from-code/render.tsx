@@ -13,7 +13,7 @@ import type { Block } from "@/convex/lib/blocks"
 import { group } from "@/convex/lib/blocks/primitives"
 import { specToPrimitive } from "@/lib/blocks/authoring/scaffold"
 import { aiRendererResult } from "@/lib/blocks/authoring/renderer-expression-rule"
-import { withWiring } from "@/lib/site/with-script"
+import { styleLinks, withWiring } from "@/lib/site/with-script"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { deriveOutlineDescriptor, resolvePageOutline } from "@/lib/blocks/page-outline"
 import { heldBlock } from "./held"
@@ -41,7 +41,7 @@ async function previewUtilities(sourcePath: string, nonce: string) {
 export async function renderPreview(nonce: string) {
   const held = await heldBlock(nonce)
   if (!held) notFound()
-  const { spec, body: rendererBody, styleSource } = held
+  const { spec, body: rendererBody, styleSource } = held, css = held.source === "paste" ? held.css : undefined
   const utilities = await previewUtilities(held.sourcePath, nonce)
   if ((await heldBlock(nonce))?.body !== rendererBody) notFound()
   const { type } = spec
@@ -80,7 +80,9 @@ export async function renderPreview(nonce: string) {
         <SiteLook />
         <style>{utilities}</style>
         <style>{`html { scrollbar-gutter: auto; }
+${css?.source ?? ""}
 @layer site-blocks {\n${styleSource}\n}`}</style>
+        {styleLinks(css?.fonts)}
         <BlockList blocks={blocks} ctx={{ locale: "en", defaultLocale: "en", pagePaths: {}, previewLinklessButtons: true }}
           registry={registry} outline={outline} />
       </PublicSurface>

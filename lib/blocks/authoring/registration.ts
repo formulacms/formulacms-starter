@@ -4,7 +4,7 @@ import { posix, relative } from "node:path"
 import { englishBlockWrite } from "../../place"
 import {
   blockModulePaths, LIBRARY_BLOCK_MANIFEST,
-  readListFile, readListSource, SITE_BLOCK_MANIFEST, type ListSource,
+  pastedCssBeside, readListFile, readListSource, SITE_BLOCK_MANIFEST, type ListSource,
 } from "../../site/list-source"
 import { renderSiteChrome, renderSiteFonts, renderSiteParts, renderSiteScripts, renderSiteStyles, renderSiteText } from "../../site/generated-outputs"
 import { removedTableNotes, renderSiteTables } from "../../site/own-tables"
@@ -643,7 +643,8 @@ function replaceRegion(source: string, name: string, body: string): string {
  * app/globals.css: layer order is set by first appearance, so the index must
  * declare it identically even if a bundler places it first. Each block that has
  * a style file on disk is imported into layer
- * `site-blocks`. A missing file is never listed: one bad `@import` breaks the
+ * `site-blocks`. The CSS of a pasted section (`pasted.css`) names its layers itself, below the
+ * classes of the Block editor. A missing file is never listed: one bad `@import` breaks the
  * CSS of every surface. `app/globals-layer-order.node.test.ts` guards the shape.
  */
 export function renderBlockStyleIndex(
@@ -652,10 +653,11 @@ export function renderBlockStyleIndex(
   exists: (stylePath: string) => boolean
 ): string {
   const imports = regs
-    .filter((r) => exists(r.stylePath))
-    .map((r) => {
-      const href = posix.relative(posix.dirname(BLOCK_STYLES_PATH), r.stylePath)
-      return `@import "${href.startsWith(".") ? href : `./${href}`}" layer(site-blocks);`
+    .flatMap((r) => [[pastedCssBeside(r.stylePath), ""], [r.stylePath, " layer(site-blocks)"]] as const)
+    .filter(([path]) => exists(path))
+    .map(([path, layer]) => {
+      const href = posix.relative(posix.dirname(BLOCK_STYLES_PATH), path)
+      return `@import "${href.startsWith(".") ? href : `./${href}`}"${layer};`
     })
   return [
     layerOrderLine,

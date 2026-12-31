@@ -34,7 +34,7 @@ const isCode = (type = "") => /^\s*(?:module|(?:text|application)\/(?:x-)?(?:jav
 const isAddress = (text = "") => /^(?:https?:)?\/\//i.test(text)
 const address = (text: string) => text.startsWith("//") ? `https:${text}` : text
 /** The package in an address of a public script server. */
-const packageAt = (text: string) => /(?:\/npm\/|unpkg\.com\/|esm\.sh\/|skypack\.dev\/|\/ajax\/libs\/)((?:@[\w.-]+\/)?[\w.-]+?)(?:@|\/|$)/i.exec(text)?.[1]?.toLowerCase()
+export const packageAt = (text: string) => /(?:\/npm\/|unpkg\.com\/|esm\.sh\/|skypack\.dev\/|\/ajax\/libs\/)((?:@[\w.-]+\/)?[\w.-]+?)(?:@|\/|$)/i.exec(text)?.[1]?.toLowerCase()
 
 /** Numbers beside the one that a counter counts to. */
 const notCounted = /-(?:start|from|duration|delay|speed|step|interval|time|decimals?|index|id)$/
@@ -117,9 +117,10 @@ function forEveryRow(acts: string[]): string | undefined {
 /**
  * Sets the script of an HTML paste aside, with what it looks for. AI, the comparison and every later check read `paste`: the same
  * section with one class, such as `js-1`, on each tag that the script needs, and with a plain box for each button that it uses.
- * No line of the script is run here or changed. A paste without a script comes back as it is.
+ * No line of the script is run here or changed. A paste without a script comes back as it is. `ownCss`: `keepCss` has read the paste. Its
+ * look comes from its own rules, so no class of Tailwind is added, and its fonts load with the script.
  */
-export function keepScript(paste: string): { paste: string; script?: PastedScript; lost: Lost[] } {
+export function keepScript(paste: string, ownCss?: { fonts: readonly string[] }): { paste: string; script?: PastedScript; lost: Lost[] } {
   const lost: Lost[] = []
   if (!/<script|\son[a-z]+\s*=/i.test(paste)) return { paste, lost }
   const page = /<body[\s>]/i.test(paste) ? parse(paste, { sourceCodeLocationInfo: true }) : parseFragment(paste, { sourceCodeLocationInfo: true })
@@ -271,7 +272,7 @@ export function keepScript(paste: string): { paste: string; script?: PastedScrip
       tagIs = host && (inText.test(host.tagName) || /^(?:p|h[1-6]|label)$/.test(host.tagName)) ? "span" : "div"
       const shows = own.map(name => name.slice(name.lastIndexOf(":") + 1)).some(name => display.test(name))
       const inRow = !!host && classesOf(host).some(name => /^(?:inline-)?(?:flex|grid)$/.test(name.slice(name.lastIndexOf(":") + 1)))
-      left = [...left, ...(!shows && !inRow ? ["inline-block"] : []), ...(!shows && !label && !own.some(name => /^text-(?:left|center|right|start|end|justify)$/.test(name)) ? ["text-center"] : [])]
+      if (!ownCss) left = [...left, ...(!shows && !inRow ? ["inline-block"] : []), ...(!shows && !label && !own.some(name => /^text-(?:left|center|right|start|end|justify)$/.test(name)) ? ["text-center"] : [])]
     }
     const list = `class=${quoted([mark, ...left].join(" "))}`, place1 = open.startOffset + 1, end1 = place1 + tagName.length
     const attrs = at!.attrs ?? {}
@@ -319,7 +320,7 @@ export function keepScript(paste: string): { paste: string; script?: PastedScrip
 
   let source: ReturnType<typeof scriptSource>
   try {
-    source = scriptSource(parts, libraries, known, styles.map(tag => address(value(tag, "href")!)), [...counters.values()], lines)
+    source = scriptSource(parts, libraries, known, styles.map(tag => address(value(tag, "href")!)), [...counters.values()], lines, ownCss?.fonts)
   } catch (error) {
     return { paste, lost: [{ key: "script-error", value: error instanceof Error ? error.message : String(error), at: 0 }] }
   }
@@ -329,7 +330,19 @@ export function keepScript(paste: string): { paste: string; script?: PastedScrip
   return { paste: text.trim(), script: { wiring, ...source }, lost }
 }
 
-function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string } | { module: string })[], known: ReadonlyMap<string, string>, styles: string[], counters: Counter[], handlers: string[]) {
+const fontLine = (fonts: readonly string[]) => `  fonts: [${fonts.map(font => JSON.stringify(font)).join(", ")}],`
+/** The files of a pasted section without a script whose CSS uses fonts of Google or Bunny. */
+export const fontFiles = (fonts: readonly string[]) => ({ wiring: {}, source: `"use client"
+
+// The fonts of this block, as they stood in the paste.
+import { pastedScript } from "@/lib/site/pasted-script"
+
+export const BlockScript = pastedScript(() => {}, {
+${fontLine(fonts)}
+})
+` })
+
+function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string } | { module: string })[], known: ReadonlyMap<string, string>, styles: string[], counters: Counter[], handlers: string[], fonts: readonly string[] = []) {
   const libraries = [...tags], installed: string[] = [], packages: string[] = [], body: string[] = []
   for (const part of parts) {
     const taken: string[] = []
@@ -356,6 +369,7 @@ function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string
     ...(libraries.length ? [`  libraries: [\n${libraries.map(library => `    ${"module" in library ? `{ module: ${JSON.stringify(library.module)} }`
       : `{ script: ${JSON.stringify(library.script)}${library.integrity ? `, integrity: ${JSON.stringify(library.integrity)}` : ""} }`},`).join("\n")}\n  ],`] : []),
     ...(styles.length ? [`  styles: [${styles.map(style => JSON.stringify(style)).join(", ")}],`] : []),
+    ...(fonts.length ? [fontLine(fonts)] : []),
     ...(counters.length ? [`  // The number of a counter is the text that you write in the block.`,
       `  counters: [${counters.map(({ mark, number, from }) => `{ mark: "${mark}", number: ${JSON.stringify(number)}${from === undefined ? "" : `, from: "${from}"`} }`).join(", ")}],`] : []),
   ]
@@ -377,7 +391,8 @@ function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string
     `"use client"`,
     ``,
     `// The script of this block, as it was pasted. It starts each time the block comes onto a page.`,
-    `// "document" and "window" show it this block only, so two copies on one page do not disturb each other.`,
+    `// Only what "document" itself looks up, and what a library looks up during the start, stays in this block.`,
+    `// The rest, such as document.body, is the whole page, with the other copies of the block.`,
     `// A function that you return at the end of "start" runs when the visitor leaves the page.`,
     ...[...new Set(installed)],
     `import { pastedScript } from "@/lib/site/pasted-script"`,

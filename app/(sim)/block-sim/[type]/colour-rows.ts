@@ -3,6 +3,7 @@ import { givesBorder } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import { colourName, colourSuffix, emitScopedSpacingUtility, findExpectedSpacingUtility, heldByCondition, isColour, isLook, isRich, scopedSpacingSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import type { SiteColour } from "@/lib/blocks/authoring/style-values"
 import { fixedSiteMode } from "@/lib/site-mode"
+import { isPasted } from "./pasted-states"
 import type { EditRow, PendingEdits, PendingTweakTarget } from "./visual-tweak-reducer"
 
 const USES = ["color", "rich:color", "background-color", "border-color", "hover:background-color"] as const
@@ -110,14 +111,29 @@ function shownColour(target: PendingTweakTarget, use: ColourUse, edits: PendingE
     : dark ? night ?? (hidesHover(target, use, edits) ? null : plain) : plain
 }
 
+/** The colour that a pasted section with its own CSS shows on a tag without a class for it, when it differs from the one round it. */
+function pastedColour(element: Element | undefined, use: ColourUse): string | undefined {
+  if (!element || !isPasted(element) || (isWords(use) && (use === "rich:color") !== !!proseOf(element))) return undefined
+  const value = drawnColour(element, use)
+  return value === (use === "border-color" ? getComputedStyle(element).color : element.parentElement && drawnColour(element.parentElement, use === "rich:color" ? "color" : use)) ? undefined : value
+}
+
 /** The whole block: one row for each colour with all its uses, in the order of the block.
  *  `at`: the element of a tag. `given`: also the colours that a part of the site gives to a tag. */
 export function blockRows(targets: readonly PendingTweakTarget[], edits: PendingEdits, dark: boolean, at?: (target: PendingTweakTarget) => Element | undefined, given = false, uses: readonly ColourUse[] = USES): ColourRow[] {
   const rows = new Map<string, ColourRow>()
   for (const use of uses)
     for (const target of targets) {
-      if (!given && shownColour(target, use, edits, dark) === null) continue
       const element = at?.(target)
+      if (!given && shownColour(target, use, edits, dark) === null) {
+        // The CSS of the paste gives this colour. A pick writes a class, and that wins.
+        const value = pastedColour(element, use)
+        if (!value) continue
+        const row = rows.get(value) ?? { places: [], dark, name: value, value }
+        row.places.push({ use, target })
+        rows.set(value, row)
+        continue
+      }
       const name = shownColour(target, use, edits, dark, element)
       const inherits = name === undefined && use === "color" && element?.parentElement && drawnColour(element.parentElement, use) === drawnColour(element, use)
       const found = name === undefined && !inherits ? lockedColour(element, use, dark) : name && NAME.test(name) ? { name } : undefined
@@ -203,7 +219,7 @@ function borderRow(element: Element, target: PendingTweakTarget, border: PartBor
   const usual = one && !row && uses[0] === "border-color"
   return [{ places: [{ use: "border-color", target }], dark, ...lockedColour(element, "border-color", dark), given: true, usual, hide, mixed,
     // On a card of a list the class would colour the line of the list too.
-    locked: border.locked || !usual || !(/^[A-Z]/.test(target.tag) || drawnColour(element, "border-color") === getComputedStyle(element).color) }]
+    locked: border.locked || (!isPasted(element) && (!usual || !(/^[A-Z]/.test(target.tag) || drawnColour(element, "border-color") === getComputedStyle(element).color))) }]
 }
 
 /** A part selected: its own colours, and the text colour that it gets from round it, as the browser draws it. `rich`: a formatted text.
@@ -246,9 +262,10 @@ export function partRows(element: Element, targets: readonly PendingTweakTarget[
   const box = own.at(-1)!
   const others = USES.slice(2).flatMap((use) => use === "border-color" && border && box.target.component !== "part" ? borderRow(box.element, box.target, border, edits, dark) : blockRows(own.map(({ target }) => target), edits, dark, (target) => own.find((part) => part.target === target)?.element, true, [use]))
   if (box.target.component !== "part" && !others.some(({ places }) => places[0].use === "background-color") && ["transparent", null].includes(read(chain.indexOf(box), "background-color") as string | null)) {
-    // A tag of the kit puts the class of the block in place of its own; over the CSS of the block no pick is sure to win.
+    // A tag of the kit puts the class of the block in place of its own; over the CSS of the block no pick is sure to win,
+    // but over the CSS of a pasted section it is.
     const drawn = drawnColour(box.element, "background-color") === around(box.element, "background-color") ? undefined : lockedColour(box.element, "background-color", dark)
-    others.unshift({ places: [{ use: "background-color", target: box.target }], dark, ...drawn, ...(drawn && { given: true, locked: !/^[A-Z]/.test(box.target.tag) }) })
+    others.unshift({ places: [{ use: "background-color", target: box.target }], dark, ...drawn, ...(drawn && { given: true, locked: !isPasted(box.element) && !/^[A-Z]/.test(box.target.tag) }) })
   }
   return [...rows, ...others]
 }

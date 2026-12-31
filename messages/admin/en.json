@@ -3639,7 +3639,8 @@
       "hover:background-color": "Background, hover",
       "own": "This block",
       "site": "Site",
-      "none": "None"
+      "none": "None",
+      "states": "This colour also replaces the pasted colours for hover, selected or single rows."
     },
     "typography": {
       "text": "Font size",
@@ -3958,6 +3959,7 @@
         "onlyTable": "Tables can't be copied yet.",
         "mostlyForm": "Forms can't be copied yet.",
         "severalBlocks": "Please paste one block at a time.",
+        "noLook": "The look of this section is not in the paste. Paste its CSS too, inside a style tag.",
         "noTailwind": "This section can't be copied. Use Snapshot instead.",
         "noAnswer": "AI did not answer. Try again.",
         "expired": "This preview has expired. Press Preview to create it again.",
@@ -3978,6 +3980,7 @@
           "whole-card-link": "Link around a card",
           "hidden-part": "Hidden part",
           "movement": "Movement (Motion)",
+          "fixed-part": "Part that stays in place while scrolling",
           "script-file": "Script",
           "script-error": "Script with an error",
           "script-part": "Part that the script looks for",
@@ -3995,7 +3998,10 @@
             "script-part": "Part that the script looks for: “{value}”",
             "script-package": "Package for the script. Run “pnpm add {value}” before you press Create.",
             "script-button": "Button “{value}”",
-            "picture-part": "Code of “{value}” (replaced by an image field)"
+            "picture-part": "Code of “{value}” (replaced by an image field)",
+            "picture-file": "Picture in the CSS “{value}”: a background picture cannot be chosen yet",
+            "font-file": "Font “{value}”: its file is not in the paste",
+            "style-file": "Style file “{value}”: paste its rules too"
           }
         },
         "tooLargeToPublish": "This section has too much text for one page: a page that contains it could never be published. Paste a smaller section.",

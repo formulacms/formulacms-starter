@@ -1,5 +1,5 @@
 import { LIBRARY_BLOCK_MANIFEST, SITE_BLOCK_MANIFEST } from "../../site/list-source"
-import { missingSiteBlockDirectories, removeEmptySiteBlockDirectory } from "../../site/paths"
+import { missingSiteBlockDirectories, removeEmptySiteBlockDirectory, siteBlockDirectory } from "../../site/paths"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash, randomUUID } from "node:crypto"
 import {
@@ -529,7 +529,7 @@ function readRecord(root: string, state: StatePaths): BlockChangeRecord {
     throw pendingAt(root, state)!
   if (value.createdDirectories !== undefined &&
       (!Array.isArray(value.createdDirectories) || value.createdDirectories.some((directory) =>
-        typeof directory !== "string" || !/^site\/blocks(?:\/[a-z][a-z0-9]*(?:-[a-z0-9]+)*)?$/.test(directory))))
+        typeof directory !== "string" || !siteBlockDirectory.test(directory))))
     throw pendingAt(root, state)!
   return value
 }

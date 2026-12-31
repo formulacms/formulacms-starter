@@ -216,9 +216,11 @@ export function readBlock({ fields, sample, body }: BlockToCheck): BlockReading 
     const tag = (title ? undefined : wordOf(given?.get("as"))) ??
       (field.kind === "richText" && !title && (resolveFieldContract(field.config).profile ?? "inline") === "inline" ? "span" : name)
     // A tile and an icon at its pasted place are blocks. The other icons stand in the line, as a button does.
+    // The CSS file of a pasted section puts the sign of an icon font in the line too (`keepCss`).
     const place = name === "KitIcon" ? wordOf(given?.get("place")) : undefined
+    const isSign = place === "pasted" && /(?:^|\s)tag-(?:i|sign)(?:\s|$)/.test(wordOf(given?.get("className")) ?? "")
     const { me, literal } = enter(node, tag, host,
-      { KitImage: "img", KitIcon: place === "tile" || place === "pasted" ? "div" : "button", RichText: title ? "h2" : "div" }[tag] ?? tag)
+      { KitImage: "img", KitIcon: isSign ? "i" : place === "tile" || place === "pasted" ? "div" : "button", RichText: title ? "h2" : "div" }[tag] ?? tag)
     if (place) me.element.place = place
     within(me, () => {
       if (name === "Text") write("text", typeof value === "string" ? value : "", node, me, bound)

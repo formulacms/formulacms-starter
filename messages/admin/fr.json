@@ -3639,7 +3639,8 @@
       "hover:background-color": "Fond au survol",
       "own": "Ce bloc",
       "site": "Site",
-      "none": "Aucun"
+      "none": "Aucun",
+      "states": "Cette couleur remplace aussi les couleurs collées pour le survol, la sélection ou une ligne précise."
     },
     "typography": {
       "text": "Font size",
@@ -3958,6 +3959,7 @@
         "onlyTable": "Les tableaux ne peuvent pas encore être copiés.",
         "mostlyForm": "Les formulaires ne peuvent pas encore être copiés.",
         "severalBlocks": "Veuillez coller un bloc à la fois.",
+        "noLook": "L’apparence de cette section n’est pas dans le code collé. Collez aussi son CSS, dans une balise style.",
         "noTailwind": "Cette section ne peut pas être copiée. Utilisez plutôt Capture.",
         "noAnswer": "L’IA n’a pas répondu. Réessayez.",
         "expired": "Cet aperçu a expiré. Appuyez sur Aperçu pour le recréer.",
@@ -3978,6 +3980,7 @@
           "whole-card-link": "Lien autour d’une carte",
           "hidden-part": "Partie masquée",
           "movement": "Mouvement (Motion)",
+          "fixed-part": "Partie qui reste en place pendant le défilement",
           "script-file": "Script",
           "script-error": "Script avec une erreur",
           "script-part": "Partie que le script cherche",
@@ -3995,7 +3998,10 @@
             "script-part": "Partie que le script cherche : « {value} »",
             "script-package": "Paquet pour le script. Lancez « pnpm add {value} » avant d’appuyer sur Créer.",
             "script-button": "Bouton « {value} »",
-            "picture-part": "Code de « {value} » (remplacé par un champ d’image)"
+            "picture-part": "Code de « {value} » (remplacé par un champ d’image)",
+            "picture-file": "Image dans le CSS « {value} » : une image de fond ne peut pas encore être choisie",
+            "font-file": "Police « {value} » : son fichier n’est pas dans le code collé",
+            "style-file": "Fichier de style « {value} » : collez aussi ses règles"
           }
         },
         "tooLargeToPublish": "Cette section contient trop de texte pour une page : une page qui la contient ne pourrait jamais être publiée. Collez une section plus petite.",

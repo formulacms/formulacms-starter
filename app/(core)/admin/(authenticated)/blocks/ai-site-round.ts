@@ -15,9 +15,11 @@ const version: Version<PlaceNames> = {
     const made = siteStyles(body, spec.primary.fields, css)
     return made.asked.length ? sitePrompt(siteQuestion(made, css), last) : undefined
   },
-  read({ body: pasted, spec }, css, table) {
+  read({ body: pasted, spec, css: own }, css, table) {
     const { fields } = spec.primary
-    const { body, faults, open, contrasts } = siteStyles(pasted, fields, css, table)
+    const { body: changed, faults, open, contrasts } = siteStyles(pasted, fields, css, table)
+    // Pasted CSS keeps its look whole. The font of the site alone would not fit it.
+    const body = own ? pasted : changed
     return { body, faults, partly: true, more: placeNames({ fields, sample: spec.preview?.primary as Record<string, unknown>, body }, css, open, contrasts) }
   },
 }

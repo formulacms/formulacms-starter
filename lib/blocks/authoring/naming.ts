@@ -37,6 +37,7 @@ export function blockReleaseFilePaths(type: string): string[] {
     `convex/lib/blocks/${toCamel(type)}.test.ts`,
     `components/blocks/${type}.tsx`,
     `components/blocks/${type}.custom.css`,
+    `components/blocks/${type}.pasted.css`,
     `components/blocks/${type}.test.tsx`,
   ]
 }

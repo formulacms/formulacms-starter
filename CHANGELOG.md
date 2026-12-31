@@ -7,6 +7,60 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.4
+
+Run `pnpm site:update` in a site of 0.6.3 to get this version. Your blocks do not change.
+"A section that you paste with its CSS" in `docs/starter/site-folder.md` explains the new
+part.
+
+### Added
+
+- **From code** takes a section that is written with CSS of its own, not only with
+  Tailwind classes. Paste the HTML with its `<style>`, or with its CSS beside it, also
+  with its script. The block keeps the look of the section, or **Not copied** names what
+  it does not keep.
+- Correct the words, colours, sizes and spaces of such a block in the Block editor. The
+  pasted CSS is in `site/blocks/<type>/pasted.css`. What you choose in the Block editor
+  wins over it.
+- Words in a sentence that get their look from their tag, such as `h2 span`, come as a
+  highlight. Set or remove it with the **Highlight** button. In one paste only one kind of
+  tag can be a highlight. **Not copied** names the words that lose their look.
+
+### Changed
+
+- What a pasted section hides until its script shows it, such as a closed answer, stands
+  open in **Edit** of the Block editor and in the page editor. You can correct it there.
+  Visitors see the section as before.
+
+### Fixed
+
+- A block that is as high as the screen no longer grows without end in the Block editor.
+- **Create** no longer refuses a pasted section that repeats a picture with a caption, such
+  as a gallery.
+- **Duplicate** also copies the photos, fonts and other files that the CSS of a block loads
+  with `url()` from the folder of the block. It refuses a block whose CSS imports another
+  style sheet from that folder.
+
+### Known limits
+
+- **From code** refuses a React section that has CSS of its own. Paste its HTML and CSS.
+- Pictures and font files that the CSS loads, linked style files, also one of the same
+  page, and parts that stay in place while scrolling are not copied. **Not copied** names
+  them. Only Google Fonts, Bunny Fonts and the style file of a library that the script
+  loads stay.
+- A background picture from the CSS cannot be chosen yet: its place stays empty or grey.
+- Shadows, gradients and the look under the pointer: change them in `pasted.css`.
+- In **Edit** and in the page editor, a part that would cover other words, such as the next
+  slide, stays hidden, and so does a part that is closed (with `display` or a height) only
+  at some screen widths. Correct its words in its field in the page editor.
+- In **Preview**, the last cards of a section that shows its cards on scroll can stay
+  hidden. Visitors see them.
+- A section with a light background of its own stays light on a dark site, unless its CSS
+  has a dark version.
+- When a block with a script stands twice on a page and both copies give a function the
+  same name on `window`, the last one wins. Listeners such as `window.onresize` stay
+  separate for each copy.
+
 ## 0.6.3
 
 Run `pnpm site:update` in a site of 0.6.2 to get this version. "Scripts and

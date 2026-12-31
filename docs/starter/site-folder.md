@@ -75,8 +75,20 @@ When `site/` is there, every block that you create gets a folder, `site/blocks/<
 - `descriptor.ts`: the fields
 - `renderer.tsx`: the HTML and the classes
 - `custom.css`: its own CSS
+- `pasted.css`: the CSS of a [section that you pasted](#a-section-that-you-paste-with-its-css), when it had CSS of its own
 
 To make a block, see [Authoring Blocks](../../README.md#authoring-blocks). To change one, use the Block editor: run `pnpm dev`, open **Settings**, **Blocks** in the admin and select the block. The hosted site does not have this screen: change blocks on your computer, commit and push.
+
+### A section that you paste with its CSS
+
+**From code** takes a section written with Tailwind classes, or with CSS of its own. Paste the HTML together with its CSS: in a `<style>`, or as plain text before or after the HTML. A script can be there too, see [A section that you paste with its script](#a-section-that-you-paste-with-its-script).
+
+- The CSS is kept in `site/blocks/<type>/pasted.css` and works only in this block. **Duplicate** copies the file and **Delete** deletes it.
+- Change words, colours, sizes and spaces in the Block editor. What you choose there wins over `pasted.css`. A rule in `custom.css` wins over both.
+- Some words in a sentence get their look from their tag, for example with `h2 span { color: gold }`. In the block they are a highlight. To set or remove it, click the text in the Block editor and open **Text** and **Character style**. Then select the words and use **Highlight** under **More**. In one paste only one kind of tag can be a highlight. **Not copied** names the words that lose their look.
+- Change shadows, gradients and the look under the pointer in `pasted.css`.
+- **Not copied** names what is left out: pictures and font files that the CSS loads, every linked style file, also one of the same page, and `position: fixed` or `sticky`. Only Google Fonts, Bunny Fonts and the style file of a library that the script loads stay. A background picture from the CSS cannot be chosen yet: its place stays empty or grey.
+- **From code** refuses a React section with CSS of its own. Paste its HTML and CSS.
 
 Hero, Rich text and Contact form are examples. Change them, or delete them in the admin under **Settings**, **Blocks**. A deleted example does not come back.
 
@@ -223,7 +235,7 @@ Add only scripts that you trust. A script can read and change everything on your
 | A script on every page, such as an analytics tag | `SiteScripts` in `site/scripts.tsx` |
 | A script on some pages, such as a booking tool | `PageScripts` in `site/scripts.tsx` |
 | An animation, a carousel or a map in a block | a package in a file in `site/parts/` |
-| A section from the internet with its own script | paste it in **From code** |
+| A section from the internet with its own script, also with CSS of its own | paste it in **From code** |
 
 The scripts of `site/scripts.tsx` never run in the previews of the admin. Look at the public page.
 
@@ -234,6 +246,8 @@ A new site has the file `site/scripts.tsx`. Only when your site does not have it
 ```bash
 cp -n lib/site/templates/scripts.tsx site/scripts.tsx
 ```
+
+`cp` on Linux can warn that `-n` is not portable. A file that is there is kept.
 
 This file puts an analytics tag on every page, and a booking button on two pages:
 
@@ -297,7 +311,7 @@ export function BookingButton() {
 }
 ```
 
-A script that is loaded stays until the visitor loads a page again. So take away what it added, as the `useEffect` above does. A slow script can also be ready after the visitor left the page: `onLoad` and `onReady` run then too. So let them only set a state, and start the tool in `useEffect`, which does not run on a page that the visitor left. Give both: when the visitor comes back before the script has loaded, only `onLoad` runs, and when it was loaded before, only `onReady`.
+A script that is loaded stays until the visitor loads a page again. So take away what it added, as the `useEffect` above does. A slow script can also be ready after the visitor left the page: `onLoad` and `onReady` run then too. So let them only set a state, and start the tool in `useEffect`, which does not run on a page that the visitor left. Give both: when the visitor comes back before the script has loaded, only `onLoad` runs, and when it was loaded before, only `onReady`. Not covered: a visitor who leaves the page twice before the script has loaded.
 
 ### A library in a block
 
@@ -359,7 +373,7 @@ import { Reveal } from "@/site/parts/reveal"
 
 Open **Settings**, **Blocks**, **Add block**, **From code** and paste the HTML together with its `<script>`. The script is kept in `site/blocks/<type>/script.js`. Its lines stay as you pasted them, but its imports move to the top of the file, and what stood in the tags, such as `onclick`, moves to the end. The file `wiring.json` beside it holds the ids and other attributes that the script looks for. **Duplicate** copies both files and **Delete** deletes them.
 
-The script runs on the public page and in **Preview** of the Block editor. It does not run in **Edit** or in the page editor, so that you can correct the texts there. A text that a class hides until the script shows it, such as a closed answer, can stay hidden in both: correct it in its field in the page editor. A package that starts by its import alone can still react to a click in **Edit**; nothing of that is saved. Each copy of the block on a page runs its own script, but a library that finds its parts by id or starts itself on the whole page can work in one copy only.
+The script runs on the public page and in **Preview** of the Block editor. It does not run in **Edit** or in the page editor, so that you can correct the texts there. What the section hides until the script shows it, such as a closed answer, stands open in both. Some parts stay hidden there: a part that would cover other words, such as the next slide; a part that is closed (with `display` or a height) only at some screen widths, such as a menu for the phone; and a closed `<dialog>` or `popover`. Correct their words in the page editor, in their fields. A package that starts by its import alone can still react to a click in **Edit**; nothing of that is saved. Each copy of the block on a page runs its own script. When two copies give a function the same name on `window`, the last one wins; listeners such as `window.onresize` stay separate for each copy. A library that finds its parts by id or starts itself on the whole page can work in one copy only.
 
 - **A library that listens to the window**, such as a slider: end the function `start` in `script.js` with a line that stops it, for example `return () => slider.destroy()`. It runs when the visitor leaves the page.
 - **Classes such as `js-1`** connect the script to the block. Do not delete them.
@@ -392,9 +406,8 @@ Restart `pnpm dev`, or build the site again. The file opens all public pages, an
 
 ### What does not work
 
-- A pasted section that has CSS of its own, in a `<style>`: **From code** refuses it. Use **Snapshot**, or write the block by hand.
 - Alpine and htmx in a pasted section, `document.write`, and a library that starts only at the `load` event of the page and has no start function that you can call.
-- In a pasted script, `document` and `window` are limited to the block. `observe(document, …)` and `gsap.to(window, { scrollTo: … })` fail: observe `document.body`, and scroll with `window.scrollTo(…)`.
+- In a pasted script, only what `document` itself looks up, such as `document.querySelector(…)`, and what a library looks up during the start, stays in the block. `document.body`, a click on the document, and a library that gets a selector as text later, such as `gsap.to(".card")` in a click, reach the whole page. `observe(document, …)` and `gsap.to(window, { scrollTo: … })` fail: observe `document.body`, and scroll with `window.scrollTo(…)`.
 - With two copies of a pasted section on a page, both copies have the same ids, and share the functions that the script puts on `window`. jQuery that the script imports as a module searches the whole page. A library that finds its parts by id or starts itself on the whole page, such as some accordions, can work in one copy only: put a block with such a library once on a page.
 
 ## When a file has a fault

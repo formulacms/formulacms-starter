@@ -60,20 +60,24 @@ const radius: Readonly<Record<string, string>> =
 const words = ["body", "headings", "lead", "links", "bold", "counters", "bullets", "quotes", "captions", "kbd", "code"]
 const lines = ["hr", "quote-borders", "kbd-shadows", "th-borders", "td-borders"]
 
-/** The whole CSS file of an AI block. FormulaCMS adds no background, no text colour and no font of its own. */
 /** A formatted text that takes the size round it: not one with a pasted size of its own, such as `prose-sm`. */
 export const PLAIN_PROSE = `.prose:not(${["sm", "base", "lg", "xl", "2xl"].map(size => `[class*="prose-${size}"]`).join(", ")})`
 
-/** `held`: the text of before, in which a pasted size gave way too. A block that was held then still opens. */
-export function styleOf(type: string, held = false) {
+/** Whether the look of this paste is its own CSS (`keepCss`), which the block has in `pasted.css`. */
+export const hasPastedCss = (paste?: ContentList) => !!paste?.elements.some(({ classes }) => classes.includes("tag-body"))
+
+/** The whole CSS file of an AI block. FormulaCMS adds no background, no text colour and no font of its own.
+ * `held`: the text of before, in which a pasted size gave way too. A block that was held then still opens. `pasted`: the pasted CSS colours the formatted text itself. */
+export function styleOf(type: string, held = false, pasted = false) {
   const both = (of: string[], value: string) => ["", "invert-"].flatMap(form => of.map(name => `  --tw-prose-${form}${name}: ${value};\n`)).join("")
-  return `[data-block="${type}"] {\n  --public-block-padding: 0;\n  --block-border-colour: currentColor;\n}\n` +
+  const plain = `[data-block="${type}"] {\n  --public-block-padding: 0;\n  --block-border-colour: currentColor;\n}\n`
+  return pasted ? `${plain}[data-block="${type}"] ${PLAIN_PROSE} {\n  font-size: inherit;\n  line-height: inherit;\n}\n` : plain +
     `[data-block="${type}"] .prose {\n${both(words, "currentColor")}${both(lines, "color-mix(in oklab, currentColor 10%, transparent)")}  --tw-prose-invert-pre-bg: rgb(0 0 0 / 80%);\n${held ? "" : `}\n[data-block="${type}"] ${PLAIN_PROSE} {\n`}  font-size: inherit;\n  line-height: inherit;\n}\n`
 }
 
 /** The code that AI wrote as a block of this site: it stays in its place, and its corners are the pasted ones. */
-export function adaptPaste({ type, body, firstTag }: { type: string; body: string; firstTag?: number }) {
-  return { styleSource: styleOf(type), body: keepInPlace(body, firstTag,
+export function adaptPaste({ type, paste, body, firstTag }: { type: string; paste?: ContentList; body: string; firstTag?: number }) {
+  return { styleSource: styleOf(type, false, hasPastedCss(paste)), body: keepInPlace(body, firstTag,
     name => name.replace(corner, (_, side = "", size: string) => `rounded${side}-[${radius[size]}]`)) }
 }
 
@@ -96,6 +100,18 @@ export function withLabelSpans(body: string) {
   }
   visit(file, false)
   return next
+}
+
+/** The code in which a caption stands in a figure only, as HTML asks. Pasted figures that became the rows of a list leave it in an <li>: there it is a <div>. */
+export function withCaptionsInFigures(body: string) {
+  const file = ts.createSourceFile("block.tsx", body, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX), places: number[] = []
+  const visit = (node: ts.Node, host = "") => {
+    const tag = ts.isJsxElement(node) ? node.openingElement.tagName.getText(file) : host
+    if (ts.isJsxElement(node) && tag === "figcaption" && host !== "figure") places.push(node.openingElement.tagName.getStart(file), node.closingElement.tagName.getStart(file))
+    ts.forEachChild(node, child => visit(child, tag))
+  }
+  visit(file)
+  return places.sort((a, b) => b - a).reduce((code, at) => `${code.slice(0, at)}div${code.slice(at + "figcaption".length)}`, body)
 }
 
 /** The code in which each link has the box that it had in the paste: that of a button, or of a child of a flex box. `buttons` comes from `compareBlock`. */
@@ -140,7 +156,7 @@ export type Adapted = {
 
 /** The second check: every difference that is not in the closed list, and every change of the list that is missing. Empty: right. */
 export function adaptationFaults({ type, paste, before, after, styleSource, firstTag, spacingRemStep }: Adapted): string[] {
-  const faults = styleSource === styleOf(type) ? [] : ["the CSS file is not the fixed text of an AI block"]
+  const faults = styleSource === styleOf(type, false, hasPastedCss(paste)) ? [] : ["the CSS file is not the fixed text of an AI block"]
   const [was, is] = [readTags(before, firstTag), readTags(after)]
   if (!was || !is) return [...faults, "the code is not one section"]
   if (was.rest !== is.rest) {
@@ -190,7 +206,7 @@ export type FinalBlock =
 /** The text that is held, shown and saved: adapted, tidied as Save does it, and checked. `firstTag` comes from `compareBlock`, and goes back as its place in the new text. */
 export function finalBlock({ type, paste, body, firstTag, fields, spacingRemStep }: Omit<Adapted, "before" | "after" | "styleSource"> &
   { body: string; fields: FromCodeFields }): FinalBlock {
-  const { body: adapted, styleSource } = adaptPaste({ type, body, firstTag })
+  const { body: adapted, styleSource } = adaptPaste({ type, paste, body, firstTag })
   const after = canonicalizeRendererBody(adapted, { spacingRemStep }).body
   const final = judged(after, styleSource, fields, adaptationFaults({ type, paste, before: body, after, styleSource, firstTag, spacingRemStep }))
   if (!final.ok) return final

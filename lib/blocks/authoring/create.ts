@@ -30,6 +30,8 @@ export type CreateBlockRecoverablyOptions = {
   bodyRules?: BodyRules
   /** The pasted script of the block. */
   script?: ScriptFiles
+  /** The own CSS of the pasted section. */
+  pastedCss?: string
   /** Additional root-relative files a finalizer may move, replace, or delete.
    *  Pending original-reference uploads are the primary caller. */
   extraRollbackPaths?: readonly string[]
@@ -81,7 +83,7 @@ export async function createBlockRecoverably(
     { block: spec.type, source: "createBlockRecoverably" },
     async () => {
       const rollbackPaths = [
-        ...blockCreationPersistencePaths(spec, root, !!options.script),
+        ...blockCreationPersistencePaths(spec, root, options),
         ...blockReferencePaths(spec.type),
         ...blockOriginalReferencePaths(spec.type, root),
         // The tracked contract is written alongside the reference, so a failed
@@ -111,6 +113,7 @@ export async function createBlockRecoverably(
           styleSource: options.styleSource,
           bodyRules: options.bodyRules,
           script: options.script,
+          pastedCss: options.pastedCss,
         }).catch((error: unknown) => {
           // An initial refusal must not restore snapshots over intervening edits.
           if (!checked && isBlockNameError(error)) return error

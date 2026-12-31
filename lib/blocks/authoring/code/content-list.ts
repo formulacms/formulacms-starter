@@ -120,6 +120,8 @@ export function lookOf(svg: Shape): string {
 
 /** The width and the height of a viewBox, when the classes of its svg size one side and nothing sizes the other: then the drawing gives it that side. */
 function viewBoxOf(classes: readonly string[], attrs: PastedSvg["attrs"]): ContentElement["viewBox"] {
+  // `keepCss` has written it as CSS.
+  if (classes.includes("tag-svg")) return
   const value = (name: string) => attrs.find(attr => attr.name === name)?.value
   // Without a class, the attribute sizes the side.
   const sides = ["width", "height"].map(side => {
@@ -423,7 +425,8 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = ()
           // The look of a link is that of the site, so its classes are no marks. The classes stand on the first part.
           const [mark = "other", ...more] = kind ? [kind] as const : marksOf(node.tag, classes)
           if (kind && isWord(wordsInSight(node))) nextText(open)
-          const styled: Part[] = [{ words: "", mark, classes, at: all.words.length }, ...more.map(mark => ({ words: "", mark, classes: [], at: all.words.length }))]
+          const hasIcon = flat(node.children).some(tag => classesOf(tag).some(name => /^tag-(?:i|sign|svg|img)$/.test(name)))
+          const styled: Part[] = [{ words: "", mark, classes, at: all.words.length, ...(hasIcon && { hasIcon }) }, ...more.map(mark => ({ words: "", mark, classes: [], at: all.words.length }))]
           const { id: sentence } = begin(node.range.start)
           parts.push(...styled)
           const next = kind ? enter(node, host) : host

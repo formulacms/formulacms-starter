@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { BLOCK_LAYER_READY_EVENT, type TargetInfo } from "./block-preview"
 import { blockRows, borderSides, colourValue, drawnColour, isSide, partRows, pickColour, screenColours, takesColour, takesOwn } from "./colour-rows"
+import { hasPastedStates } from "./pasted-states"
 import { SimInspectorSection } from "./sim-inspector-section"
 import { canvasFrame } from "./use-block-tweak"
 import { useVisualTweak } from "./visual-tweak-store"
@@ -162,6 +163,7 @@ export function ColourPanel({ target, width }: { target?: TargetInfo; width?: Re
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
+          {!row.locked && row.places.some(({ use, target }) => at(target).some((element) => hasPastedStates(element, use))) && <p className="text-xs text-muted-foreground">{t("states")}</p>}
           {index === last && !unseen && width}
           </Fragment>
           )

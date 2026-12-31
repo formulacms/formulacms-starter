@@ -11,12 +11,13 @@ import { readManifest } from "../registration"
 import { aiRendererResult, fromCodeCannotAdapt } from "../renderer-expression-rule"
 import type { BlockSpec, FieldSpec } from "../scaffold"
 import { assertBlockWritesReady } from "../write-lock"
-import { finalBlock, finalBlockWithoutPaste, styleOf, withButtonBoxes, withLabelSpans, type FinalBlock } from "./adapt-paste"
+import { finalBlock, finalBlockWithoutPaste, hasPastedCss, styleOf, withButtonBoxes, withCaptionsInFigures, withLabelSpans, type FinalBlock } from "./adapt-paste"
 import type { ContentList } from "./check-types"
 import { compareBlock, tooManyCells } from "./compare-block"
 import { readContentList } from "./content-list"
 import { withInlineTexts } from "./inline-texts"
 import { isReactPaste } from "./is-react-paste"
+import type { PastedCss } from "./keep-css"
 import { notCopied, type Lost, type NotCopied } from "./not-copied"
 import { parseBlockHtml } from "./parse-html"
 import { checkBlockName, diagnostic, linkReason, pasteRefusals, reasonOf, sizeWarning, syntaxWarning, type Reason } from "./paste-feedback"
@@ -152,9 +153,9 @@ export function beforeDescription(name: string, root = process.cwd()): Refused |
 
 /** Reads a paste and the name for its block. Whatever it refuses, no answer of AI can repair: ask it before a paid call.
  * `code`: the prepared paste. `lost`: what a block of this site cannot have of the paste, whatever AI answers.
- * `react`: what the reader saw when `paste` was written from React (`pastedHtml`). */
+ * `react`: what the reader saw when `paste` was written from React (`pastedHtml`). `css`: what `keepCss` set aside of `paste`. */
 export async function readPaste(
-  paste: string, name: string, root = process.cwd(), react?: FromReact,
+  paste: string, name: string, root = process.cwd(), react?: FromReact, css?: PastedCss,
 ): Promise<{ ok: true; type: string; label: string; code: string; lost: Lost[]; list: ContentList } | Refused> {
   const identity = readName(name)
   if (!identity.ok) return identity
@@ -170,7 +171,7 @@ export async function readPaste(
     const read = readContentList(code, reachedButtons(paste).map(styled.at).map(start =>
       moved.reduce((at, part) => start >= part.start && start < part.end ? at + part.by : at, start)))
     const nothing = !read.ok && read.refused.code === "empty" && (["form", "table"] as const).find(cut => lost.some(({ key }) => key === cut))
-    const refusal = await pasteRefusal(paste, { ...tree, warnings }) ?? (nothing && (nothing === "form" ? "code.mostlyForm" : "code.onlyTable"))
+    const refusal = await pasteRefusal(css?.asPasted ?? paste, { ...tree, warnings }, !!react) ?? (nothing && (nothing === "form" ? "code.mostlyForm" : "code.onlyTable"))
     if (refusal) return refused(pasteRefusals[refusal], { key: refusal })
     if (!read.ok || isReactPaste(inside)) return cannotAdapt([`the paste: ${read.ok ? "react" : read.refused.code}`])
     // The reader of React saw each `style`, so it is asked about the HTML as it was written.
@@ -181,7 +182,7 @@ export async function readPaste(
     if ((await readManifest(root)).some(entry => entry.type === type)) return thrown(`Block "${type}" is already registered.`)
     // The check of the finished block says the same, but only after a paid answer.
     assertBlockWritesReady(root)
-    return await takenName(type, root) ?? { ...identity, code, lost: [...react?.lost ?? [], ...lost, ...(await undrawnNames(paste, asWritten)).map(one => ({ ...one, at: styled.at(one.at) }))], list: read.list }
+    return await takenName(type, root) ?? { ...identity, code, lost: [...react?.lost ?? [], ...lost, ...(css ? [] : await undrawnNames(paste, asWritten)).map(one => ({ ...one, at: styled.at(one.at) }))], list: read.list }
   } catch (error) {
     return thrown(error)
   }
@@ -190,11 +191,11 @@ export async function readPaste(
 /** Makes the block of an AI answer for a paste. `faults`: everything that AI can repair, all at once; the differences from
  * the paste are those of the answer as AI gave it. A block can be made and still have such differences. A refusal without
  * faults is final. `notCopied`: what the block could not take over. */
-export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, root = process.cwd(), react?: FromReact): Promise<
+export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, root = process.cwd(), react?: FromReact, css?: PastedCss): Promise<
   ({ ok: true; faults: RepairFault[]; notCopied: NotCopied } & AiBlock) | Refused & { faults: RepairFault[] }
 > {
   const final = (block: Refused) => ({ ...block, faults: [] })
-  const read = await readPaste(paste, name, root, react)
+  const read = await readPaste(paste, name, root, react, css)
   if (!read.ok) return final(read)
   const { type, label, lost, list } = read
   const unsaved = (block: Refused) => block.reason.split("\n").map(sentence =>
@@ -204,7 +205,8 @@ export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, 
     const answered = readAnswer(answer, { type, label, description: label, icon: "Layers", group: "misc" })
     const fields = answered.spec?.primary.fields ?? answer.fields
     // The product writes this itself too: before the comparison, which then finds the classes at their place.
-    const body = withLabelSpans(answer.body.trim())
+    // An icon beside a text would take its size from the text. Here the pasted CSS gives it.
+    const body = withCaptionsInFigures(withLabelSpans(css ? answer.body.trim().replace(/ place="(?:left|right|tile)"/g, ' place="pasted"') : answer.body.trim()))
     const spacingRemStep = await siteSpacingRemStep(root)
     // A definition that cannot be read may also stop the two checks after it. Then they say nothing yet.
     const tried = <Result>(check: () => Result) => {
@@ -287,7 +289,7 @@ export async function aiBlockWithoutPaste(
 export function heldSpec(paste: string, { spec: stored, body, styleSource }: AiBlock): BlockSpec | undefined {
   const spec = parseBlockSpecJson(JSON.stringify(stored), { newBlock: true })
   const read = readContentList(preparedPaste(paste))
-  if (!read.ok || ![styleOf(spec.type), styleOf(spec.type, true)].includes(styleSource) || aiRendererResult(body, spec.primary.fields).refused.length) return
+  if (!read.ok || ![false, true].some(held => styleOf(spec.type, held, hasPastedCss(read.list)) === styleSource) || aiRendererResult(body, spec.primary.fields).refused.length) return
   // The parse removes the marks of the links without a name: they come from our own comparison only.
   return withUnnamedLinks(spec, compared(read.list, spec, body).unnamed ?? [])
 }

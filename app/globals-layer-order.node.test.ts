@@ -10,7 +10,7 @@ const postcss = createRequire(installed.resolve("@tailwindcss/postcss"))("postcs
 const expected = [
   "theme", "base", "base-tokens", "admin-tokens", "admin-base",
   "public-tokens", "public-base", "public-tokens-overrides", "components",
-  "site-public", "utilities", "motion", "site-blocks",
+  "site-public", "site-pasted", "utilities", "motion", "site-blocks",
 ]
 
 describe.each([
@@ -38,7 +38,7 @@ describe.each([
 
 // Written rule "block file loads last" (J5, cascade rule 2026-12-06): layer order is set by
 // first appearance, so the block style index repeats the order line of globals.css, and
-// every block style file enters through layer(site-blocks).
+// every block style file enters through layer(site-blocks). The CSS of a pasted section beside it names its layers itself.
 describe.each([
   "app/globals.css",
   ...["scripts/starter/overlay/app/globals.css"].filter((file) => existsSync(file)),
@@ -55,7 +55,7 @@ describe.each([
     // An owner site with no styled block has no import: the index is then only the order line.
     // A style file is `<type>.custom.css` (library layout) or `<type>/custom.css` (site layout).
     for (const line of imports) {
-      expect(line).toMatch(/^@import "\.[^"]*(?:\.|\/)custom\.css" layer\(site-blocks\);$/)
+      expect(line).toMatch(/^@import "\.[^"]*(?:\.|\/)(?:custom\.css" layer\(site-blocks\)|pasted\.css");$/)
       const file = /"([^"]+)"/.exec(line)![1]!
       expect(existsSync(resolve(dirname(indexPath), file)), file).toBe(true)
     }
