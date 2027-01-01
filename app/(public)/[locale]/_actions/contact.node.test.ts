@@ -166,7 +166,7 @@ describe("contact Server Action and registered backend composition", () => {
       notifyError: "email_not_configured",
       notifyAttempts: 0,
     })
-    expect(submission?.payload).toEqual({
+    expect(submission && "payload" in submission && submission.payload).toEqual({
       name: "Ada Lovelace",
       email: "ADA@EXAMPLE.COM",
       message: "Please tell me more about formulacms.",

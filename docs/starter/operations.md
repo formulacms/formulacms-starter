@@ -533,9 +533,9 @@ is offered. That action deletes the named private draft, not a Published
 Snapshot.
 
 To offer several public languages, turn on **Multilingual** in **Settings →
-Modules**. Then open **Settings → Languages**, choose a language in **Add a language…** and select **Add**.
-In **Languages** the owner can also review the impact before revealing a previously used language,
-publish each Page language separately, and review the impact before removing a
+Modules**. **When you add a language, visitors see its home page at once.** For a new language it is an empty page with the name of your site and the saved fields that all languages share, such as the social share image. **For a language that the site had before, visitors see all its published pages and menus at once.**
+Then open **Settings → Languages**, choose a language in **Add a language…** and select **Add**.
+Publish each language of a Page separately, in the page editor. In **Languages** the owner can also review the impact before removing a
 non-default language. Use **Make default** to start the guarded Default Locale
 Migration; the default language cannot simply be disabled or removed. Removing
 a language takes its public URLs out of routing, sitemaps, hreflang, and the
@@ -757,6 +757,17 @@ assistants in Settings › AI. Set `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` or
 
 Form and Inbox may change before version 1.0. Enable Inbox and Form in Settings > Modules, then add and publish a contact form. Form depends on Inbox and Email; Email stays required.
 
+Every form of your site works in the same way, also one that you paste or write
+yourself. Only a Contact form that your site keeps from before 0.7.0 works as it
+did before. What a form stores about a visitor, and how you delete it, is in
+[Stored personal data](personal-data.md).
+
+**A form that is sent twice.** When a visitor presses Send twice, or sends again
+after a lost connection, the message is stored once. Without JavaScript, or after
+the page is loaded again, the same answers are stored again: two people with one
+computer can both send. A Contact form that your site keeps from before 0.7.0 is
+different: it stores the same answers once in an hour.
+
 ### Trusted contact-form client addresses
 
 On Vercel, the contact form uses the platform-controlled `x-vercel-forwarded-for`
@@ -899,7 +910,7 @@ fresh installs only: `starter.transitions.json` declares each step to them
 `unsupported`. From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
 the major version. Per-hop transitions may be non-composable.
 
-`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4, 0.6.5, 0.6.6, 0.6.7 and 0.6.8) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4, 0.6.5, 0.6.6, 0.6.7, 0.6.8 and 0.7.0) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
 The separate `starter.transitions.json` is the
 machine-readable authority for the update from one release to the next. Each
 entry names the exact source and target by annotated SemVer starter tag, and the

@@ -391,7 +391,8 @@ export const remove = mutation({
   },
 })
 
-async function publicPathForPage(
+/** The address that visitors open now; `null` while the page is not online in this language. */
+export async function publicPathForPage(
   ctx: QueryCtx,
   pageId: Id<"pages">,
   locale: string,
@@ -595,7 +596,7 @@ async function resolveCanonicalNav(
       }
     })
 
-  const publicMenuBlocks = await readPublicMenuBlocks(ctx, localized.map((item) => panelBlocks(item.panel) ?? []))
+  const publicMenuBlocks = await readPublicMenuBlocks(ctx, localized.map((item) => panelBlocks(item.panel) ?? []), locale)
   return localized.map((item) => ({
     ...item,
     icon: icon(item.icon),

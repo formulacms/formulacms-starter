@@ -72,6 +72,7 @@
     "app/(live-preview)/admin/pages/[id]/live-frame/[locale]/page.tsx",
     "app/(public)/[locale]/[[...path]]/page.tsx",
     "app/(public)/[locale]/_actions/contact.ts",
+    "app/(public)/[locale]/_actions/form.ts",
     "app/(public)/[locale]/error.tsx",
     "app/(public)/[locale]/layout.tsx",
     "app/(public)/[locale]/not-found.tsx",

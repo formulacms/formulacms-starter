@@ -4,6 +4,7 @@ import { Script } from "node:vm"
 import { parse, parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import ts from "typescript"
 import { numberIn, type Counter, type Wiring } from "../../../site/with-script"
+import { pastedForm } from "./form-inputs"
 import type { Lost } from "./not-copied"
 import { undeclared } from "./script-names"
 import { reachedButtons } from "./script-reach"
@@ -129,6 +130,15 @@ export function keepScript(paste: string, ownCss?: { fonts: readonly string[] })
   const tags = all(page).filter(tag => tag.sourceCodeLocation && !(tag.tagName === "script" && within(tag, /^svg$/)))
   const edits: Edit[] = []
   const takeAway = (tag: Tag) => { const { startOffset: start, endOffset: end } = tag.sourceCodeLocation!; edits.push({ start, end, by: "" }) }
+  // A script can read what a visitor types, and send it elsewhere. So a block with a form has none.
+  if (pastedForm(page)) {
+    for (const tag of tags) if (tag.tagName === "script") {
+      takeAway(tag)
+      const src = value(tag, "src")?.trim(), code = textOf(tag)
+      if (isCode(value(tag, "type")) && !/tailwindcss/i.test(src ?? "") && !/\btailwind\.config\s*=/.test(code)) lost.push({ key: "script-file", value: src, at: tag.sourceCodeLocation!.startOffset })
+    }
+    return { paste: edits.reverse().reduce((text, { start, end }) => text.slice(0, start) + text.slice(end), paste), lost }
+  }
 
   // The scripts.
   const parts: Part[] = [], libraries: ({ script: string; integrity?: string } | { module: string })[] = [], known = new Map<string, string>()

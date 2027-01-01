@@ -53,6 +53,25 @@ test("in both previews the pointer goes through what a link lays over its card, 
   }
 })
 
+test("in both previews the pointer goes through an input that is laid over its words and cannot be seen, and through no other", () => {
+  const unseen = { ...over, opacity: 0 }
+  for (const root of [{ "data-public-simulator": "" }, { "data-preview-block-occurrence": "" }]) {
+    const { container, unmount } = render(
+      <div {...root}>
+        <LinkCovers />
+        <label data-card=""><input type="checkbox" id="service" style={unseen} /><span data-sim-field="website">Website</span></label>
+        <label data-card=""><input type="radio" id="size" style={unseen} />S</label>
+        <label data-card=""><input type="checkbox" id="visible" style={over} />Website</label>
+        <label data-card=""><input type="checkbox" id="in-flow" style={{ opacity: 0 }} />Website</label>
+        <input id="editor-input" data-preview-chrome="" style={unseen} />
+      </div>
+    )
+    expect(covers(container)).toEqual(["service", "size"])
+    expect(container.querySelectorAll("[data-under-cover]")).toHaveLength(1)
+    unmount()
+  }
+})
+
 test("a visible text in the flow of a covered card takes the pointer that the card took from it, one laid over a picture does not", () => {
   const texts = (
     <div style={{ pointerEvents: "none" }}>

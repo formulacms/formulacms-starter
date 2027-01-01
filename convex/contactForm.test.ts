@@ -7,6 +7,7 @@ import actionRetrierTest from "@convex-dev/action-retrier/test"
 import type { RunId } from "@convex-dev/action-retrier"
 import { api, internal } from "./_generated/api"
 import schema from "./schema"
+import type { ContactEntry } from "./lib/formPayloads"
 import { rateLimiter } from "./lib/rateLimits"
 import { CONTACT_UNVERIFIED_ADDRESS, signContactIpHash } from "./lib/contactIpProof"
 
@@ -32,7 +33,7 @@ async function fixture(enabled = true) {
 }
 async function effects(t: Awaited<ReturnType<typeof fixture>>) {
   return t.run(async (ctx) => ({
-    rows: await ctx.db.query("formSubmissions").collect(),
+    rows: await ctx.db.query("formSubmissions").collect() as ContactEntry[],
     emails: await ctx.db.query("emailDeliveryEvents").collect(),
     webhooks: await ctx.db.query("webhookDeliveries").collect(),
   }))
@@ -210,7 +211,7 @@ describe("contact acceptance and personal data", () => {
       await t.run((ctx) => ctx.db.patch("cmsModuleState", moduleState._id, { enabledModules: moduleState.enabledModules }))
     }
     expect(await admin.query(api.cms.formSubmissions.getForAdmin, { id })).toMatchObject({
-      _id: id, createdAt, payload: { name: contact.name, email: contact.email, message: contact.message },
+      _id: id, createdAt, lines: [{ value: contact.name }, { value: contact.email }, { value: contact.message }],
     })
   })
 
@@ -379,15 +380,14 @@ describe("owner sends a contact notification again", () => {
     expect(await effects(t)).toEqual(before)
   })
 
-  test("unknown delivery permits an explicit resend; missing and invalid rows never queue", async () => {
+  test("unknown delivery permits an explicit resend, and so does a message that the rules of today would refuse", async () => {
     const t = await fixture()
     const id = await failedContact(t)
     await t.run((ctx) => ctx.db.patch("formSubmissions", id, { notifyError: "delivery_unknown" }))
     expect(await t.withIdentity(owner).mutation(api.cms.formSubmissions.sendAgain, { id, expectedResendCount: 0 })).toEqual({ status: "queued" })
-    const invalid = await t.run((ctx) => ctx.db.insert("formSubmissions", { form: "contact", payload: { name: "Ada", email: "not an email", message: "Stored old plain text" }, notifyStatus: "failed", notifyAttempts: 0, schemaVersion: 1, createdAt: 1 }))
-    const before = await effects(t)
-    expect(await t.withIdentity(owner).mutation(api.cms.formSubmissions.sendAgain, { id: invalid, expectedResendCount: 0 })).toEqual({ status: "blocked", reason: "invalid_input" })
-    expect(await effects(t)).toEqual(before)
+    const old = await t.run((ctx) => ctx.db.insert("formSubmissions", { form: "contact", payload: { name: "Ada", email: "not an email", message: "Stored old plain text" }, notifyStatus: "failed", notifyAttempts: 0, schemaVersion: 1, createdAt: 1 }))
+    expect(await t.withIdentity(owner).mutation(api.cms.formSubmissions.sendAgain, { id: old, expectedResendCount: 0 })).toEqual({ status: "queued" })
+    expect((await effects(t)).emails.at(-1)?.message).toMatchObject({ replyTo: "not an email", text: expect.stringContaining("Stored old plain text") })
   })
 
   test("requires the owner and an enabled Inbox", async () => {

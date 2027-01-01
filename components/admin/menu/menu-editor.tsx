@@ -31,7 +31,9 @@ import {
 import {
   EmptyLocaleIcon,
   MenuValidationContext,
+  useErrorExpansion,
   useMenuReorder,
+  useMenuValidation,
 } from "./menu-validation"
 import { menuAfterSave } from "@/lib/admin/menu/menu-after-save"
 import { decideMenu } from "@/lib/admin/menu/public-visibility"
@@ -54,6 +56,8 @@ import { api } from "@/convex/_generated/api"
 import { MenuLabel } from "@/components/menu-icons"
 import { useMenuIcon } from "./icon-picker"
 import { generateMenuId, type LocaleNavItem } from "@/convex/lib/menu"
+import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
+import { assertRequiredBlockContent } from "@/convex/lib/blocks/requiredContent"
 import type { Locale } from "@/lib/i18n/config"
 import {
   localesWithMenuText,
@@ -78,8 +82,10 @@ import {
 import { CanonicalNavItemEditor } from "./canonical-nav-item-editor"
 import { MenuBlocksPreview } from "./menu-blocks-preview"
 import { PanelBlocksEditor } from "./panel-blocks-editor"
-import { publishBlockerMessage } from "@/components/admin/page-editor/lib/checklist"
+import { blockGapPath, publishBlockerMessage } from "@/components/admin/page-editor/lib/checklist"
 import { useChecklistTarget } from "@/components/admin/page-editor/lib/checklist-target"
+import { ringNextFocusedTarget } from "@/components/admin/page-editor/lib/readiness"
+import type { PrePublishChecklistItem } from "@/components/admin/page-editor/lib/types"
 import { MenuAddressField, MenuTargetField } from "./menu-target-field"
 
 interface MenuEditorProps {
@@ -117,6 +123,9 @@ export function MenuEditor({ slug }: MenuEditorProps) {
   const saveReasonId = useId()
   const [intents, setIntents] = useState<Record<string, TargetIntent>>({})
   const [attempt, setAttempt] = useState(0)
+  const [emptyField, setEmptyField] = useState<ReturnType<typeof useMenuValidation>["emptyField"]>(null)
+  const stopRing = useRef<(() => void) | null>(null)
+  useEffect(() => () => stopRing.current?.(), [])
   const [focusRequest, setFocusRequest] = useState<{ key: string } | null>(null)
   const siteConfig = useQuery(api.cms.settings.getSiteConfig)
   const owner = useQuery(api.cms.owner.getOwnerSession)
@@ -218,6 +227,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
 
   function setNav(next: LocaleNavItem[]) {
     if (!canUpdate || !savedDraft) return
+    setEmptyField(null)
     setDraft((current) => {
       const previous = current ?? savedDraft
       return {
@@ -267,6 +277,22 @@ export function MenuEditor({ slug }: MenuEditorProps) {
     toast.success(t("copied", { locale: source.toUpperCase() }))
   }
 
+  /** Opens the block with the empty field and goes to the field, as Go to field of a page. */
+  function showEmptyField(item: PrePublishChecklistItem, { locale: shown, values }: MenuEditorDraft) {
+    const blockId = item.params?.blockId
+    if (!blockId) return
+    for (const { id, panel } of values) {
+      const fieldPath = blockGapPath(item, (panelBlocks(panel) ?? []) as Block[], shown)
+      if (!fieldPath) continue
+      stopRing.current?.()
+      stopRing.current = ringNextFocusedTarget((element) =>
+        element.closest<HTMLElement>("[data-block-field-path]")?.dataset.blockFieldPath === fieldPath)
+      setEmptyField({ itemId: id, blockId, fieldPath, nonce: attempt })
+      setAttempt((current) => current + 1)
+      return
+    }
+  }
+
   async function handleSave() {
     if (!canUpdate || !draft || !hasChanges || !activeLocale || !defaultLocale)
       return
@@ -295,6 +321,10 @@ export function MenuEditor({ slug }: MenuEditorProps) {
         })
         return
       }
+      // The server asks the same. A block that this version does not know stays as it is.
+      assertRequiredBlockContent(submittedDraft.locale, {
+        blocks: submittedDraft.values.flatMap(({ panel }) => panelBlocks(panel) ?? []).filter(({ type }) => readBlockDefinition(type)),
+      }, "MENU_BLOCK_INCOMPLETE")
       const saved = await saveMenu({
         slug,
         locale: submittedDraft.locale,
@@ -309,8 +339,11 @@ export function MenuEditor({ slug }: MenuEditorProps) {
       toast.success(t("saved"))
     } catch (error) {
       // A block with an empty required field: the sentence of Publish for a page.
-      const emptyField = publishBlockerMessage(error, (item) => checklistTarget(item, submittedDraft.locale).reason)
-      const reason = emptyField ?? caughtError(error, t("saveFailed"))
+      const emptyReason = publishBlockerMessage(error, (item) => {
+        showEmptyField(item, submittedDraft)
+        return checklistTarget(item, submittedDraft.locale).reason
+      })
+      const reason = emptyReason ?? caughtError(error, t("saveFailed"))
       const block = refusedBlock(error)
       if (!block) {
         toast.error(reason)
@@ -461,6 +494,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
           errors,
           intents,
           siteUrl: configuredSiteUrl,
+          emptyField,
           setIntent: (key, intent) => {
             setIntents((current) => ({ ...current, [key]: intent }))
             setDraft((current) => current ?? savedDraft)
@@ -507,6 +541,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
                   item={item}
                   withBlocks={withBlocks}
                   locale={activeLocale}
+                  defaultLocale={defaultLocale}
                   authoredAltIds={panelSections(canonicalNav[index]?.panel)
                     .map((entry) => entry.section)
                     .filter(
@@ -634,6 +669,7 @@ function LocalizedNavItemEditor({
   item,
   withBlocks,
   locale,
+  defaultLocale,
   authoredAltIds,
   placeholder,
   onChange,
@@ -641,6 +677,7 @@ function LocalizedNavItemEditor({
   item: LocaleNavItem
   withBlocks: boolean
   locale: string
+  defaultLocale: string
   authoredAltIds: string[]
   placeholder: LocaleNavItem | undefined
   onChange: (item: LocaleNavItem) => void
@@ -648,7 +685,7 @@ function LocalizedNavItemEditor({
   const t = useTranslations("menus.navigationItem")
   const tEmpty = useTranslations("menus.emptyText")
   const tPanel = useTranslations("menus.panel")
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useErrorExpansion((error) => error.itemId === item.id)
   const labelId = useId()
 
   return (
@@ -766,6 +803,7 @@ function LocalizedNavItemEditor({
             <PanelBlocksEditor
               blocks={item.panel.blocks}
               locale={locale}
+              defaultLocale={defaultLocale}
               onChange={(blocks) => {
                 if (item.panel && !isColumnPanel(item.panel)) onChange({ ...item, panel: { ...item.panel, blocks } })
               }}

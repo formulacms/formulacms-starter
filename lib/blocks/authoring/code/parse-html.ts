@@ -1,5 +1,6 @@
 import { defaultTreeAdapter, parseFragment, Parser, type DefaultTreeAdapterTypes as D, type Token } from "parse5"
 import { drawing } from "./drawing"
+import { pastedForm } from "./form-inputs"
 import { imageSourceSize, parseWithoutComments, type Attribute, type BlockTree, type Span, type TreeNode } from "./tree"
 import { behaviourButton, clickName, closedAttrs, closedPart, finishParts, removedPart, visibleText } from "./parts"
 
@@ -12,12 +13,13 @@ const blocked = names("script iframe object embed template noscript noembed nofr
 const literals = names("id class title style lang dir role alt width height colspan rowspan scope headers datetime open start reversed value type")
 
 /** Internal inert data only. Inline style still needs downstream validation.
- * `closed`: a part that the page keeps closed stays, with the class that keeps it closed. Without it, such a part is left out. */
-export function parseBlockHtml(source: string, closed?: "kept"): BlockTree {
-  return parseWithoutComments(source, (source, comments) => parse(source, comments, closed))
+ * `closed`: a part that the page keeps closed stays, with the class that keeps it closed. Without it, such a part is left out.
+ * `form`: the one form of `pastedForm` stays, with its inputs. Every other form is left out. */
+export function parseBlockHtml(source: string, closed?: "kept", form: "kept" | undefined = closed): BlockTree {
+  return parseWithoutComments(source, (source, comments) => parse(source, comments, closed, form))
 }
 
-function parse(source: string, comments?: Span[], kept?: "kept"): BlockTree {
+function parse(source: string, comments?: Span[], kept?: "kept", keptForm?: "kept"): BlockTree {
   const result: BlockTree = { roots: [], warnings: [] }
   const range = (loc: Pick<Token.Location, "startOffset" | "endOffset">): Span => {
     const start = Math.max(0, Math.min(source.length, loc.startOffset))
@@ -46,6 +48,7 @@ function parse(source: string, comments?: Span[], kept?: "kept"): BlockTree {
     },
     onParseError: (error) => warn(error.code, range(error)),
   })
+  const form = keptForm && pastedForm(fragment), inputs = new Map<D.ChildNode, string>(form?.controls)
   const closed = new Set<number>()
   const templateClosers = new Map<number, Span>()
   const inspect = (nodes: D.ChildNode[], templateCloser?: Span) => {
@@ -90,7 +93,7 @@ function parse(source: string, comments?: Span[], kept?: "kept"): BlockTree {
   let formText = ""
   const text = (node: D.ChildNode): string => "value" in node ? node.value
     : "childNodes" in node ? node.childNodes.map(text).join(" ") : ""
-  const project = (nodes: D.ChildNode[], host: Span, inClosed = false): TreeNode[] => {
+  const project = (nodes: D.ChildNode[], host: Span, inClosed = false, inForm = false): TreeNode[] => {
     const output: TreeNode[] = []
     for (const node of nodes) {
       let at = node.sourceCodeLocation ? range(node.sourceCodeLocation) : host
@@ -105,17 +108,17 @@ function parse(source: string, comments?: Span[], kept?: "kept"): BlockTree {
       const flag = (name: string) => node.attrs.find(attr => attr.name === name && !attr.namespace)?.value
       const opening = loc?.startTag ? range(loc.startTag) : at
       const closed = closedPart(original, flag)
-      const behaviour = behaviourButton(original, flag)
+      const submit = form?.sends.has(node), behaviour = !submit && behaviourButton(original, flag)
       // Leave out what a visitor cannot see before a script opens it.
       if (closed && !kept) { warn("hidden-part", opening); output.push(removedPart(at)); continue }
       // A whole form goes with its labels, options and actions.
-      if (original === "form") { warn("form-left-out", opening); formText += text(node); output.push(removedPart(at)); continue }
+      if (original === "form" && node !== form?.tag) { warn("form-left-out", opening); formText += text(node); output.push(removedPart(at)); continue }
       // A closed part that no block has as a tag, such as a dialog, is a div. So are the custom elements in it.
       const box = !hosts.has(original) && node.namespaceURI === "http://www.w3.org/1999/xhtml" &&
         (closed ? ![blocked, voids, rawText].some(names => names.has(original)) : inClosed && original.includes("-"))
       // The label of a field is cut before (`takeOut`). One that is left is a title, such as that of a group of links.
-      const title = kept && original === "label" && flag("for") === undefined
-      const tag = box ? "div" : title ? "span" : original
+      const isLabel = form?.labels.has(node), title = kept && original === "label" && (flag("for") === undefined || inForm) && !isLabel
+      const tag = box || (inForm && /^(?:fieldset|legend)$/.test(original)) ? "div" : title ? "span" : inputs.has(node) ? "input" : original
       if (tag === "style" && node.namespaceURI === "http://www.w3.org/1999/xhtml") continue
       if (tag === "svg" && node.namespaceURI === "http://www.w3.org/2000/svg") {
         output.push(...drawing<D.ChildNode>(node, child => {
@@ -140,13 +143,14 @@ function parse(source: string, comments?: Span[], kept?: "kept"): BlockTree {
         }, warn))
         continue
       }
-      if (blocked.has(tag) || node.namespaceURI !== "http://www.w3.org/1999/xhtml") {
+      const input = inputs.get(node) // A textarea, a list and one button of a choice are an input here too: the code of the block draws them all with one part.
+      if ((blocked.has(tag) && !input) || node.namespaceURI !== "http://www.w3.org/1999/xhtml") {
         warn("removed-element", loc?.startTag ? range(loc.startTag) : at); continue
       }
-      const children = project(node.childNodes, at, inClosed || closed)
+      const children = input ? [] : project(node.childNodes, at, inClosed || closed, inForm || node === form?.tag)
       // A menu or toggle button with only an icon does nothing once its target is gone.
       if (behaviour && !visibleText(children)) { warn("hidden-part", opening); output.push(removedPart(at)); continue }
-      if (!hosts.has(tag)) { warn("removed-host", loc?.startTag ? range(loc.startTag) : at); output.push(...children); continue }
+      if (!hosts.has(tag) && !input && !isLabel && node !== form?.tag) { warn("removed-host", loc?.startTag ? range(loc.startTag) : at); output.push(...children); continue }
       const attrs: Attribute[] = []
       for (const attr of node.attrs) {
         const name = attr.name
@@ -164,7 +168,7 @@ function parse(source: string, comments?: Span[], kept?: "kept"): BlockTree {
       const src = tag === "img" && node.attrs.find(attr => attr.name === "src" && !attr.namespace)
       output.push({ kind: "element", tag, children, range: at, implied,
         attrs: closed ? closedAttrs(attrs, { name: "class", value: "", range: at }) : attrs,
-        ...(src && imageSourceSize(src.value)), ...(behaviour && { inert: true as const }),
+        ...(src && imageSourceSize(src.value)), ...(behaviour && { inert: true as const }), ...(submit && { submit: true as const }), ...(input && { input }),
         ...(tag === "button" && node.attrs.some(({ name }) => clickName.test(name)) && { clicks: true as const }) })
     }
     return output

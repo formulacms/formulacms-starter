@@ -49,6 +49,10 @@ export type BlockRenderContext = {
    * sourcePath. Set by the public route only; admin previews omit it.
    */
   publicPath?: string
+  /** The page that a form on it names when a visitor sends. Set by the public route only. */
+  pageId?: string
+  /** In the place of `pageId`: the item of the main menu whose panel holds the blocks. */
+  menuItem?: string
   /**
    * Map of related page id -> depth-1 card projection. `null` means the stored
    * relation is dangling or points at content hidden for this render mode.
@@ -85,6 +89,8 @@ export type BlockRenderContext = {
     /** As in `previewRichText`. */
     emptyRequired?: boolean
   }) => ReactNode
+  /** For the check of the blocks only: the text that a form shows after sending, which no preview draws. */
+  previewSentText?: (fieldPath: string, words: string | undefined) => void
   /** In the page editor, and while the Block editor is in Edit: the pasted script of a block does not start (`with-script.tsx`). */
   withoutScripts?: boolean
   /** A preview of what is being written: with another key the block is drawn anew, and its script starts again on the new text. */

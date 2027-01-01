@@ -572,6 +572,58 @@
   }
 }
 
+/* form-messages:start */
+/* What a form says to a visitor (lib/forms/form-sender.tsx) gets a line of its own. Where an input stands in one
+ * row with the button that sends, or with a word such as "people", that row stays as it is and the words come
+ * below it: the input takes the room that is left, and the button does not grow with the words. The help that
+ * `withInputLabels` (form-block.ts) adds to an input stands there too. */
+@custom-variant form-row {
+  .flex:not(.flex-col, .flex-wrap):has(> :is([type="submit"], [data-form-says], :where(.w-full.shrink-0[id$="-help"]))) > & {
+    @slot;
+  }
+  @media (width >= 40rem) {
+    :is([class*=":flex-row"], .sm\:flex):not(.flex-wrap):has(> :is([type="submit"], [data-form-says], :where(.w-full.shrink-0[id$="-help"]))) > & {
+      @slot;
+    }
+  }
+}
+@layer utilities {
+  :has(> :is([data-form-says], :where(.w-full.shrink-0[id$="-help"]))) {
+    flex-wrap: wrap;
+  }
+  :is([data-form-says], :where(.w-full.shrink-0[id$="-help"])):not([data-form-note]) {
+    @variant form-row {
+      order: 1;
+    }
+  }
+  :is([data-form-says], :where(.w-full.shrink-0[id$="-help"])) ~ .w-full:not([data-form-says], [type="submit"], :where(.w-full.shrink-0[id$="-help"])),
+  .w-full:not([data-form-says], :where(.w-full.shrink-0[id$="-help"])):has(~ :is([data-form-says], :where(.w-full.shrink-0[id$="-help"]))) {
+    @variant form-row {
+      flex: 1 1 6rem;
+      min-width: 0;
+    }
+  }
+  :not(.items-end) > :has(:is([data-form-says], :where(.w-full.shrink-0[id$="-help"]))) ~ [type="submit"] {
+    @variant form-row {
+      align-self: flex-start;
+    }
+  }
+}
+/* Unlayered, so a wrong answer is marked over every class of its input and every block file, in light and in dark.
+ * The buttons and the boxes of a choice get the words only, and no box around all of them. */
+:is(input, select, textarea)[aria-invalid="true"]:has(+ [data-form-says]) {
+  border: 1px solid var(--destructive);
+}
+/* The browser draws a tick box itself, without its border. */
+input[type="checkbox"][aria-invalid="true"][aria-describedby$="-problem"]:not(:focus-visible) {
+  outline: 2px solid var(--destructive);
+  outline-offset: 1px;
+}
+[data-form-says]:not([data-form-note]) {
+  color: var(--destructive);
+}
+/* form-messages:end */
+
 @layer motion {
   /* Respect users who ask their OS for reduced motion (WCAG 2.3.3). Neutralizes
    * the tw-animate-css / Tailwind enter-exit animations and CSS transitions used
@@ -778,6 +830,14 @@ body:has([data-development-badge]) [data-pinned-page-header] {
   white-space: pre-wrap;
 }
 /* admin-preview-editor-white-space:end */
+
+/* admin-preview-editor-link:start */
+/* Unlayered, so that it wins over a class of the block such as `[&_a]:font-bold`. The page draws a link without an
+ * address as plain words: they keep the weight of the text around them, and nothing moves when the editor opens. */
+.ProseMirror[data-preview-inline-editor] a[href=""] {
+  font-weight: inherit;
+}
+/* admin-preview-editor-link:end */
 
 /* Unlayered, like TipTap's own black line: the cursor below a last table shows in dark too. */
 .ProseMirror .ProseMirror-gapcursor::after {

@@ -183,7 +183,7 @@ test.each(healthy)("a block with %s gives the same HTML as without the hold", as
 
 test.each(INSTALLED_BLOCK_TYPES.filter((type) => formulacmsBlockTypes.includes(type)))("the block %s gives the same HTML as without the hold", async (type) => {
   const sample = [createSampleBlock(type)]
-  const ctx = { locale: "en", defaultLocale: "en", pagePaths: {}, publicLinksOnly: true, publicPath: "/trip", moduleAvailability: { form: true, email: true, inbox: true } }
+  const ctx = { locale: "en", defaultLocale: "en", pagePaths: {}, publicLinksOnly: true, publicPath: "/trip", pageId: "page", moduleAvailability: { form: true, email: true, inbox: true } }
   const outline = resolvePageOutline({ blocks: sample, locale: "en", mode: "section" })
   const [held, plain] = [holdBlocks(ctx, null, "/trip"), ctx].map((context) =>
     html(<NextIntlClientProvider locale="en" messages={{}}><BlockList blocks={sample} ctx={context} outline={outline} /></NextIntlClientProvider>))

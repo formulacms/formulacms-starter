@@ -47,7 +47,7 @@ export function NotificationDetails({ submission }: {
       {reason && <p className="text-sm">{t(`reason.${reason}`)}</p>}
     </dd>
     <dt className="text-muted-foreground">{t("detail.attempts")}</dt>
-    <dd className="text-sm">{row.notifyAttempts}</dd>
+    <dd className="text-sm">{row.notifyAttempts ?? 0}</dd>
     {row.notifiedAt && <>
       <dt className="text-muted-foreground">{t("detail.notifiedAt")}</dt>
       <dd><LocalDateTime value={row.notifiedAt} /></dd>
@@ -81,7 +81,7 @@ export function NotificationActions({ submission, detail = false, onDeleted, res
   const guard = resendGuard === undefined ? localGuard : resendGuard
   const row = live ?? submission
   const count = row.notifyResendCount ?? 0
-  const canSendAgain = row.notifyStatus === "failed" || row.notifyStatus === "rate_limited"
+  const canSendAgain = row.notifyStatus !== "pending" && row.notifyStatus !== "sent"
   const resendBlocked = guard !== null && (count < guard.targetCount || releasedGuard !== guard)
 
   useEffect(() => {

@@ -3962,6 +3962,7 @@
         "siteHeaderOrFooter": "Ceci est un en-tête ou un pied de page du site, pas un bloc. Collez ou décrivez une section de page.",
         "onlyTable": "Les tableaux ne peuvent pas encore être copiés.",
         "mostlyForm": "Les formulaires ne peuvent pas encore être copiés.",
+        "formWithoutButton": "Les visiteurs ne peuvent pas envoyer ce formulaire, car il n'a pas de bouton. Ajoutez un bouton d'envoi dans le formulaire, puis collez-le à nouveau.",
         "severalBlocks": "Veuillez coller un bloc à la fois.",
         "noLook": "L’apparence de cette section n’est pas dans le code collé. Collez aussi son CSS, dans une balise style.",
         "noTailwind": "Cette section ne peut pas être copiée. Utilisez plutôt Capture.",
@@ -3971,6 +3972,16 @@
         "notCopied": {
           "title": "Non copié",
           "form": "Formulaire",
+          "input": "Champ de saisie",
+          "input-rule": "Règle d’un champ de saisie",
+          "input-required": "Adresse e-mail facultative",
+          "input-emails": "Adresse e-mail pour la réponse",
+          "input-no-email": "Aucune adresse e-mail dans le formulaire : la réponse et la recherche par e-mail ne fonctionneront pas",
+          "input-unreachable": "Champ qu’aucun visiteur ne peut atteindre",
+          "input-consent": "Consentement",
+          "input-link": "Lien d’un consentement sans adresse",
+          "input-tick": "Case à cocher",
+          "input-apart": "Cases à cocher qui ont chacune leur règle",
           "table": "Tableau",
           "video": "Vidéo",
           "audio": "Audio",
@@ -3996,6 +4007,15 @@
           "title-format": "Saut de ligne ou style dans un titre",
           "text-format": "Style de certains mots",
           "named": {
+            "input": "Champ de saisie « {value} »",
+            "input-rule": "Règle d’un champ de saisie « {value} »",
+            "input-required": "Adresse e-mail facultative « {value} » : les visiteurs doivent maintenant la remplir, car la réponse y est envoyée",
+            "input-emails": "Quelle adresse e-mail reçoit la réponse : « {value} »",
+            "input-unreachable": "Champ « {value} », qu’aucun visiteur ne peut atteindre",
+            "input-consent": "« {value} » est un consentement : l’IA ne traduit jamais cette phrase, écrivez-la vous-même dans chaque autre langue",
+            "input-link": "Le lien « {value} » du consentement n’a pas encore d’adresse : donnez-lui-en une dans l’éditeur de page",
+            "input-apart": "« {value} » : chaque case obligatoire, ou qui est un consentement, est maintenant un champ à part",
+            "input-tick": "« {value} » est une case à cocher ordinaire, pas un consentement : l’IA peut traduire ses mots",
             "colour": "Couleur « {value} »",
             "font": "Police « {value} »",
             "style": "Style « {value} »",
@@ -4316,6 +4336,7 @@
     "title": "Boîte de réception",
     "offNotice": "Le module Boîte de réception est désactivé.",
     "empty": "Aucun message pour l’instant.",
+    "noMatch": "Aucun message ne correspond à ces filtres.",
     "loading": "Chargement…",
     "loadMore": "Afficher plus",
     "loadFailed": "Impossible de charger la boîte de réception",
@@ -4324,7 +4345,16 @@
       "label": "Filtrer par état",
       "all": "Tous les états",
       "unread": "Non lus",
-      "failed": "Non envoyé ou incertain"
+      "failed": "Non envoyé ou incertain",
+      "formLabel": "Filtrer par formulaire",
+      "allForms": "Tous les formulaires",
+      "contactForm": "Formulaire de contact",
+      "deletedForm": "{name} (supprimé)"
+    },
+    "search": {
+      "label": "Rechercher par adresse e-mail",
+      "placeholder": "Adresse e-mail complète…",
+      "empty": "Aucun message de cette adresse. Saisissez l’adresse e-mail complète."
     },
     "columns": {
       "date": "Date",
@@ -4345,8 +4375,9 @@
     "markRead": "Marquer comme lu",
     "markUnread": "Marquer comme non lu",
     "reply": "Répondre depuis votre messagerie",
+    "noReply": "Vous ne pouvez pas répondre d’ici, car ce message n’a pas d’adresse d’expéditeur.",
+    "noSender": "Aucune adresse d’expéditeur",
     "detail": {
-      "title": "Message de {name}",
       "from": "De",
       "received": "Reçu le",
       "status": "E-mail",
@@ -4357,7 +4388,14 @@
       "userAgent": "Navigateur",
       "ipHash": "IP du visiteur (hachée)",
       "unknown": "Inconnu",
-      "message": "Message"
+      "formTitle": "Message du formulaire {form}",
+      "answers": "Réponses",
+      "noAnswer": "Sans réponse",
+      "yes": "Oui",
+      "no": "Non",
+      "agreed": "Accepté",
+      "notAgreed": "Non accepté",
+      "pageDeleted": "Page supprimée"
     },
     "reason": {
       "emailNotConfigured": "Configurez l’e-mail dans Paramètres › E-mail.",

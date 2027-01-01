@@ -197,6 +197,11 @@ export const PAGE_KEYED_TABLES: Record<string, PageKeyedRole> = {
     reason:
       "Deleted in bounded worker batches (first phase). Creating a redirect to a Page with a marker is refused.",
   },
+  formSubmissions: {
+    role: "kept",
+    reason:
+      "Answers of visitors outlive the Page. The Inbox and the email read the Page with a null check and say that it is deleted.",
+  },
   aiJobs: {
     role: "kept",
     reason:

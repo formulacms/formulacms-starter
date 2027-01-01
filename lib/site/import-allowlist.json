@@ -10,6 +10,11 @@
       "reason": "field builders (text, richText, image, link, group, list) every descriptor uses"
     },
     {
+      "path": "convex/lib/blocks/formInputs",
+      "kind": "behaviour",
+      "reason": "the texts of each input of a form block"
+    },
+    {
       "path": "convex/lib/blocks/fields",
       "kind": "behaviour",
       "reason": "shared field descriptors such as the button group"

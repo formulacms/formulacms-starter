@@ -80,6 +80,8 @@ import type * as lib_blocks_authoringState from "../lib/blocks/authoringState.js
 import type * as lib_blocks_contactForm from "../lib/blocks/contactForm.js";
 import type * as lib_blocks_current from "../lib/blocks/current.js";
 import type * as lib_blocks_fields from "../lib/blocks/fields.js";
+import type * as lib_blocks_formInputs from "../lib/blocks/formInputs.js";
+import type * as lib_blocks_formTexts from "../lib/blocks/formTexts.js";
 import type * as lib_blocks_hero from "../lib/blocks/hero.js";
 import type * as lib_blocks_iconNames from "../lib/blocks/iconNames.js";
 import type * as lib_blocks_identity from "../lib/blocks/identity.js";
@@ -307,6 +309,8 @@ declare const fullApi: ApiFromModules<{
   "lib/blocks/contactForm": typeof lib_blocks_contactForm;
   "lib/blocks/current": typeof lib_blocks_current;
   "lib/blocks/fields": typeof lib_blocks_fields;
+  "lib/blocks/formInputs": typeof lib_blocks_formInputs;
+  "lib/blocks/formTexts": typeof lib_blocks_formTexts;
   "lib/blocks/hero": typeof lib_blocks_hero;
   "lib/blocks/iconNames": typeof lib_blocks_iconNames;
   "lib/blocks/identity": typeof lib_blocks_identity;

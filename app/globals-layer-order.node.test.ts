@@ -34,6 +34,19 @@ describe.each([
     })
     expect(firstSeen).toEqual(expected)
   })
+
+  // A rule outside the layers wins over each class and each block file, in light and dark, however exact their selectors are.
+  it("marks a wrong answer of a form outside the layers", async () => {
+    const marks: Record<string, string[]> = {}
+    ;(await compileStylesheet(stylesheetText(path))).walkRules(/aria-invalid|data-form-says/, (rule) => {
+      if (rule.parent?.type === "root") marks[rule.selector] = rule.nodes.map(String)
+    })
+    expect(marks).toEqual({
+      ':is(input, select, textarea)[aria-invalid="true"]:has(+ [data-form-says])': ["border: 1px solid var(--destructive)"],
+      'input[type="checkbox"][aria-invalid="true"][aria-describedby$="-problem"]:not(:focus-visible)': ["outline: 2px solid var(--destructive)", "outline-offset: 1px"],
+      "[data-form-says]:not([data-form-note])": ["color: var(--destructive)"],
+    })
+  })
 })
 
 // Written rule "block file loads last" (J5, cascade rule 2026-12-06): layer order is set by

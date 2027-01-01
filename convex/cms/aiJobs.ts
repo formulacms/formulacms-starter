@@ -70,6 +70,7 @@ import {
   activeBlockTypes,
   ARCHIVED_BLOCK_TYPES,
   installedBlockValidator,
+  isConsentSentence,
   isEditorialTextPrimitive,
   isTranslatableTextPrimitive,
   readBlockDefinition,
@@ -77,7 +78,7 @@ import {
   type Block,
 } from "../lib/blocks"
 import { richTextToPlainText } from "../lib/richtext/pmText"
-import { isBlockModuleAvailable, readBlock } from "../lib/blocks/identity"
+import { blockIdsIn, isBlockModuleAvailable, readBlock } from "../lib/blocks/identity"
 import { archivedBlockCounts } from "../lib/blocks/permissions"
 import { readFrozenSnapshotProjection } from "../lib/publishing/snapshots"
 import { assertSnapshotPageDismissAllowed } from "./publication"
@@ -405,7 +406,7 @@ export function jobGenerationInput(
           type: row.blockType!,
           text:
             row.state === "saved" && typeof row.output === "object"
-              ? flattenBlockText(currentBlocks([row.output])[0])
+              ? flattenBlockText(currentBlocks([row.output], job.locale)[0])
               : estimating
                 ? "é".repeat(SIBLING_TEXT_CAP + 1)
                 : "",
@@ -528,13 +529,14 @@ type TypedDraft = NonNullable<NonNullable<Job["sourcePage"]>["draft"]>
  */
 function pinnedSourceDraft(
   pageType: Doc<"pages">["pageType"],
-  content: Record<string, unknown>
+  content: Record<string, unknown>,
+  locale: string
 ): TypedDraft {
   // The robots choices travel to the translated draft; the language-bound
   // text values (social text, structured data, keywords) never do, and the
   // card excerpt is added by `translatedDraft`. That choice is the AI
   // translation list, kept apart from how a draft is serialized.
-  return draftInputOf(pageType, content, {
+  return draftInputOf(pageType, content, locale, {
     seoKeys: PER_LANGUAGE_ROBOTS_KEYS,
     cardExcerpt: false,
   }) as unknown as TypedDraft
@@ -547,6 +549,7 @@ function pinnedSourceDraft(
 function draftInputOf(
   pageType: Doc<"pages">["pageType"],
   content: Record<string, unknown>,
+  locale: string,
   options: {
     blocks?: readonly unknown[]
     seoKeys?: readonly (keyof PerLanguageSeo)[]
@@ -558,7 +561,7 @@ function draftInputOf(
     pageType,
     localizedKeys: Object.keys(def.localizedFields),
     blockBody: def.capabilities.blockBody,
-    content: currentContent(content),
+    content: currentContent(content, locale),
     ...options,
   })
 }
@@ -799,14 +802,14 @@ async function prepare(
     ...(typeof content.cardExcerpt === "string"
       ? { cardExcerpt: content.cardExcerpt }
       : {}),
-    blocks: currentBlocks((content.blocks ?? []) as StoredBlock[]),
+    blocks: currentBlocks((content.blocks ?? []) as StoredBlock[], input.sourceLocale),
     translatables: collectTranslatableLeaves(
       contentTypeDefs[page.pageType].localizedFields,
       content
     ),
   }
   // The complete typed draft of this one generation, pinned with the segments.
-  const sourceDraft = pinnedSourceDraft(page.pageType, content)
+  const sourceDraft = pinnedSourceDraft(page.pageType, content, input.sourceLocale)
   const target = await targetLocaleStatus(ctx, page, input.targetLocale)
   if (target.hasContent) throw new ConvexError("AI_JOB_TARGET_HAS_CONTENT")
   let segments: Awaited<ReturnType<typeof enumerateSegments>>
@@ -1030,7 +1033,7 @@ export async function finish(
   if (state === "done" && job.kind === "translation") {
     if (!job.sourcePage) throw new Error("Missing pinned translation source.")
     suggestion = await assembleTranslation(
-      currentContent(job.sourcePage),
+      currentContent(job.sourcePage, job.sourceLocale!),
       units.map((unit) => {
         if (!unit.address || typeof unit.output !== "string")
           throw new Error("Missing translation unit output.")
@@ -1041,7 +1044,7 @@ export async function finish(
     if (job.sourcePage.draft)
       suggestion = {
         ...suggestion,
-        draft: translatedDraft(currentContent(job.sourcePage.draft), suggestion),
+        draft: translatedDraft(currentContent(job.sourcePage.draft, job.sourceLocale!), suggestion),
       }
   }
   await endJob(
@@ -1458,7 +1461,7 @@ function readableFieldText(
   if (def.kind === "text" || def.kind === "richText") {
     if (!isEditorialTextPrimitive(def) || typeof value !== "string") return
     // A translation review shows only text a translation may change.
-    if (translation && def.kind === "text" && !isTranslatableTextPrimitive(def))
+    if (translation && (isConsentSentence(def) || (def.kind === "text" && !isTranslatableTextPrimitive(def))))
       return
     if (def.kind === "text") {
       pushDescriptorText(def, value, parts, blockType, path)
@@ -1640,7 +1643,7 @@ export const pageJobResult = query({
           index,
           blockType: readBlock(block).type,
           purpose: "",
-          fields: blockTextFields(currentBlocks([block])[0], true),
+          fields: blockTextFields(currentBlocks([block], job.targetLocale!)[0], true),
         })),
       }
     }
@@ -1651,7 +1654,7 @@ export const pageJobResult = query({
       )
       .sort((a, b) => a.index - b.index)
       .map((unit) => {
-        const [output] = currentBlocks([unit.output as Extract<typeof unit.output, object>])
+        const [output] = currentBlocks([unit.output as Extract<typeof unit.output, object>], job.locale)
         return {
           index: unit.index,
           blockType: unit.blockType ?? readBlock(output).type,
@@ -1770,7 +1773,7 @@ async function acceptTranslation(
   // The draft pinned at Start with the translation applied. A job made before
   // it existed cannot be accepted (Dismiss still works): the missing baseline
   // is never rebuilt from the live source.
-  const pinned = suggestion.draft && currentContent(suggestion.draft)
+  const pinned = suggestion.draft && currentContent(suggestion.draft, job.targetLocale!)
   if (!pinned) throw new ConvexError("AI_JOB_NOT_REVIEWABLE")
   const localized = structuredClone(pinned.localized) as Record<string, unknown>
   const target = targetStates[0]
@@ -1795,17 +1798,18 @@ async function acceptTranslation(
   ])
     ? await readEffectiveBlockPresentationCatalog(ctx)
     : undefined
-  // The editor gives a translated section its own id in the new language.
+  // A translated section has its own id in the new language, which still says which section it is.
+  const ids = blockIdsIn("blocks" in pinned ? pinned.blocks : [], job.locale)
   const blocks =
     "blocks" in pinned
-      ? pinned.blocks.map((block) => ({
+      ? pinned.blocks.map((block, at) => ({
           ...(presentationCatalog
             ? copyBlockWithAvailablePresentation(
                 structuredClone(block),
                 presentationCatalog
               )
             : structuredClone(block)),
-          id: crypto.randomUUID(),
+          id: ids[at]!,
         }))
       : undefined
   // Retained catalog choices are new assignments with fresh ids. Missing IDs
@@ -1891,7 +1895,7 @@ export const acceptPageJob = mutation({
     const chosenUnits = saved
       .filter((unit) => chosen.includes(unit.index))
       .sort((a, b) => a.index - b.index)
-    const chosenBlocks = currentBlocks(chosenUnits.map((unit) => unit.output as StoredBlock))
+    const chosenBlocks = currentBlocks(chosenUnits.map((unit) => unit.output as StoredBlock), job.locale)
     // A module turned off after Start: its block is never saved.
     const availability = await readBlockModuleAvailability(ctx)
     if (chosenBlocks.some((block) =>
@@ -1919,7 +1923,7 @@ export const acceptPageJob = mutation({
       throw new ConvexError("AI_JOB_SOURCE_UNAVAILABLE")
     const source = await currentLocaleSource(ctx, page, stateRows[0]!)
     if (!source) throw new ConvexError("AI_JOB_SOURCE_UNAVAILABLE")
-    const current = currentBlocks((source.content as { blocks?: StoredBlock[] }).blocks ?? [])
+    const current = currentBlocks((source.content as { blocks?: StoredBlock[] }).blocks ?? [], job.locale)
     // AI-written sections carry no presentation choice (`assembleBlock` sets
     // none) and existing ones are not new assignments, so no catalog revision
     // is needed here.
@@ -1934,7 +1938,7 @@ export const acceptPageJob = mutation({
         // The editor sends "typed" for an address the owner did not touch.
         addressIntent: "typed",
         // The saved social text and card excerpt stay with the page.
-        draft: draftInputOf(page.pageType, source.content, {
+        draft: draftInputOf(page.pageType, source.content, job.locale, {
           blocks: [...current, ...chosenBlocks],
         }) as never,
         expectedGeneration: stateRows[0]!.draftGeneration,

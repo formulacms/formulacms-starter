@@ -142,7 +142,7 @@ export type DispatchEmailDeliveryResult = Infer<
 
 const MAX_ADDRESS_LENGTH = 320
 const MAX_SUBJECT_LENGTH = 998
-const MAX_TEXT_LENGTH = 200_000
+export const MAX_TEXT_LENGTH = 200_000
 const MAX_HTML_LENGTH = 500_000
 const MAX_IDEMPOTENCY_KEY_LENGTH = 256
 

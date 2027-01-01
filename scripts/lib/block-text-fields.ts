@@ -2,6 +2,8 @@ import {
   readBlockDefinition,
   type InstalledBlockType,
 } from "@/convex/lib/blocks"
+import type { BlockDescriptorStructure } from "@/convex/lib/blocks/identity"
+import { optionText } from "@/convex/lib/blocks/formInputs"
 import { isEditorialTextPrimitive } from "@/convex/lib/blocks/primitives"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { walkValue } from "@/convex/lib/blocks/walk"
@@ -24,6 +26,42 @@ export function sampleTextPaths(type: InstalledBlockType): string[] {
   walkValue(def.primary, block.primary, visit, "primary")
   if (def.items) walkValue(def.items, block.items, visit, "items")
   return paths
+}
+
+/** Every option of a choice in the block's sample, with its words. */
+export function sampleOptions(type: InstalledBlockType) {
+  const { inputs = {} }: Pick<BlockDescriptorStructure, "inputs"> = readBlockDefinition(type)
+  const { primary } = createSampleBlock(type) as { primary: Record<string, unknown> }
+  return Object.entries(inputs).flatMap(([name, input]) => input.kind !== "choice" ? [] : input.options.map((value) => {
+    const key = optionText(name, value)
+    return { path: `primary.${key}`, name, value, words: String(primary[key] ?? "") }
+  }))
+}
+
+/**
+ * Executed in the browser: every field whose words are drawn in its own host.
+ * The words of an input are its placeholder; those of a list are its line without a value.
+ */
+export function drawnTextHosts(): { path: string; input: boolean }[] {
+  return Array.from(document.querySelectorAll<HTMLElement>("[data-sim-field]")).flatMap((host) => {
+    const input = host.matches("input,textarea,select")
+    const words = !input ? host.textContent : host.matches("select") ? host.querySelector('option[value=""]')?.textContent : host.getAttribute("placeholder")
+    return /\S/.test(words ?? "") ? [{ path: host.dataset.simField!, input }] : []
+  })
+}
+
+/**
+ * Executed in the browser: the options that the drawn list of their choice shows with exactly their words,
+ * as `optionsInLists` in lib/blocks/authoring/verify-coverage.ts. An option without words has no line.
+ */
+export function drawnOptionPaths({ rootSelector, options }: {
+  rootSelector: string; options: readonly { path: string; name: string; value: string; words: string }[]
+}): string[] {
+  const lists = Array.from(document.querySelector(rootSelector)?.querySelectorAll("select") ?? [])
+  return options.filter(({ name, value, words }) => {
+    const list = lists.find((list) => list.name === name)
+    return list && (!words.trim() || Array.from(list.options).some((line) => line.value === value && line.textContent === words))
+  }).map(({ path }) => path)
 }
 
 /**

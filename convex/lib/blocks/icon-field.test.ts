@@ -316,13 +316,13 @@ describe("save mutations keep main's rich-text call and add the icon check (guar
     "%s calls validateBlocksRichText with the fields of today only, and checks icons against the stored content",
     (name) => {
       const body = handler(name)
-      expect(body).toContain("validateBlocksRichText(currentBlocks(incomingBlocks))")
+      expect(body).toMatch(/validateBlocksRichText\(currentBlocks\(incomingBlocks, (?:args\.)?locale\)\)/)
       expect(body.match(/validateBlocksRichText\(/g)).toHaveLength(1)
       const richText = body.indexOf("validateBlocksRichText(")
       const icons = body.indexOf("validateBlocksIcons(")
       expect(icons).toBeGreaterThan(body.indexOf("presentationWorkingContent("))
       expect(icons).toBeGreaterThan(richText)
-      expect(body).toMatch(/await validateBlocksIcons\(\s*ctx,\s*currentBlocks\(incomingBlocks\),\s*storedContentPreservation\(/)
+      expect(body).toMatch(/await validateBlocksIcons\(\s*ctx,\s*currentBlocks\(incomingBlocks, (?:args\.)?locale\),\s*storedContentPreservation\(/)
     }
   )
 })

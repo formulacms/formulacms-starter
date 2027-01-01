@@ -1,6 +1,7 @@
 import { ConvexError } from "convex/values"
 import fr from "@/messages/admin/fr.json"
 import { expectLegacyPanel as legacyPanel } from "@/test-utils/menu-panel"
+import { sentenceOf } from "@/test-utils/fixture-blocks"
 import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest"
 import { getFunctionName, type FunctionArgs } from "convex/server"
@@ -909,7 +910,7 @@ test.each([
   ["EN", "FR", ["en"], null],
   ["EN", "FR", ["fr"], null],
 ])("the question on %s before a copy from %s names all that is lost: blocks in %j", async (to, from, withBlocks, question) => {
-  const body = (locale: string) => ({ id: `b-${locale}`, type: "rich-text", enabled: true, primary: { body: "" } })
+  const body = (locale: string) => ({ id: `b-${locale}`, type: "rich-text", enabled: true, primary: { body: sentenceOf(locale) } })
   mocks.nav = [{
     id: "news", label: { en: "News", fr: "Nouvelles" },
     panel: { columns: 1, sections: [], blocks: Object.fromEntries(withBlocks.map((locale) => [locale, [body(locale)]])) },

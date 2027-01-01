@@ -7,7 +7,7 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
 import { useState } from "react"
 import { blockProfile } from "@/test-utils/block-profile"
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest"
-import { screen, fireEvent, act, cleanup, waitFor } from "@testing-library/react"
+import { screen, fireEvent, act, cleanup, waitFor, within } from "@testing-library/react"
 import { render } from "@/test-utils/admin-i18n"
 import { getFunctionName } from "convex/server"
 import type { Primitive } from "@/convex/lib/blocks"
@@ -24,7 +24,9 @@ import {
   relation,
   text,
   richText,
+  EMPTY_PM_DOC,
 } from "@/convex/lib/blocks/primitives"
+import { buildFieldDoc } from "@/convex/lib/richtext/build"
 import { formatSiteDate } from "@/lib/i18n/site-date"
 import { isStructuralListOperation } from "@/lib/editor-structure"
 import { ConfirmProvider } from "@/components/providers/confirm-provider"
@@ -326,6 +328,18 @@ describe("FieldsEditor", () => {
     await act(async () => {})
     expect(toastError).toHaveBeenCalledTimes(toasts)
     toastError.mockRestore()
+  })
+
+  it("offers no AI action and no copy of the other language at the sentence of a consent, and does so at other rich text", blockProfile([]), () => {
+    const ai = { sourceLocale: "en", supportsPlainText: true, supportsRichText: true, run: vi.fn() }, source = JSON.stringify(buildFieldDoc("I agree", "inline"))
+    const actions = (def: Primitive) => {
+      const { container, unmount } = render(<ConfirmProvider><FieldsEditor fields={{ sentence: def }} value={{ sentence: EMPTY_PM_DOC }} sourceValues={{ sentence: source }} onChange={vi.fn()} basePath="primary" locale="fr" blockType="fixture-cards" translate={ai} /></ConfirmProvider>)
+      const found = within(container).queryAllByRole("button", { name: /translate/i }).length
+      unmount()
+      return found
+    }
+    expect(actions(richText({ contract: "inline" }))).toBeGreaterThan(0)
+    expect(actions(richText({ contract: "inline", consent: true }))).toBe(0)
   })
 
   it("tolerates an undefined value bag by treating it as empty (no throw)", () => {

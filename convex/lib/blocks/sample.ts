@@ -3,6 +3,7 @@ import { readBlock } from "@/convex/lib/blocks/identity"
 import { type Primitive, type Block } from "."
 import { SAMPLE_ICON_NAME } from "./iconNames"
 import { walkValue } from "./walk"
+import { sampleWords, withFormTexts } from "./formTexts"
 import { buildFieldDoc } from "../richtext/build"
 import { resolveFieldContract } from "../richtext/contracts"
 import type { RichTextProfile } from "../richtext/profiles"
@@ -255,8 +256,7 @@ export function createSampleBlock<T extends BlockType = BlockType>(
       : sampleValue(def.primary, "primary", 0)
   // Copy written for one language (the tab the block is added in), keyed by
   // base language: "fr-CA" reads "fr". Other languages keep the sample.
-  const language = (options.locale ?? "en").split("-")[0]?.toLowerCase()
-  const localized = language ? def.localizedSample?.[language] : undefined
+  const localized = sampleWords(def, options.locale ?? "en")
   const block: Record<string, unknown> = {
     id: crypto.randomUUID(),
     type,
@@ -269,8 +269,10 @@ export function createSampleBlock<T extends BlockType = BlockType>(
         ? structuredClone(preview.items)
         : sampleValue(def.items, "items", 0)
   }
-  for (const [key, value] of Object.entries(localized ?? {}))
+  for (const [key, value] of Object.entries(localized))
     setSamplePath(block, localizedSamplePath(key), value)
+  // A question that a developer added to the code and not to the sample has its usual label.
+  if (def.inputs) block.primary = withFormTexts(def, block.primary as Record<string, unknown>, block.primary as Record<string, unknown>, options.locale ?? "en", false)
   return block as Extract<Block, { type: T }>
 }
 

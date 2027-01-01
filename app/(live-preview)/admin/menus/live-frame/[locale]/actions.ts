@@ -12,5 +12,5 @@ export async function drawMenuPreview(locale: string, blocks: StoredBlock[]) {
   await fetchAuthQuery(api.cms.menus.listSlugs, {})
   const config = await fetchAuthQuery(api.cms.settings.getSiteConfig, {})
   if (!config.enabledLocales.includes(locale)) return null
-  return await drawMenuBlocks(currentBlocks(blocks) as StoredBlock[], { locale, config, isPreview: true })
+  return await drawMenuBlocks(currentBlocks(blocks, locale) as StoredBlock[], { locale, config, isPreview: true })
 }

@@ -52,6 +52,9 @@ type Part = {
 }
 
 const FIELD = "[data-tweak-path],[data-sim-field]"
+const INPUT = "input,textarea,select", CHOICE = "input[type=radio],input[type=checkbox]"
+/** A box that lies unseen over its words, which the page draws in its place. */
+const isUnseenBox = (el: Element) => el.matches(CHOICE) && window.getComputedStyle(el).opacity === "0"
 const fieldPath = (el: HTMLElement) => el.dataset.tweakPath ?? el.dataset.simField
 const visible = (el: Element) => el.getClientRects().length > 0
 
@@ -460,7 +463,7 @@ export function BlockTargetLayer({
       const label = target.component === "part" ? { label: humanize(target.tag.replaceAll(".", " ")) }
         : el.localName === "svg" || target.tag === "KitIcon" ? { label: "Icon" }
         : el.localName === "a" ? { label: "Link" }
-        : el.localName === "button" ? { label: "Button" } : boxLabel(el)
+        : el.localName === "button" ? { label: "Button" } : el.matches(INPUT) ? { label: "Input" } : boxLabel(el)
       const item = itemOf(el)
       return item ? { ...label, field: item, item: true } : label
     }
@@ -476,15 +479,18 @@ export function BlockTargetLayer({
     const isIcon = ({ el, target, content }: Part) => !content && (el.localName === "svg" || target.tag === "KitIcon" || !!fieldPath(el))
     function isListed(part: Part) {
       const { el, target, content, words } = part
-      if (content || words || target.background === "holder" || el === outer() || el.matches("a,button") || hasOwnWords(el)) return true
+      if (content || words || target.background === "holder" || el === outer() || (el.matches(`a,button,${INPUT}`) && !isUnseenBox(el)) || hasOwnWords(el)) return true
       if (target.tag === "Buttons" && !target.component) return true
+      // The group round the buttons or the boxes of one question.
+      if (target.tag === "KitInput" && !el.matches(INPUT)) return true
       return !isIcon(part) && (isPainted(el) || !!itemOf(el) || !!listOf(el)) && contentsOf(el).length !== 1
     }
     /** What a click selects: an empty place belongs to the nearest container of the list.
      *  An element with no part in it is chosen itself: the arrow would not reach it.
      *  It goes only up, and the one step down is the answer. */
     function pick(hit: Element | null): Part | null {
-      let part = resolveLoc(hit)
+      const label = hit && isUnseenBox(hit) ? (hit as HTMLInputElement).labels?.[0] : undefined
+      let part = (label && contentsOf(label)[0]) ?? resolveLoc(hit)
       while (part && !isListed(part) && !isIcon(part) && partsIn(part.el).some(({ el }) => visible(el))) {
         const inner = isPainted(part.el) ? contentsOf(part.el) : []
         if (inner.length === 1) return inner[0]
@@ -508,6 +514,8 @@ export function BlockTargetLayer({
       const holdsOthers = [...el.querySelectorAll<HTMLElement>("[data-tweak-loc],[data-tweak-path],[data-sim-field]")]
         .some(({ dataset }) => dataset.tweakLoc || canonicalPath(dataset.tweakPath ?? dataset.simField ?? "") !== own)
       if (holdsOthers) return false
+      // The words of an input are its placeholder and what a visitor writes or chooses. The button or box of a choice has none.
+      if (el.matches(INPUT)) return !el.matches(CHOICE)
       const contract = currentSimBridge(window)?.fields.find((field) => canonicalPath(field.path) === own)?.contract
       if (contract === "basic" || contract === "full") return isFormatted(el, tag, own)
       if (contract) return true
@@ -552,6 +560,7 @@ export function BlockTargetLayer({
         text: resolved.content?.text ?? "",
         ...box,
         rich,
+        native: el.matches(CHOICE) && window.getComputedStyle(el).appearance !== "none",
         ownText: hasOwnText(textEl, target.component === "part" ? target : textTarget, resolved.path),
         ...(inner ? { textPart: { rich, metrics: { ...box.metrics, fontSize: inner.fontSize, lineHeight: inner.lineHeight } } }
           : textEl === el ? {} : { textPart: { ...textTarget, ...measured(textEl) } }),
@@ -704,6 +713,12 @@ export function BlockTargetLayer({
       if (mode) dataset.simMode = mode
       else delete dataset.simMode
       refreshSelection()
+    }
+
+    // A pressed input is picked, not filled in: the focus would hide its own line colour.
+    function onDown(event: MouseEvent) {
+      if (document.documentElement.dataset.simMode !== "preview" && event.target instanceof Element && event.target.closest(INPUT))
+        event.preventDefault()
     }
 
     function onClick(event: MouseEvent) {
@@ -929,6 +944,7 @@ export function BlockTargetLayer({
 
     document.addEventListener("mousemove", onMove, true)
     document.addEventListener("mouseleave", onLeave)
+    document.addEventListener("mousedown", onDown, true)
     document.addEventListener("click", onClick, true)
     document.addEventListener("keydown", onKey)
     window.addEventListener("message", onMessage)
@@ -950,6 +966,7 @@ export function BlockTargetLayer({
       if (raf) cancelAnimationFrame(raf)
       document.removeEventListener("mousemove", onMove, true)
       document.removeEventListener("mouseleave", onLeave)
+      document.removeEventListener("mousedown", onDown, true)
       document.removeEventListener("click", onClick, true)
       document.removeEventListener("keydown", onKey)
       window.removeEventListener("message", onMessage)

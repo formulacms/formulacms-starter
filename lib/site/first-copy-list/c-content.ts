@@ -14,11 +14,11 @@ type Imports = Readonly<Record<string, ImportKind>>
 const blockImports: Readonly<Record<string, { descriptor: Imports; renderer: Imports; noStyle?: true }>> = {
   "contact-form": {
     descriptor: {
-      "./primitives": "allowed", "../../../lib/forms/contact": "allowed", "../richtext/build": "allowed", "./identity": "allowed",
+      "./primitives": "allowed", "./formInputs": "allowed", "../richtext/build": "allowed", "./identity": "allowed",
     },
     renderer: {
-      "@/components/block-kit": "allowed", "@/convex/lib/blocks/contactForm": "copied", "@/lib/blocks/page-outline": "allowed",
-      "@/lib/blocks/links": "allowed", "@/lib/forms/contact-presentation": "allowed", "./contact-form-client": "allowed",
+      "@/components/block-kit": "allowed", "@/convex/lib/blocks/contactForm": "copied",
+      "@/lib/blocks/links": "allowed", "@/lib/site/parts.generated": "allowed",
     },
     noStyle: true,
   },

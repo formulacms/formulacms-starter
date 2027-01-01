@@ -63,7 +63,7 @@ export async function saveBlock(spec: BlockSpec, body: string) {
   await mkdir(join(root, ".formulacms"))
   await writeFile(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "mother" }))
   await symlink(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir")
-  await copyLibraryPaths(root, ["package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/richtext",
+  await copyLibraryPaths(root, ["package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/blocks/formInputs.ts", "convex/lib/richtext",
     "convex/lib/blocks/index.ts", "lib/blocks/builder.ts", "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx", "components/blocks/block-styles.css"])
   await persistBlockSpec(spec, { root, rendererBody: body })
   return root

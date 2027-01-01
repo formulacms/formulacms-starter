@@ -6,7 +6,8 @@ import {
   disclosureItemValidator,
   disclosureSectionValidator,
 } from "./lib/language/disclosure"
-import { contactPayloadValidator } from "./lib/formPayloads"
+import { contactPayloadValidator, submissionNotifyStatusValidator } from "./lib/formPayloads"
+import { formLineValidator } from "../lib/forms/answers"
 import { pageTypeValidator } from "./lib/pages/types"
 import {
   seoValidator,
@@ -1604,42 +1605,70 @@ export default defineSchema({
   // `ipHash` is sha256(lowercased IP) — never the raw IP. The email-delivery
   // outcome is recorded by the notification action introduced in Phase 3.
   // ==========================================
-  formSubmissions: defineTable({
-    form: v.literal("contact"),
-    // Derived from `contactPayloadSchema` (ADR-0040) so the authored form
-    // schema is the only enumeration of the stored fields.
-    payload: contactPayloadValidator,
-    senderEmail: v.optional(v.string()),
-    senderName: v.optional(v.string()),
-    sourcePath: v.optional(v.string()),
-    sourceLocale: v.optional(v.string()),
-    ipHash: v.optional(v.string()),
-    userAgent: v.optional(v.string()),
-    notifyStatus: v.union(
-      v.literal("pending"),
-      v.literal("sent"),
-      v.literal("failed"),
-      v.literal("rate_limited")
-    ),
-    notifyError: v.optional(v.string()),
-    notifyAttempts: v.number(),
-    notifiedAt: v.optional(v.number()),
-    // ActionRetrier runId for the in-flight notification. Persisted so the
-    // retrier's onComplete callback (which only receives `{ runId, result }`)
-    // can correlate back to the submission row.
-    notifyRunId: v.optional(v.string()),
-    // Manual send generation, independent of transport attempts. Old rows start at zero.
-    notifyResendCount: v.optional(v.number()),
-    readAt: v.optional(v.number()),
-    schemaVersion: v.number(),
-    createdAt: v.number(),
-  })
+  formSubmissions: defineTable(v.union(
+    v.object({
+      form: v.literal("contact"),
+      // Derived from `contactPayloadSchema` (ADR-0040) so the authored form
+      // schema is the only enumeration of the stored fields.
+      payload: contactPayloadValidator,
+      senderEmail: v.optional(v.string()),
+      senderName: v.optional(v.string()),
+      sourcePath: v.optional(v.string()),
+      sourceLocale: v.optional(v.string()),
+      ipHash: v.optional(v.string()),
+      userAgent: v.optional(v.string()),
+      notifyStatus: submissionNotifyStatusValidator,
+      notifyError: v.optional(v.string()),
+      notifyAttempts: v.number(),
+      notifiedAt: v.optional(v.number()),
+      // ActionRetrier runId for the in-flight notification. Persisted so the
+      // retrier's onComplete callback (which only receives `{ runId, result }`)
+      // can correlate back to the submission row.
+      notifyRunId: v.optional(v.string()),
+      // Manual send generation, independent of transport attempts. Old rows start at zero.
+      notifyResendCount: v.optional(v.number()),
+      readAt: v.optional(v.number()),
+      schemaVersion: v.number(),
+      createdAt: v.number(),
+    }),
+    // A form with its own inputs. The entry holds the words that the visitor saw, and the page and the language by
+    // their identifier, so it stays readable when the form, the address or the language has changed.
+    v.object({
+      /** The permanent identifier of the form (`formId`). */
+      form: v.string(),
+      formName: v.string(),
+      /** Absent: sent from the main menu, which stands on every page. */
+      pageId: v.optional(v.id("pages")),
+      sourceLocale: v.string(),
+      lines: v.array(formLineValidator),
+      /** In small letters. Absent when the form has no address to answer to. */
+      senderEmail: v.optional(v.string()),
+      /** The block and the key of its opened form: the same for a form that is sent twice. Absent without JavaScript. */
+      sendKey: v.optional(v.string()),
+      ipHash: v.optional(v.string()),
+      userAgent: v.optional(v.string()),
+      // Absent in an entry that is older than the emails of these forms: it was never sent.
+      notifyStatus: v.optional(submissionNotifyStatusValidator),
+      notifyError: v.optional(v.string()),
+      notifyAttempts: v.optional(v.number()),
+      notifiedAt: v.optional(v.number()),
+      notifyRunId: v.optional(v.string()),
+      notifyResendCount: v.optional(v.number()),
+      readAt: v.optional(v.number()),
+      schemaVersion: v.number(),
+      createdAt: v.number(),
+    })
+  ))
+    // eslint-disable-next-line @convex-dev/no-duplicate-indexes -- Kept beside the two below: all entries of one form, newest first.
     .index("by_form", ["form"])
+    .index("by_form_and_readAt", ["form", "readAt"])
+    .index("by_form_and_notifyStatus", ["form", "notifyStatus"])
     .index("by_senderEmail", ["senderEmail"])
     .index("by_createdAt", ["createdAt"])
     .index("by_notifyStatus", ["notifyStatus"])
     .index("by_readAt", ["readAt"])
-    .index("by_notifyRunId", ["notifyRunId"]),
+    .index("by_notifyRunId", ["notifyRunId"])
+    .index("by_sendKey", ["sendKey"]),
 
   // ==========================================
   // AI agent configs (owner values, seeded once at AI switch-on)

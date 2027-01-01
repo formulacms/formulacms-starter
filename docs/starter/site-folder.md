@@ -1,6 +1,6 @@
 # The site folder
 
-The look, the words, the blocks and your own data tables are in one folder: `site/`. The rest of the project is formulacms. Two things are not in the folder: the setting for [light and dark mode](#light-and-dark-mode) and the [fixed texts of the contact form](#words). A formulacms update never changes a file in `site/`.
+The look, the words, the blocks and your own data tables are in one folder: `site/`. The rest of the project is formulacms. Two things are not in the folder: the setting for [light and dark mode](#light-and-dark-mode) and, in a site from before release 0.7, the [fixed texts of the Contact form](#words). A formulacms update never changes a file in `site/`.
 
 When the folder is not there yet, `pnpm dev` makes it with copies that work. The command `pnpm site:first-copies` does the same without starting the site. Neither writes over a file that you have.
 
@@ -58,7 +58,9 @@ This one setting is not in `site/`. Open `config/site-modes.ts` and set `SITE_MO
 
 A word that you delete from `site/text/` comes from formulacms again.
 
-The fixed texts of the contact form, such as the field labels and the error messages, are not in `site/`. They are in `lib/i18n/public-message-catalog.ts`.
+What a visitor reads when an answer is wrong or a form is sent is in `site/text/` too, under `form`. The questions of a form are on the page: you write them in the page editor.
+
+A site from before release 0.7 keeps its first Contact form until you take the new one, see the changelog of 0.7. The field labels and error messages of that form are not in `site/`. They are in `lib/i18n/public-message-catalog.ts`.
 
 ## Parts
 
@@ -96,6 +98,8 @@ To make a block, see [Authoring Blocks](../../README.md#authoring-blocks). To ch
 Hero, Rich text and Contact form are examples. Change them, or delete them in the admin under **Settings**, **Blocks**. A deleted example does not come back.
 
 Visitors see the Contact form only when the modules Email, Inbox and Form are on. Switch the three on together, in one change, under **Settings**, **Modules**. To delete the example you do not need them.
+
+To make a form of your own, see [Make a form by hand](content-model-authoring.md#make-a-form-by-hand), or paste a section with a form.
 
 Run `pnpm content-type:new` only when `site/` is there. A content type of yours that is older than the folder stops the step that makes the folder.
 

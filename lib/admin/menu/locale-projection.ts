@@ -13,7 +13,10 @@ import {
   type Target,
 } from "@/convex/lib/menu"
 import { menuTextKey, menuTextLeaves } from "@/convex/lib/menu/canonical"
+import type { Block } from "@/convex/lib/blocks"
+import { blockIdsIn } from "@/convex/lib/blocks/identity"
 import type { StoredBlock } from "@/convex/lib/blocks/keptFields"
+import { withOwnConsents } from "@/components/admin/block-editor-text"
 
 // Editor-only presence metadata: ordinary blank text still means omission.
 // A section spread retains this symbol; canonical writes select known leaves.
@@ -120,6 +123,13 @@ function projectSection(
   }
 }
 
+/** The blocks of another language for a panel of `locale`. Each consent keeps the sentence that `own` has, or starts without one.
+ * In a menu a copy has the identifier of the other language, so here the own blocks get the one that a copy has on a page. */
+function blocksFrom(source: readonly StoredBlock[], own: readonly StoredBlock[] = [], locale: string) {
+  const ids = blockIdsIn(own, locale)
+  return withOwnConsents(source as Block[], own.map((block, at) => ({ ...block, id: ids[at] }) as Block)) as StoredBlock[]
+}
+
 export function projectLocale(
   nav: readonly NavItem[],
   locale: string,
@@ -159,7 +169,9 @@ export function projectLocale(
           : panel && {
               ...panel,
               // A copy brings the blocks of the other language; without any, the own ones stay.
-              blocks: panel.blocks?.[textLocale] ?? panel.blocks?.[locale],
+              blocks: textLocale !== locale && panel.blocks?.[textLocale]
+                ? blocksFrom(panel.blocks[textLocale], panel.blocks[locale], locale)
+                : panel.blocks?.[locale],
             },
     }
   })

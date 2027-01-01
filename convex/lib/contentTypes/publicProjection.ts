@@ -116,7 +116,7 @@ function projectPublicDescriptorDocument(
     descriptor.capabilities.blockBody &&
     localizedValues.blocks !== undefined
   ) {
-    publicLocalized.blocks = publicBlocks(localizedValues.blocks as StoredBlock[])
+    publicLocalized.blocks = publicBlocks(localizedValues.blocks as StoredBlock[], locale)
   }
 
   return {

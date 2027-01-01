@@ -14,7 +14,9 @@ import {
 } from "@/convex/lib/blocks/primitives"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { pastedIconValue } from "@/convex/lib/blocks/pastedIcon"
-import { bindBlockFields, KitIcon, KitImage, RichText, Text } from "./index"
+import { inputTexts } from "@/convex/lib/blocks/formInputs"
+import { fixtureKindsDef } from "@/test-utils/fixture-blocks"
+import { bindBlockFields, KitForm, KitIcon, KitImage, KitInput, RichText, Text } from "./index"
 import { Accordion, type AccordionRow } from "./accordion"
 
 describe("descriptor-bound block fields", () => {
@@ -290,6 +292,59 @@ describe("an empty required field keeps its host in the editor preview", () => {
 
 // Case 6: the kit host for the icon field. Only our seam is tested: the
 // icon drawing itself is BlockIcon (render-helpers.test.tsx).
+describe("the form of a block", () => {
+  const inputs = { email: { kind: "email", required: true, autocomplete: "email" }, message: { kind: "longText", minLength: 5 } } as const
+  const descriptor = { formId: "form-a1b2c3d4e5f6", inputs, primary: group(inputTexts(inputs)) }
+  const drawn = (texts: Record<string, string>, ctx: BlockRenderContext) => {
+    const fields = bindBlockFields(descriptor, { id: "b1", primary: { emailLabel: "Mail", messageLabel: "Message", ...texts } })
+    return renderToStaticMarkup(<KitForm fields={fields} ctx={ctx} className="p-4"><KitInput fields={fields} ctx={ctx} name="email" className="border" /><KitInput fields={fields} ctx={ctx} name="message" rows="4" /></KitForm>)
+  }
+  const ctx = { locale: "en" } as unknown as BlockRenderContext
+
+  it("draws each input with the kind and the rules of its definition, and names its help", () => {
+    const html = drawn({ emailPlaceholder: "you@example.com", emailHelp: "We answer there." }, ctx)
+    const page = new DOMParser().parseFromString(html, "text/html"), [email, message] = [page.querySelector("input")!, page.querySelector("textarea")!]
+    expect([email.type, email.id, email.name, email.required, email.maxLength, email.autocomplete, email.placeholder, email.className, email.getAttribute("aria-describedby")])
+      .toEqual(["email", "b1-email", "email", true, 254, "email", "you@example.com", "border", "b1-email-help"])
+    expect([message.id, message.rows, message.minLength, message.maxLength, message.required, message.hasAttribute("placeholder"), message.hasAttribute("aria-describedby")])
+      .toEqual(["b1-message", 4, 5, 5000, false, false, false])
+    // Outside a public page it never sends, and has no address.
+    expect([page.querySelector("form")!.method, page.querySelector("form")!.hasAttribute("action")]).toEqual(["dialog", false])
+  })
+
+  it("draws a phone, a number and a date with their rules, a choice as a list, and as buttons round which it stands", () => {
+    const fields = bindBlockFields(fixtureKindsDef, { id: "b1", primary: { phoneLabel: "Phone", phonePlaceholder: "514", guestsLabel: "Guests", dayLabel: "Day", ticketLabel: "Ticket", ticketPlaceholder: "Please choose", ticketOptionStandard: "Standard", ticketOptionVip: "VIP", dietLabel: "Diet", dietOptionNone: "No preference", sendText: "Send" } })
+    const at = { fields, ctx }
+    const page = new DOMParser().parseFromString(renderToStaticMarkup(<KitForm {...at}>
+      <KitInput {...at} name="phone" /><KitInput {...at} name="guests" /><KitInput {...at} name="day" /><KitInput {...at} name="ticket" className="w-full" data-tweak-loc="1:1" />
+      <KitInput {...at} name="diet" className="flex"><KitInput {...at} name="diet" option="none" className="size-4" /><KitInput {...at} name="diet" option="vegan" /></KitInput></KitForm>), "text/html")
+    const [phone, guests, day, none, vegan] = page.querySelectorAll("input"), list = page.querySelector("select")!
+    expect([phone!.type, phone!.maxLength, phone!.placeholder]).toEqual(["tel", 40, "514"])
+    expect([guests!.type, guests!.min, guests!.max, guests!.step, guests!.required]).toEqual(["number", "1", "20", "", true])
+    // "today" is the day on the clock of the site, which the browser cannot know.
+    expect([day!.type, day!.min, day!.hasAttribute("placeholder")]).toEqual(["date", "", false])
+    expect([list.dataset.tweakLoc, list.id, list.required, list.className, ...[...list.options].map(({ value, text }) => `${value}=${text}`)]).toEqual(["1:1", "b1-ticket", true, "w-full", "=Please choose", "standard=Standard", "vip=VIP"])
+    // An option without words in this language is not offered.
+    expect([none!.type, none!.id, none!.name, none!.value, none!.className, vegan]).toEqual(["radio", "b1-diet-option-none", "diet", "none", "size-4", undefined])
+    expect([none!.parentElement!.getAttribute("role"), none!.parentElement!.getAttribute("aria-label"), none!.parentElement!.className]).toEqual(["radiogroup", "Diet", "flex"])
+  })
+
+  it("lets a browser take every whole number from a lowest one that is not whole", () => {
+    const fields = bindBlockFields({ ...fixtureKindsDef, inputs: { ...fixtureKindsDef.inputs, guests: { kind: "number", whole: true, min: 0.5 } } } as unknown as typeof fixtureKindsDef, { id: "b1", primary: { guestsLabel: "Guests" } })
+    expect(renderToStaticMarkup(<KitInput fields={fields} ctx={ctx} name="guests" />)).toContain('min="1"')
+  })
+
+  it("hands an input without a placeholder to the preview, so that a press finds it", () => {
+    const paths: string[] = []
+    drawn({}, { ...ctx, previewField: ({ fieldPath, rendered }) => { paths.push(fieldPath); return rendered } })
+    expect(paths).toEqual(["primary.emailPlaceholder", "primary.messagePlaceholder"])
+  })
+
+  it("keeps an input without a label in this language from the visitors", () => {
+    expect(drawn({ emailLabel: "" }, ctx)).not.toContain("<input")
+  })
+})
+
 describe("KitIcon draws a system icon field", () => {
   const descriptor = {
     primary: group({

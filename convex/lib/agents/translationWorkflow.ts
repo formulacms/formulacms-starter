@@ -18,7 +18,7 @@ import {
   replaceTextSegments,
 } from "../richtext/pmText"
 import { type Primitive, type Block } from "../blocks"
-import { isTranslatableTextPrimitive } from "../blocks/primitives"
+import { EMPTY_SENTENCE, isConsentSentence, isTranslatableTextPrimitive } from "../blocks/primitives"
 import {
   readFieldText,
   readTransitionField,
@@ -179,6 +179,7 @@ export async function translatePrimitiveValue(
         ? translatePlainText(readFieldText(address, value), leafTraversal)
         : value
     case "richText":
+      if (isConsentSentence(definition)) return EMPTY_SENTENCE
       if (
         resolveFieldContract(definition.config).contract === "title" &&
         typeof value === "string" &&

@@ -855,7 +855,7 @@ describe("public localized Page route", () => {
         await renderStagedFallback(locale, renderLocale, [])
         expect(screen.getByText(emptyCopy)).toBeVisible()
       })
-      test(`${locale} over ${renderLocale} uses requested form copy and preserves owner values`, blockProfile(["contact-form"]), async () => {
+      test(`${locale} over ${renderLocale} keeps the form and its owner values in the language of the content`, blockProfile(["contact-form"]), async () => {
         const richText = (text: string) =>
           JSON.stringify({
             type: "doc",
@@ -890,10 +890,10 @@ describe("public localized Page route", () => {
         expect(
           screen.getByRole("button", { name: "Owner send" })
         ).toBeVisible()
-        // Copy the owner left empty follows the requested language, not the
-        // language of the content shown.
+        // The questions are texts of the block, so they stand in the language of
+        // its heading, also where the owner wrote none.
         expect(
-          screen.getByLabelText(new RegExp(`^${getPublicMessages(locale).contactForm.nameLabel} \\(`))
+          screen.getByLabelText(new RegExp(`^${getPublicMessages(renderLocale).contactForm.nameLabel} \\(`))
         ).toBeVisible()
       })
     }

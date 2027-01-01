@@ -135,6 +135,40 @@ test("what a click could select stays selectable: an icon of a list, and a box w
   expect(view.click(view.getByText("Words"))).toMatchObject({ parentLoc: at(6) })
 })
 
+test("each input of a form is a part with its name, and a click does not open or choose it", async () => {
+  const view = show(<div {...mark(2)}>
+    <select {...mark(3)} data-testid="list" defaultValue="b"><option value="a">One</option><option value="b">Two</option></select>
+    <div {...mark(4)} role="radiogroup"><label><input {...mark(5)} type="radio" data-testid="button" /><span {...mark(6)}>Vegan</span></label></div>
+    <input {...mark(7)} type="date" data-testid="day" /><input {...mark(8)} type="checkbox" data-testid="box" />
+    <input {...mark(9)} type="checkbox" data-testid="own-box" style={{ appearance: "none" }} /></div>,
+  [target(2, "div"), target(3, "KitInput"), target(4, "KitInput"), target(5, "KitInput"), target(6, "span"), ...[7, 8, 9].map((line) => target(line, "KitInput"))], [])
+  // A list and a date have words, colours, a border and corners; the browser draws a round button and a tick box itself, unless the block draws it.
+  expect(view.click(view.getByTestId("list"))).toMatchObject({ label: "Input", loc: at(3), ownText: true, native: false })
+  expect(view.click(view.getByTestId("day"))).toMatchObject({ label: "Input", loc: at(7), ownText: true, native: false })
+  expect(view.click(view.getByTestId("button"))).toMatchObject({ label: "Input", loc: at(5), ownText: false, native: true })
+  expect(view.click(view.getByTestId("box"))).toMatchObject({ label: "Input", loc: at(8), ownText: false, native: true })
+  expect(view.click(view.getByTestId("own-box"))).toMatchObject({ label: "Input", loc: at(9), ownText: false, native: false })
+  for (const id of ["button", "box"]) expect(view.getByTestId(id)).not.toBeChecked()
+  expect(["list", "button", "day", "box"].map((id) => fireEvent.mouseDown(view.getByTestId(id)))).toEqual([false, false, false, false])
+  expect((await view.list()).filter(({ label }) => label === "Input").map(({ key }) => key)).toEqual([at(3), at(5), at(7), at(8), at(9)])
+  expect((await view.list("own-cards", "fr")).filter(({ label }) => label === "Champ de saisie")).toHaveLength(5)
+})
+
+test("the group of a choice is a part: a press beside its boxes takes it, also without a colour of its own", async () => {
+  const view = show(<div {...mark(2)}><div {...mark(3)} role="group" data-testid="group"><label {...mark(4)}><input {...mark(5)} type="checkbox" /><span {...mark(6)} data-sim-field="primary.tasksOptionWebsite">Website</span></label></div></div>,
+  [target(2, "div"), target(3, "KitInput"), target(4, "label"), target(5, "KitInput"), target(6, "Text")], ["primary.tasksOptionWebsite"])
+  expect(view.click(view.getByTestId("group"))).toMatchObject({ label: "Container", loc: at(3) })
+  expect(lines(await view.list())).toEqual(["Section", "  Container (Website)", "    Input", "    Tasks Option Website"])
+})
+
+test("a box that the page draws by its words: a press takes the words, and the list names no input that nobody sees", async () => {
+  const view = show(<div {...mark(2)}><label {...mark(3)}><input {...mark(4)} type="checkbox" data-testid="tile" style={{ opacity: 0 }} />
+    <span {...mark(5)} data-sim-field="primary.tasksOptionWebsite">Website</span></label></div>,
+  [target(2, "div"), target(3, "label"), target(4, "KitInput"), target(5, "Text")], ["primary.tasksOptionWebsite"])
+  expect(view.click(view.getByTestId("tile"))).toMatchObject({ path: "primary.tasksOptionWebsite" })
+  expect((await view.list()).filter(({ label }) => label === "Input")).toEqual([])
+})
+
 test("names say what is certain: divider, icon box, group, and a container with its first words", async () => {
   const face = { backgroundColor: "red" }
   const size = (width: number, height: number) => (el: HTMLElement | null) => { if (el) el.getBoundingClientRect = () => new DOMRect(0, 0, width, height) }

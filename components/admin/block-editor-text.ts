@@ -1,7 +1,7 @@
 import { readBlockDefinition } from "@/convex/lib/blocks"
-import { readBlock } from "@/convex/lib/blocks/identity"
+import { isSameBlock, readBlock } from "@/convex/lib/blocks/identity"
 import { type Primitive, type Block } from "@/convex/lib/blocks"
-import { isEditorialTextPrimitive } from "@/convex/lib/blocks/primitives"
+import { EMPTY_SENTENCE, isConsentSentence, isEditorialTextPrimitive } from "@/convex/lib/blocks/primitives"
 import { fieldHasContent } from "./fields/field-utils"
 import { readFieldText } from "@/convex/lib/richtext/transitions"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
@@ -12,7 +12,9 @@ export type BlockTextMode = "copy" | "translate" | "write"
 /**
  * Overlay editor-authored copy from `textSource` while keeping the target
  * Block's identity and structural choices. Existing List rows keep their
- * non-editorial identity; source-only rows are copied whole.
+ * non-editorial identity; source-only rows are copied whole. A consent sentence
+ * stays when AI writes this block, or when the other language has this same
+ * block. Beside the words of another block it would say something else, so it goes.
  */
 export function mergeBlockText(
   target: Block,
@@ -41,7 +43,24 @@ export function mergeBlockText(
       ),
     }) as Block
   }
-  return next
+  return mode === "write" || isSameBlock(readBlock(target), readBlock(textSource)) ? next : withConsents(next)
+}
+
+/** The block with the consent sentences of `own`, or with none. */
+function withConsents(block: Block, own?: Block): Block {
+  const names = Object.entries(readBlockDefinition(readBlock(block).type)?.inputs ?? {}).flatMap(([name, { kind }]) => kind === "consent" ? [`${name}Label`] : [])
+  if (!names.length) return block
+  const has = (own ? readBlock(own).primary : {}) as Record<string, unknown>
+  return Object.assign({}, block, { primary: { ...(readBlock(block).primary as Record<string, unknown>), ...Object.fromEntries(names.map((name) => [name, has[name] ?? EMPTY_SENTENCE])) } })
+}
+
+/** Blocks that come from another language, with the consent sentences that this language has already (`now`), or with none:
+ * a person writes such a sentence in each language. Its place on the page does not tell which block is the same one, so only the identifier counts. */
+export function withOwnConsents(blocks: readonly Block[], now: readonly Block[] = []): Block[] {
+  return blocks.map((block) => {
+    const same = now.filter((one) => isSameBlock(readBlock(one), readBlock(block)))
+    return withConsents(block, same.length === 1 ? same[0] : undefined)
+  })
 }
 
 function mergeTextValue(
@@ -54,7 +73,7 @@ function mergeTextValue(
   switch (def.kind) {
     case "text":
     case "richText":
-      return isEditorialTextPrimitive(def) && typeof source === "string"
+      return isEditorialTextPrimitive(def) && !isConsentSentence(def) && typeof source === "string"
         ? def.kind === "text"
           ? readFieldText(address, source)
           : // The parent draft owns title adoption and its located diagnostics.

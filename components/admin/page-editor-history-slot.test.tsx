@@ -3,13 +3,14 @@ vi.mock("@/components/blocks/block-registry", async (importOriginal) =>
   (await import("@/test-utils/screen-blocks")).withScreenRenderers(await importOriginal()))
 vi.mock("@/lib/blocks/builder", async (importOriginal) =>
   (await import("@/test-utils/screen-blocks")).withScreenMetadata(await importOriginal()))
-import { asFixtureCards, fixtureButtonsType, fixtureCardsType, fixtureAsBlock } from "@/test-utils/fixture-blocks"
+import { asFixtureCards, fixtureButtonsType, fixtureCardsType, fixtureAsBlock, fixtureTicksDef, sentenceOf } from "@/test-utils/fixture-blocks"
 vi.mock("@/convex/lib/blocks", async (importOriginal) => {
-  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const { FIXTURE_BLOCK_DEFS, fixtureTicksDef, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
   const { withScreenBlocks } = await import("@/test-utils/screen-blocks")
-  return withScreenBlocks(withFixtureBlocks(await importOriginal()))
+  return withScreenBlocks(withFixtureBlocks(await importOriginal(), { definitions: { ...FIXTURE_BLOCK_DEFS, [fixtureTicksDef.type]: fixtureTicksDef } }))
 })
 import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+import { EMPTY_SENTENCE } from "@/convex/lib/blocks/primitives"
 const headingDoc = (text: string) => JSON.stringify(buildPMDocForContract(text, { contract: "title" }))
 import { convexTest } from "@/convexTestWithExplicitAdmin"
 import schema from "@/convex/schema"
@@ -3036,6 +3037,26 @@ describe("D2 R4 atomic actual-consumer ingress", () => {
       }
     }
   )
+  test("a translation never brings the sentence of a consent: this language keeps its own one, or has none", blockProfile([]), async () => {
+    const ticks = (id: string, termsLabel: string) => ({ id, type: fixtureTicksDef.type, enabled: true, primary: { newsLabel: "News", termsLabel, sendText: "Send" } }) as unknown as Block
+    const view = render(
+      <PageEditor
+        page={{ ...page(), content: { en: { title: "Page", blocks: [ticks("b--en", sentenceOf("Own sentence"))] } } } as Page}
+        hasStaging={false}
+        stagingUpdatedAt={undefined}
+        requestedLocale="en"
+        publication={publication()}
+        aiTranslationRouteData={{ mechanicalTranslation: {}, brandTranslation: {} } as never}
+      />
+    )
+    let stored: { blocks: Block[] } | undefined
+    await act(async () => {
+      stored = mocks.translation!.storeDraft("en", { title: "Page", slug: "page", slugLinked: true, metaTitle: "", metaDescription: "", localizedFieldValues: {},
+        blocks: [ticks("a", sentenceOf("Sentence of another language")), ticks("b", sentenceOf("Sentence of another language"))] })
+    })
+    expect(stored!.blocks.map(({ primary }) => (primary as unknown as { termsLabel: string }).termsLabel)).toEqual([EMPTY_SENTENCE, sentenceOf("Own sentence")])
+    view.unmount()
+  })
   test.each(["en", "fr"])(
     "translation storage and active apply share the exact once-prepared draft: %s",
     blockProfile([]),

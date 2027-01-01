@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   usePaginatedQuery: vi.fn(),
   sendAgain: vi.fn(), remove: vi.fn(), toast: vi.fn(), refresh: vi.fn(), replace: vi.fn(),
   live: undefined as Record<string, unknown> | undefined,
+  forms: undefined as { form: string; name: string | null; deleted: boolean }[] | undefined,
   owner: { ownerId: "owner" } as { ownerId: string } | null,
   locale: "en" as "en" | "fr",
   detail: null as Record<string, unknown> | null,
@@ -24,7 +25,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("convex/react", () => ({
   usePaginatedQuery: mocks.usePaginatedQuery,
-  useQuery: (ref: unknown, args: unknown) => args === "skip" ? undefined : getFunctionName(ref as Parameters<typeof getFunctionName>[0]) === "cms/owner:getOwnerSession" ? mocks.owner : mocks.live,
+  useQuery: (ref: unknown, args: unknown) => args === "skip" ? undefined : getFunctionName(ref as Parameters<typeof getFunctionName>[0]) === "cms/owner:getOwnerSession" ? mocks.owner
+    : getFunctionName(ref as Parameters<typeof getFunctionName>[0]) === "cms/formSubmissions:listFormsForAdmin" ? mocks.forms : mocks.live,
   useMutation: (ref: Parameters<typeof getFunctionName>[0]) => getFunctionName(ref) === "cms/formSubmissions:remove" ? mocks.remove : mocks.sendAgain,
 
 }))
@@ -53,7 +55,7 @@ vi.mock("@/lib/auth/server", () => ({
 
 const row = (id: string, notifyStatus: string, notifyError?: string, readAt?: number) => ({
   _id: id, createdAt: Date.UTC(2026, 10, 26, 15, 0), readAt, notifyStatus, notifyError,
-  payload: { name: `Visitor ${id}`, email: `${id}@example.test`, message: "Hello, I would like a quote." },
+  form: "contact", formName: null, senderEmail: `${id}@example.test`, start: `Visitor ${id} · Hello, I would like a quote.`,
 })
 
 /** Drops the stacked date and email status copy that the From cell shows below `xl`. */
@@ -63,6 +65,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.owner = { ownerId: "owner" }
   mocks.live = undefined
+  mocks.forms = undefined
   mocks.sendAgain.mockResolvedValue({ status: "queued" })
   mocks.remove.mockResolvedValue(null)
   mocks.usePaginatedQuery.mockReturnValue({
@@ -70,6 +73,61 @@ beforeEach(() => {
     results: [],
     status: "Exhausted",
   })
+})
+
+/** An entry of the form of a pasted section, as the list gets it. */
+const formRow = (id: string, more: object = {}) => ({
+  _id: id, createdAt: Date.UTC(2026, 10, 26, 15, 0), notifyStatus: "sent", form: "form-quote", formName: "Quote",
+  senderEmail: "ada@example.test", sourceLocale: "fr", start: "Ada · I need\na quote", ...more,
+})
+
+test.each([["en", en], ["fr", fr]] as const)("the entries of a pasted form stand between the old messages (%s)", (locale, messages) => {
+  const m = messages.submissionsRoute
+  mocks.usePaginatedQuery.mockReturnValue({
+    loadMore: vi.fn(), status: "Exhausted", results: [formRow("a"), row("b", "sent"), formRow("c", { senderEmail: undefined, notifyStatus: undefined })],
+  })
+  render(<SubmissionsListClient />, { locale })
+  const [first, second, third] = screen.getAllByRole("row").slice(1).map((one) => within(one))
+  expect(first!.getByRole("link", { name: /^Quote\s*ada@example\.test$/ })).toHaveAttribute("href", "/admin/submissions/a")
+  // The start of the answers also stands under the sender, because the Message column hides below `2xl`.
+  expect(first!.getAllByText("Ada · I need a quote")).toHaveLength(2)
+  expect(second!.getByRole("link", { name: new RegExp(`^${m.filter.contactForm}\\s*b@example\\.test$`) })).toBeInTheDocument()
+  expect(second!.getAllByText("Visitor b · Hello, I would like a quote.")).toHaveLength(2)
+  expect(third!.getByText(m.noSender)).toBeInTheDocument()
+  // Stored before these forms sent email: not sent, no fault, and it can be sent now.
+  expect(columnOnly(third!.getAllByText(m.status.failed))).toHaveLength(1)
+  expect(third!.queryByText(m.reason.other)).toBeNull()
+  expect(third!.getByRole("button", { name: m.actions.sendAgain })).toBeEnabled()
+})
+
+test.each([["en", en], ["fr", fr]] as const)("the Inbox asks for one form, one status and one address together (%s)", async (locale, messages) => {
+  const m = messages.submissionsRoute, asked = () => mocks.usePaginatedQuery.mock.lastCall?.[1]
+  mocks.forms = [{ form: "form-gone", name: "Quote", deleted: true }, { form: "form-quote", name: "Quote", deleted: false }, { form: "contact", name: null, deleted: false }]
+  render(<SubmissionsListClient />, { locale })
+  expect(asked()).toEqual({ status: "all" })
+  const filter = screen.getByRole("combobox", { name: m.filter.formLabel })
+  const labels = [...filter.querySelectorAll("option")].map((option) => [option.value, option.textContent])
+  expect(labels[0]).toEqual(["", m.filter.allForms])
+  expect(Object.fromEntries(labels)).toMatchObject({ contact: m.filter.contactForm, "form-quote": "Quote", "form-gone": m.filter.deletedForm.replace("{name}", "Quote") })
+  fireEvent.change(filter, { target: { value: "form-quote" } })
+  fireEvent.change(screen.getByRole("combobox", { name: m.filter.label }), { target: { value: "unread" } })
+  expect(asked()).toEqual({ status: "unread", form: "form-quote" })
+  expect(screen.getByText(m.noMatch)).toBeInTheDocument()
+  fireEvent.change(screen.getByRole("searchbox", { name: m.search.label }), { target: { value: " ADA@example.test " } })
+  await waitFor(() => expect(asked()).toEqual({ status: "unread", form: "form-quote", email: "ADA@example.test" }))
+  expect(screen.getByText(m.search.empty)).toBeInTheDocument()
+})
+
+test("a page without a hit is not an empty Inbox, and a form whose last message is deleted leaves the filter", () => {
+  mocks.forms = [{ form: "form-quote", name: "Quote", deleted: false }]
+  mocks.usePaginatedQuery.mockReturnValue({ loadMore: vi.fn(), status: "CanLoadMore", results: [] })
+  const { rerender } = render(<SubmissionsListClient />)
+  expect(screen.queryByText(en.submissionsRoute.empty)).toBeNull()
+  expect(screen.getByRole("button", { name: en.submissionsRoute.loadMore })).toBeEnabled()
+  fireEvent.change(screen.getByRole("combobox", { name: "Filter by form" }), { target: { value: "form-quote" } })
+  mocks.forms = []
+  rerender(<SubmissionsListClient />)
+  expect(mocks.usePaginatedQuery.mock.lastCall?.[1]).toEqual({ status: "all" })
 })
 
 test("names the status filter and keeps it keyboard-focusable", () => {
@@ -157,7 +215,7 @@ test.each([["en", en], ["fr", fr]] as const)("the %s Inbox keeps Read and Delete
   const m = messages.submissionsRoute
   mocks.usePaginatedQuery.mockReturnValue({
     loadMore: vi.fn(), status: "Exhausted",
-    results: [{ ...row("a", "failed", "email_not_configured"), payload: { name: LONG_SENDER_NAME, email: LONG_EMAIL, message: "Hello." } }],
+    results: [{ ...row("a", "failed", "email_not_configured"), form: "form-long", formName: LONG_SENDER_NAME, senderEmail: LONG_EMAIL }],
   })
   render(<SubmissionsListClient />, { locale })
   const header = (name: string) => screen.getByRole("columnheader", { name })
@@ -256,7 +314,7 @@ test.each([["en", en], ["fr", fr]] as const)("%s confirm locks duplicate deletes
   mocks.usePaginatedQuery.mockReturnValue({ loadMore: vi.fn(), status: "Exhausted", results: [] })
   view.rerender(<SubmissionsListClient />)
   await act(async () => finish(null))
-  await waitFor(() => expect(screen.getByRole("combobox")).toHaveFocus())
+  await waitFor(() => expect(screen.getByRole("combobox", { name: messages.submissionsRoute.filter.label })).toHaveFocus())
   expect(screen.queryByRole("button", { name: messages.submissionsRoute.actions.delete })).toBeNull()
   expect(mocks.toast).toHaveBeenCalledWith(messages.submissionsRoute.actions.deleted)
 })
@@ -313,7 +371,7 @@ test.each([
     ? <NotificationActions submission={{ ...failedRow, _id: "gesture" as Id<"formSubmissions"> }} detail />
     : <SubmissionsListClient />
   const view = render(element())
-  if (consumer === "failed-filter") fireEvent.change(screen.getByRole("combobox"), { target: { value: "failed" } })
+  if (consumer === "failed-filter") fireEvent.change(screen.getByRole("combobox", { name: "Filter by status" }), { target: { value: "failed" } })
   const sendButton = () => screen.getByRole("button", { name: en.submissionsRoute.actions.sendAgain })
   await act(async () => { fireEvent.click(sendButton(), { detail: 1 }) })
   if (consumer === "failed-filter") {
@@ -372,7 +430,7 @@ test("the failed filter keeps a pending click guard when a row remounts before a
   const results = [{ ...row("pending-gesture", "failed"), notifyResendCount: 0 }]
   mocks.usePaginatedQuery.mockReturnValue({ loadMore: vi.fn(), status: "Exhausted", results })
   const view = render(<SubmissionsListClient />)
-  fireEvent.change(screen.getByRole("combobox"), { target: { value: "failed" } })
+  fireEvent.change(screen.getByRole("combobox", { name: "Filter by status" }), { target: { value: "failed" } })
   fireEvent.click(screen.getByRole("button", { name: en.submissionsRoute.actions.sendAgain }), { detail: 1 })
   mocks.usePaginatedQuery.mockReturnValue({ loadMore: vi.fn(), status: "Exhausted", results: [] })
   view.rerender(<SubmissionsListClient />)
@@ -409,7 +467,8 @@ const VIEWER_TIME = {
 } as const
 const detailRow = () => ({
   ...row("a", "sent", undefined, 1), _id: "a" as Id<"formSubmissions">, notifyStatus: "sent" as const,
-  createdAt: receivedAt, notifyAttempts: 1, notifiedAt, sourcePath: "/contact", sourceLocale: "en",
+  createdAt: receivedAt, notifyAttempts: 1, notifiedAt, sourceLocale: "en", page: "/contact",
+  lines: [{ name: "message", label: "Message", kind: "longText", value: "Hello." }],
 })
 
 test.each([["en", en], ["fr", fr]] as const)("%s message page and Inbox list show one time in the viewer's zone", async (locale, messages) => {
@@ -460,12 +519,11 @@ test.each(["en", "fr"] as const)("%s message times hydrate without a server/brow
 
 test.each([["en", en], ["fr", fr]] as const)("%s message page wraps a long sender inside its cell on phones", async (locale, messages) => {
   mocks.locale = locale
-  const name = "Marie-Ève Tremblay-Lavoie de la Compagnie Générale"
   const email = "marie-eve.tremblay-lavoie@services-compagnie-generale.example"
-  mocks.detail = { ...detailRow(), payload: { name, email, message: "Bonjour." } }
+  mocks.detail = { ...detailRow(), senderEmail: email }
   render(await SubmissionDetailPage({ params: Promise.resolve({ id: "a" }) }), { locale })
   const from = screen.getByText(messages.submissionsRoute.detail.from).nextElementSibling!
-  expect(from).toHaveTextContent(`${name} <${email}>`)
+  expect(from).toHaveTextContent(email)
   expect(from).toHaveClass("min-w-0", "[overflow-wrap:anywhere]")
   expect(from.className).not.toMatch(/break-all/)
 })

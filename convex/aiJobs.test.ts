@@ -1139,7 +1139,7 @@ describe("AI1 U1b recovery and counterexamples", () => {
       })
     })
     await finish(t, id)
-    const expected = await translatePageContent(currentContent(pinned), {
+    const expected = await translatePageContent(currentContent(pinned, "en"), {
       translateText: async () => "Traduit",
     })
     const { draft, ...suggestion } = (await job(t, id))!.suggestion!

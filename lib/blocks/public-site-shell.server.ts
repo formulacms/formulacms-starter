@@ -2,6 +2,7 @@ import { cache } from "react"
 import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import { cachedCmsRead, CMS_TAGS } from "@/lib/cms/cache"
+import { readPublicMenu } from "@/lib/cms/public-menu"
 import {
   collectDynamicListSources,
   dynamicListSourceKey,
@@ -36,29 +37,9 @@ export async function loadPublicSiteShell(
   isPagePreview = false
 ): Promise<{ header: PublicHeaderProps; footer: PublicFooterProps }> {
   const [mainMenu, branding, footerMenu, chrome, homes] = await Promise.all([
-    cachedCmsRead(
-      () =>
-        fetchQuery(api.cms.menus.getWithResolvedLinks, {
-          slug: "primary",
-          locale,
-          languageVersion: config.languageVersion,
-        }),
-      ["cms-menu", "primary", locale, String(config.languageVersion)],
-      null,
-      [CMS_TAGS.menus]
-    ),
+    readPublicMenu("primary", locale, config.languageVersion),
     loadPublicBranding(),
-    cachedCmsRead(
-      () =>
-        fetchQuery(api.cms.menus.getWithResolvedLinks, {
-          slug: "footer",
-          locale,
-          languageVersion: config.languageVersion,
-        }),
-      ["cms-menu", "footer", locale, String(config.languageVersion)],
-      null,
-      [CMS_TAGS.menus]
-    ),
+    readPublicMenu("footer", locale, config.languageVersion),
     cachedCmsRead(
       () => fetchQuery(api.cms.settings.getPublicChrome, {}),
       ["cms-chrome"],

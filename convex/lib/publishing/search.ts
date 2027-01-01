@@ -335,7 +335,7 @@ export async function syncPageSearch(
           cardExcerpt:
             (content as { cardExcerpt?: string }).cardExcerpt ??
             (locale === legacyLocale ? workingCopy.cardExcerpt : undefined),
-          blocks: currentBlocks(contentBag.blocks ?? []),
+          blocks: currentBlocks(contentBag.blocks ?? [], locale),
           descriptorShared,
           descriptorLocalized,
         }),

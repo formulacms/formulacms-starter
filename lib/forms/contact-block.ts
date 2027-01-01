@@ -22,3 +22,7 @@ export type ContactBlock = {
 export function needsForms(definition: { requiresModule?: string } | undefined): boolean {
   return definition?.requiresModule === FORM_MODULE
 }
+
+/** A form with the fixed inputs of the Contact Form. A block that names its own `inputs` is none. */
+export const isContactBlock = (definition: { requiresModule?: string; inputs?: unknown } | undefined) =>
+  needsForms(definition) && !definition?.inputs

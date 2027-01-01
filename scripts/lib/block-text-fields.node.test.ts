@@ -7,6 +7,8 @@ import {
   describeTextFields,
   absentSampleTextPaths,
   classifyMissingTextFields,
+  drawnOptionPaths,
+  drawnTextHosts,
   emptySampleTextPaths,
   sampleTextPaths,
 } from "./block-text-fields"
@@ -131,5 +133,26 @@ test("truly absent copy with a valid proof yields one note", () => {
     const absent = check({ rootSelector: "#root", samples: [{ path: "primary.copy", value: "Message sent" }] })
     expect(classifyMissingTextFields("fixture", ["primary.copy"], [], [{ path: "primary.copy", reason: "bound" }], absent))
       .toEqual({ notes: ["fixture primary.copy: bound"], failures: [] })
+  } finally { dom.window.close() }
+})
+
+test("an input shows its words in itself, and an option only as a line of its list", () => {
+  const dom = new JSDOM(`<main id="root">
+    <label data-sim-field="primary.serviceLabel">Service</label><p data-sim-field="primary.blank"> </p>
+    <input data-sim-field="primary.mailPlaceholder" placeholder="you@example.com"><textarea data-sim-field="primary.notePlaceholder" placeholder=" "></textarea>
+    <select name="service" data-sim-field="primary.servicePlaceholder"><option value="">Choose one</option><option value="home">Home</option><option value="office">Shop</option></select>
+    <select name="often" data-sim-field="primary.oftenPlaceholder"><option value="weekly">Weekly</option></select>
+  </main>`, { runScripts: "outside-only" })
+  try {
+    const hosts = dom.window.eval(`(${drawnTextHosts.toString()})`) as typeof drawnTextHosts
+    expect(hosts()).toEqual([
+      { path: "primary.serviceLabel", input: false },
+      { path: "primary.mailPlaceholder", input: true },
+      { path: "primary.servicePlaceholder", input: true },
+    ])
+    const lists = dom.window.eval(`(${drawnOptionPaths.toString()})`) as typeof drawnOptionPaths
+    const line = (name: string, value: string, words: string) => ({ path: `${name}.${value}`, name, value, words })
+    const options = [line("service", "home", "Home"), line("service", "office", "Office"), line("service", "garden", "Garden"), line("often", "weekly", "Weekly"), line("asButtons", "yes", "Yes")]
+    expect(lists({ rootSelector: "#root", options })).toEqual(["service.home", "often.weekly"])
   } finally { dom.window.close() }
 })

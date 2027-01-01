@@ -9,7 +9,8 @@ import { beforeAll, beforeEach, expect, test, vi } from "vitest"
 import type { Id } from "@/convex/_generated/dataModel"
 import type { AdminPageHistoryHostProps } from "./contributions/history"
 import type { Page } from "./page-editor/lib/types"
-import type { Block } from "@/convex/lib/blocks"
+import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
+import { currentBlock } from "@/convex/lib/blocks/keptFields"
 import type { BlocksPanel } from "./page-editor/components/blocks-panel"
 
 const mocks = vi.hoisted(() => ({
@@ -515,7 +516,7 @@ async function setupBoundary(locale: "en" | "fr") {
       },
 
     },
-  ] as Block[]
+  ].map(block => currentBlock(block as Block, readBlockDefinition, locale)) as Block[]
   const fixture = page()
   fixture.pageType = "page"
   fixture.content = {

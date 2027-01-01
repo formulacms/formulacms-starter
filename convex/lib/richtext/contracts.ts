@@ -21,6 +21,8 @@ export type RichTextContractConfig = {
   heading?: { role: HeadingRole; parent?: string; level?: HeadingLevel }
   /** The page form shows a small editor for this short text. FormulaCMS writes it in new blocks. */
   smallEditor?: true
+  /** The sentence that a visitor agrees to in a form. Only a person writes it: AI never writes or translates it, and no language takes it from another. */
+  consent?: true
 }
 
 export interface ResolvedFieldContract {

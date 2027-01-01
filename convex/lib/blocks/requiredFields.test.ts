@@ -41,6 +41,9 @@ import {
   isRequiredField,
 } from "./requiredFields"
 
+import { EMPTY_SENTENCE } from "./primitives"
+import { fixtureTicksDef, sentenceOf } from "@/test-utils/fixture-blocks"
+
 const modules = import.meta.glob("../../**/*.ts")
 const owner = { subject: "p1-owner", tokenIdentifier: "p1-owner" }
 const block = (
@@ -422,7 +425,7 @@ const primitiveCases = [
 
 describe("all exported primitive kinds have an explicit emptiness decision", () => {
   test("factory inventory includes every leaf and both containers", () => {
-    const helpers = ["isUploadedIconValue", "isPrimitiveValueEmpty", "isPlaceholderImage", "isIconPlaceholder", "isEditorialTextPrimitive", "isTranslatableTextPrimitive", "hasUnsafeUrlCharacters", "isHttpSchemeWithoutSlashes", "safeMailtoHref", "safeTelHref", "isContactHref", "anchorHref", "isSiteRelativeAddress", "safeExternalHref", "safeMediaHref"]
+    const helpers = ["isUploadedIconValue", "isConsentSentence", "isPrimitiveValueEmpty", "isPlaceholderImage", "isIconPlaceholder", "isEditorialTextPrimitive", "isTranslatableTextPrimitive", "hasUnsafeUrlCharacters", "isHttpSchemeWithoutSlashes", "safeMailtoHref", "safeTelHref", "isContactHref", "anchorHref", "isSiteRelativeAddress", "safeExternalHref", "safeMediaHref"]
     const factories = Object.entries(primitives).filter(([name, value]) => typeof value === "function" && !helpers.includes(name)).map(([name]) => name).sort()
     expect(factories).toEqual([...primitiveCases.map((row) => row.name), "group", "list"].sort())
   })
@@ -774,7 +777,7 @@ test("2026-11-28: partial Save retains shape validation; incomplete content and 
   await f.t.run(async ctx => {
     const draft = (await ctx.db.query("pageLocaleDrafts").withIndex("by_pageId_and_locale", q => q.eq("pageId", f.pageId).eq("locale", "en")).unique())!
     if (!("blocks" in draft.content)) throw new Error("fixture")
-    const blocks = currentBlocks(draft.content.blocks!)
+    const blocks = currentBlocks(draft.content.blocks!, "en")
     const b = blocks[0]!
     if (b.type !== "hero") throw new Error("fixture")
     b.items[0]!.label = ""
@@ -953,4 +956,14 @@ describe("review1 completeness regressions", () => {
       }
     } finally { read.mockRestore() }
   })
+})
+
+test("a consent without its sentence stops the publication of that language at its field, and AI is never asked for the sentence", () => {
+  const words = Object.fromEntries(Object.keys(fixtureTicksDef.primary.config.fields).map((name) => [name, "Words"]))
+  const gaps = (sentence: string) => blockFieldGaps(fixtureTicksDef, block({ ...words, termsLabel: sentence }))
+  expect(gaps(sentenceOf("I agree to the ", "terms"))).toEqual([])
+  expect(codes(gaps(EMPTY_SENTENCE))).toEqual([{ code: "required_empty", path: "primary.termsLabel", kind: "richText" }])
+  const shape = blockOutputShape(fixtureTicksDef)
+  expect(shape.find(({ path }) => path === "primary.termsLabel")).toMatchObject({ required: true, writable: false })
+  expect(shape.find(({ path }) => path === "primary.newsLabel")).toMatchObject({ writable: true })
 })

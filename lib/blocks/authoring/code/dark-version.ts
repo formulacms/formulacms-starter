@@ -14,6 +14,8 @@ import { codeFaults, repairFault, type RepairFault } from "./repair"
 /** One tag of the block. A link and the button that stands in for it have one number. */
 export type Tag = {
   n: number; name: string; field?: string; tokens: string[]; children: Tag[]; parent?: Tag
+  /** One button of a choice, or the box round all of them: no words of its own. */
+  isPart?: boolean
   nameEnd: number
   /** Where the text of its className starts and ends. */
   classStart?: number; classEnd?: number
@@ -36,7 +38,9 @@ export function readTags(body: string): Tag[] {
     let around = parent
     if (tag) {
       const [, plain, inList] = /\bfieldPath=(?:"([^"]*)"|\{`([^`]*)`\})/.exec(tag.getText(file)) ?? []
-      around = { n: ++n, name: tag.tagName.getText(file), field: plain ?? inList, tokens: [], children: [], parent, nameEnd: tag.tagName.end }
+      // What a visitor types is no field. The label says which input it is.
+      const input = tag.tagName.getText(file) === "KitInput" ? /\bname="([^"]*)"/.exec(tag.getText(file))?.[1] : undefined, isPart = !!input && (ts.isJsxElement(node) || /\boption=/.test(tag.getText(file)))
+      around = { n: ++n, name: tag.tagName.getText(file), field: input ? `primary.${input}Label` : plain ?? inList, tokens: [], children: [], parent, ...(isPart && { isPart }), nameEnd: tag.tagName.end }
       for (const { name, initializer } of tag.attributes.properties.filter(ts.isJsxAttribute)) {
         if (name.getText(file) !== "className" || !initializer) continue
         if (!ts.isStringLiteral(initializer)) { around.classCode = [initializer.getStart(file) + 1, initializer.end - 1]; continue }
@@ -303,7 +307,7 @@ const isKnown = (...spans: Span[]) => spans.every(([dark, light]) => dark.every(
 /** The contrast when it is known. "Create a dark version" says nothing about the others. */
 const ratio = (seen: Seen) => isKnown(seen.text, seen.back) ? contrastOf(seen).low : undefined
 export const enough = (leaf: Tag, { large }: Seen) => leaf.name === "KitIcon" || large ? 3 : MINIMUM_CONTRAST
-export const isLeaf = ({ name }: Tag) => /^(?:Text|RichText|KitIcon)$/.test(name)
+export const isLeaf = ({ name, isPart }: Tag) => !isPart && /^(?:Text|RichText|KitIcon|KitInput)$/.test(name)
 export const written = (rgb: Rgb) => `#${rgb.map(value => Math.round(value).toString(16).padStart(2, "0")).join("")}`
 const from = (tag?: Tag) => tag ? `from tag ${tag.n}` : "of the site"
 

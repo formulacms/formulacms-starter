@@ -106,6 +106,8 @@ export type TargetInfo = {
   role?: string | null
   /** The element carries words of its own, so a font size on it shows. */
   ownText?: boolean
+  /** The browser draws this part itself: only its margin and its size change how it looks. */
+  native?: boolean
   /** The row of this part in the list. */
   key?: string
   /** The first words in a container, after its name. */

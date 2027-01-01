@@ -6,7 +6,7 @@ import { blockFieldGaps, fieldPath, isWarningGap } from "./requiredFields"
 
 /** Publish admission; incomplete drafts remain saveable under the 2026-11-28 rule. */
 export function assertRequiredBlockContent(locale: string, content: Record<string, unknown>, code: "PAGE_PUBLISH_BLOCKED" | "MENU_BLOCK_INCOMPLETE" = "PAGE_PUBLISH_BLOCKED"): void {
-  const blocks = Array.isArray(content.blocks) ? currentBlocks(content.blocks) as BlockStructure[] : []
+  const blocks = Array.isArray(content.blocks) ? currentBlocks(content.blocks, locale) as BlockStructure[] : []
   const blockers = blocks.flatMap((block) => {
     const def = readBlockDefinition(block.type)
     if (!def) throw new ConvexError("UNKNOWN_BLOCK_TYPE")

@@ -3,10 +3,12 @@
 import { useRef, useState } from "react"
 import Link from "next/link"
 import { useTranslations } from "next-intl"
-import { usePaginatedQuery } from "convex/react"
+import { usePaginatedQuery, useQuery } from "convex/react"
+import { Search } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { api } from "@/convex/_generated/api"
+import { useDebouncedValue } from "@/lib/use-debounced-value"
 import { LocalDateTime, NotificationActions, type SendAgainGuard } from "./notification-actions"
 import { notificationStatusKey, notSentReasonKey } from "@/lib/forms/not-sent-reason"
 
@@ -27,11 +29,22 @@ function preview(message: string): string {
 export function SubmissionsListClient() {
   const t = useTranslations("submissionsRoute")
   const [status, setStatus] = useState<StatusFilter>("all")
+  const [chosenForm, setChosenForm] = useState("")
+  const [search, setSearch] = useState("")
+  const email = useDebouncedValue(search.trim(), 250)
+  const forms = useQuery(api.cms.formSubmissions.listFormsForAdmin)
+    ?.map(({ form, name, deleted }) => {
+      const label = name ?? t("filter.contactForm")
+      return { form, label: deleted ? t("filter.deletedForm", { name: label }) : label }
+    })
+    .sort((a, b) => a.label.localeCompare(b.label))
+  // The last message of the chosen form can be deleted here or in another window.
+  const form = !forms || forms.some((one) => one.form === chosenForm) ? chosenForm : ""
   const [resendGuards, setResendGuards] = useState<Record<string, SendAgainGuard | null>>({})
   const filterRef = useRef<HTMLSelectElement>(null)
   const paginated = usePaginatedQuery(
     api.cms.formSubmissions.listForAdminPaginated,
-    { status },
+    { status, ...(form ? { form } : {}), ...(email ? { email } : {}) },
     { initialNumItems: 25 }
   )
 
@@ -42,7 +55,27 @@ export function SubmissionsListClient() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[180px] flex-1">
+          <Search aria-hidden={true} className="absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("search.placeholder")}
+            aria-label={t("search.label")}
+            className="w-full rounded-md border bg-background py-1.5 pr-3 pl-8 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
+          />
+        </div>
+        <select
+          value={form}
+          aria-label={t("filter.formLabel")}
+          onChange={(e) => setChosenForm(e.target.value)}
+          className="max-w-full rounded-md border bg-background px-2.5 py-1.5 text-sm focus:ring-1 focus:ring-ring focus:outline-none"
+        >
+          <option value="">{t("filter.allForms")}</option>
+          {forms?.map((one) => <option key={one.form} value={one.form}>{one.label}</option>)}
+        </select>
         <select
           ref={filterRef}
           value={status}
@@ -62,9 +95,9 @@ export function SubmissionsListClient() {
         <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
           {t("loading")}
         </div>
-      ) : submissions.length === 0 ? (
+      ) : submissions.length === 0 && !canLoadMore && !isLoadingMore ? (
         <div className="rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground">
-          {t("empty")}
+          {t(email ? "search.empty" : form ? "noMatch" : "empty")}
         </div>
       ) : (
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Named scroll region needs keyboard focus for horizontal scrolling.
@@ -83,6 +116,7 @@ export function SubmissionsListClient() {
             </thead>
             <tbody>
               {submissions.map((s) => {
+                const sent = { from: s.formName ?? t("filter.contactForm"), email: s.senderEmail ?? t("noSender"), text: preview(s.start) }
                 const unread = s.readAt === undefined
                 const date = (
                   <Link href={`/admin/submissions/${s._id}`} className="hover:underline">
@@ -110,19 +144,20 @@ export function SubmissionsListClient() {
                         href={`/admin/submissions/${s._id}`}
                         className="hover:underline"
                       >
-                        <span className="block min-w-0 [overflow-wrap:anywhere]">{s.payload.name}</span>
+                        <span className="block min-w-0 [overflow-wrap:anywhere]">{sent.from}</span>
                         <span className="block text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                          {s.payload.email}
+                          {sent.email}
                         </span>
                       </Link>
                       {/* Below `xl` the Date and Email columns hide; their facts stay here. */}
+                      <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere] 2xl:hidden">{sent.text}</p>
                       <div className="mt-1 space-y-1 xl:hidden">
                         <span className="block text-xs text-muted-foreground">{date}</span>
                         {notifyStatus}
                       </div>
                     </td>
                     <td className="hidden px-3 py-2 align-top text-sm text-muted-foreground 2xl:table-cell">
-                      {preview(s.payload.message)}
+                      {sent.text}
                     </td>
                     <td className="hidden px-3 py-2 align-top xl:table-cell">
                       {notifyStatus}

@@ -170,6 +170,7 @@ export function BlocksPanel({
               blocks={blocks}
               onChange={onBlocksChange}
               currentLocale={currentLocale}
+              defaultLocale={defaultLocale}
               sourceBlocks={sourceBlocks}
               translate={fieldTranslate}
               generate={fieldGenerate}

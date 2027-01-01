@@ -4,6 +4,7 @@ import { createContext, use, useId, useState } from "react"
 import { EyeOff, GripVertical } from "lucide-react"
 import { useTranslations } from "next-intl"
 import type { MenuFieldError, TargetIntent } from "@/lib/admin/menu/validation"
+import type { BlockFieldFocusTarget } from "@/components/admin/visual-editing-types"
 import { useDragReorder } from "@/lib/use-drag-reorder"
 import {
   Tooltip,
@@ -16,6 +17,8 @@ export const MenuValidationContext = createContext({
   errors: [] as MenuFieldError[],
   intents: {} as Record<string, TargetIntent>,
   siteUrl: undefined as string | undefined,
+  /** The required field of a block that the last Save found empty. */
+  emptyField: null as (BlockFieldFocusTarget & { itemId: string }) | null,
   setIntent: (() => {}) as (key: string, intent: TargetIntent) => void,
 })
 
@@ -24,7 +27,7 @@ export function useMenuValidation() {
 }
 
 export function useErrorExpansion(
-  matches: (error: MenuFieldError) => boolean,
+  matches: (error: Pick<MenuFieldError, "itemId" | "sectionId">) => boolean,
   initial = false
 ) {
   const validation = useMenuValidation()
@@ -32,7 +35,7 @@ export function useErrorExpansion(
   const [seen, setSeen] = useState(validation.attempt)
   if (seen !== validation.attempt) {
     setSeen(validation.attempt)
-    if (validation.errors.some(matches)) setExpanded(true)
+    if (validation.errors.some(matches) || (validation.emptyField && matches(validation.emptyField))) setExpanded(true)
   }
   return [expanded, setExpanded] as const
 }

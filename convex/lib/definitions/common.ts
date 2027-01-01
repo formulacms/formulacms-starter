@@ -20,6 +20,7 @@ export type DefinitionRule =
   | "block-labels"
   | "field-labels"
   | "markdown-import"
+  | "form-inputs"
   | "coverage-path"
   | "shown-with"
   | "localized-sample"

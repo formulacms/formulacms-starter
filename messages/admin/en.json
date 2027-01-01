@@ -3962,6 +3962,7 @@
         "siteHeaderOrFooter": "This is a site header or footer, not a block. Paste or describe one page section.",
         "onlyTable": "Tables can't be copied yet.",
         "mostlyForm": "Forms can't be copied yet.",
+        "formWithoutButton": "Visitors can't send this form because it has no button. Add a button that sends it inside the form, then paste again.",
         "severalBlocks": "Please paste one block at a time.",
         "noLook": "The look of this section is not in the paste. Paste its CSS too, inside a style tag.",
         "noTailwind": "This section can't be copied. Use Snapshot instead.",
@@ -3971,6 +3972,16 @@
         "notCopied": {
           "title": "Not copied",
           "form": "Form",
+          "input": "Input",
+          "input-rule": "Rule of an input",
+          "input-required": "Optional email address",
+          "input-emails": "Email address for the reply",
+          "input-no-email": "No email address in the form: replies and the search by email will not work",
+          "input-unreachable": "Input that no visitor can reach",
+          "input-consent": "Consent",
+          "input-link": "Link in a consent that has no address yet",
+          "input-tick": "Tick box",
+          "input-apart": "Tick boxes that each have a rule of their own",
           "table": "Table",
           "video": "Video",
           "audio": "Audio",
@@ -3996,6 +4007,15 @@
           "title-format": "Line break or style in a title",
           "text-format": "Style of some words",
           "named": {
+            "input": "Input “{value}”",
+            "input-rule": "Rule of an input “{value}”",
+            "input-required": "Optional email address “{value}”: visitors must now fill it in, because the reply goes there",
+            "input-emails": "Which email address gets the reply: “{value}”",
+            "input-unreachable": "Input “{value}”, which no visitor can reach",
+            "input-consent": "“{value}” is a consent: AI never translates this sentence, so write it yourself in each other language",
+            "input-link": "The link “{value}” in the consent has no address yet: give it one in the page editor",
+            "input-apart": "“{value}”: each box that must be ticked, or that is a consent, is now an input of its own",
+            "input-tick": "“{value}” is an ordinary tick box, not a consent: AI may translate its words",
             "colour": "Colour “{value}”",
             "font": "Font “{value}”",
             "style": "Style “{value}”",
@@ -4316,6 +4336,7 @@
     "title": "Inbox",
     "offNotice": "The Inbox module is off.",
     "empty": "No messages yet.",
+    "noMatch": "No messages match these filters.",
     "loading": "Loading…",
     "loadMore": "Load more",
     "loadFailed": "The Inbox couldn’t load",
@@ -4324,7 +4345,16 @@
       "label": "Filter by status",
       "all": "All statuses",
       "unread": "Unread",
-      "failed": "Not sent or uncertain"
+      "failed": "Not sent or uncertain",
+      "formLabel": "Filter by form",
+      "allForms": "All forms",
+      "contactForm": "Contact Form",
+      "deletedForm": "{name} (deleted)"
+    },
+    "search": {
+      "label": "Search by email address",
+      "placeholder": "Whole email address…",
+      "empty": "No message from this address. Type the whole email address."
     },
     "columns": {
       "date": "Date",
@@ -4345,8 +4375,9 @@
     "markRead": "Mark read",
     "markUnread": "Mark unread",
     "reply": "Reply in your email app",
+    "noReply": "You can’t reply from here, because this message has no sender address.",
+    "noSender": "No sender address",
     "detail": {
-      "title": "Message from {name}",
       "from": "From",
       "received": "Received",
       "status": "Email",
@@ -4357,7 +4388,14 @@
       "userAgent": "Browser",
       "ipHash": "Visitor IP (hashed)",
       "unknown": "Unknown",
-      "message": "Message"
+      "formTitle": "Message from the form {form}",
+      "answers": "Answers",
+      "noAnswer": "No answer",
+      "yes": "Yes",
+      "no": "No",
+      "agreed": "Agreed",
+      "notAgreed": "Not agreed",
+      "pageDeleted": "Deleted page"
     },
     "reason": {
       "emailNotConfigured": "Set up email in Settings › Email.",

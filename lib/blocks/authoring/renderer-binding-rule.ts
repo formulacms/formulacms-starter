@@ -1,7 +1,9 @@
 import { posix } from "node:path"
 import ts from "typescript"
-import { CONTACT_TEXT_PATHS, needsForms } from "@/lib/forms/contact-block"
+import { CONTACT_TEXT_PATHS, isContactBlock } from "@/lib/forms/contact-block"
+import { isTick, optionsOf, optionText } from "@/convex/lib/blocks/formInputs"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
+import { isSentByEnter } from "@/convex/lib/blocks/formInputs"
 import { isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
 import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { drawingAttribute, shapes } from "./code/drawing"
@@ -142,8 +144,14 @@ function analyzeRendererBindings(
   const bound = new Set<string>()
   // List patterns a real Buttons host renders.
   const buttonHosts = new Set<string>()
+  const forms: ts.Node[] = []
+  const drawnInputs = new Map<string, ts.Node>()
+  const drawnTexts = new Map<string, ts.Node>()
+  /** The buttons of each choice, by the option of each one. */
+  const drawnOptions = new Map<string, Map<string, ts.Node>>()
+  const sendButtons: ts.Node[] = []
   const descriptorName = `${toCamel(type)}Def`
-  const formBlock = needsForms(descriptor)
+  const formBlock = isContactBlock(descriptor)
   const visit = (node: ts.Node, cb: (node: ts.Node) => void) => {
     cb(node)
     ts.forEachChild(node, (child) => visit(child, cb))
@@ -289,9 +297,9 @@ function analyzeRendererBindings(
       importedNames.add(bindings.name.text)
     }
     // What the renderer of a site may import, it may also draw: its own parts and packages.
-    if (sourceTarget?.startsWith("site/") && isAllowedSiteImport(sourceTarget, from)) {
+    if (from === "@/lib/site/parts.generated" || (sourceTarget?.startsWith("site/") && isAllowedSiteImport(sourceTarget, from))) {
       const names = [node.importClause?.name, ...(bindings ? ts.isNamedImports(bindings) ? bindings.elements.map((entry) => entry.name) : [bindings.name] : [])]
-      const place = from.startsWith(".") ? posix.join(posix.dirname(sourceTarget), from) : from.startsWith("@/") ? from.slice(2) : ""
+      const place = from.startsWith(".") ? posix.join(posix.dirname(sourceTarget!), from) : from.startsWith("@/") ? from.slice(2) : ""
       const isButton = (name: ts.Identifier) => SITE_BUTTONS.includes(place) && ts.isImportSpecifier(name.parent) &&
         (name.parent.propertyName ?? name).text === "Button"
       for (const name of names)
@@ -1148,7 +1156,7 @@ function analyzeRendererBindings(
   // react/jsx-props-no-spreading (explicitSpread=enforce) and no-children-prop;
   // importing ESLint's whole execution pipeline into persistence is unnecessary.
   const structural =
-    /^(?:key|id|className|role|tabIndex|hidden|dir|lang|href|download|target|rel|aria-[\w-]+|data-[\w-]+)$/
+    /^(?:key|id|htmlFor|className|role|tabIndex|hidden|dir|lang|href|download|target|rel|aria-[\w-]+|data-[\w-]+)$/
   const props: Record<string, readonly string[]> = {
     Text: ["fields", "fieldPath", "ctx", "as"],
     RichText: ["fields", "fieldPath", "ctx", "as", "host"],
@@ -1170,6 +1178,8 @@ function analyzeRendererBindings(
     ],
     KitIcon: ["fields", "fieldPath", "ctx", "place", "placeholderClassName", "ratio"],
     Buttons: ["fields", "fieldPath", "ctx", "onBrand", "buttonClassName"],
+    KitForm: ["fields", "ctx", "sentPath", "aria-label", "aria-labelledby"],
+    KitInput: ["fields", "ctx", "name", "option", "rows"],
     Accordion: ["rows", "label"],
     Link: [],
     Decoration: [],
@@ -1536,6 +1546,42 @@ function analyzeRendererBindings(
     if (!ts.isJsxSelfClosingElement(node) && !ts.isJsxOpeningElement(node))
       return
     const helper = kitName(node.tagName)
+    if (descriptor.inputs && /^(?:input|textarea|select|form)$/.test(node.tagName.getText(file)))
+      fail(`<${node.tagName.getText(file)}> is not one of the inputs of this block. To fix: ${node.tagName.getText(file) === "form" ? "draw the form with <KitForm fields={fields} ctx={ctx}>" : "name it in inputs and draw it with <KitInput fields={fields} ctx={ctx} name=\"…\" />"}`)
+    if (descriptor.inputs) {
+      // A button without a type sends too, also the one of the site.
+      const type = attribute(node, "type")?.initializer
+      if (type && ts.isStringLiteral(type) ? type.text === "submit" : /^button$/i.test(node.tagName.getText(file))) sendButtons.push(node)
+    }
+    if (helper === "KitForm" || helper === "KitInput") {
+      if (origin(attrExpression(attribute(node, "fields"))) !== "@fields")
+        fail(`${helper}: wrong binding source; fields must originate in bindBlockFields(${descriptorName}, block)`)
+      if (origin(attrExpression(attribute(node, "ctx"))) !== "@context")
+        fail(`${helper}: ctx must carry the renderer context; write ctx={ctx}`)
+      if (helper === "KitForm") { forms.push(node.parent); const sent = stringProp(node, "sentPath"); if (sent) bound.add(sent); return }
+      const given = attribute(node, "name")?.initializer, name = given && ts.isStringLiteral(given) ? given.text : undefined
+      if (name === undefined) { fail("KitInput needs the name of one input as a plain text, such as name=\"email\""); return }
+      if (!Object.hasOwn(descriptor.inputs ?? {}, name))
+        fail(`the input "${name}" is drawn, but inputs in descriptor.ts does not name it. To fix: add it there, or remove the drawing`)
+      const input = descriptor.inputs?.[name], options = optionsOf(input)
+      const part = attribute(node, "option"), option = part?.initializer && ts.isStringLiteral(part.initializer) ? part.initializer.text : undefined
+      if (part) {
+        const own = drawnOptions.get(name) ?? new Map<string, ts.Node>()
+        if (option === undefined) fail("the option of KitInput is a plain text, such as option=\"yes\"")
+        else if (input && !options.includes(option))
+          fail(`the option "${option}" of the input "${name}" is drawn, but inputs in descriptor.ts does not name it. To fix: add it to its options there, or remove the drawing`)
+        else if (own.has(option)) fail(`the option "${option}" of the input "${name}" is drawn more than once; a choice has each option once`)
+        else own.set(option, node)
+        drawnOptions.set(name, own)
+        return
+      }
+      if (drawnInputs.has(name)) fail(`the input "${name}" is drawn more than once; a form has each input once`)
+      drawnInputs.set(name, node)
+      // A list draws its first line and the words of its options itself. Round buttons, each option stands with its own words.
+      if (ts.isJsxSelfClosingElement(node)) [`${name}Placeholder`, ...(input?.kind === "choice" ? options : []).map((option) => optionText(name, option))].forEach((text) => bound.add(`primary.${text}`))
+      else if (input && !options.length) fail(`the input "${name}" holds other parts, and only the buttons or the boxes of a choice stand in one. To fix: write <KitInput fields={fields} ctx={ctx} name="${name}" />`)
+      return
+    }
     if (!helper || !KIT.has(helper)) {
       const parent = node.parent.parent
       const link = ts.isJsxOpeningElement(node) && node.tagName.getText(file) === "a" &&
@@ -1599,11 +1645,50 @@ function analyzeRendererBindings(
     }
     // Normalized: a row label written with a fixed index counts as a copy too.
     if (helper === "Text") recordHost(pattern, node)
+    drawnTexts.set(pattern, node)
     if (helper === "Buttons") {
       bound.add(`${pattern}[].label`)
       buttonHosts.add(pattern)
     } else bound.add(pattern)
   })
+  for (const name of Object.keys(descriptor.inputs ?? {})) {
+    const drawn = drawnInputs.get(name)
+    const round = descriptor.inputs![name]!.kind === "multipleChoice" ? `>, round one <KitInput … option="…" /> for each option` : " />"
+    if (!drawn) fail(`the input "${name}" is in inputs, but the block does not draw it. To fix: draw it with <KitInput fields={fields} ctx={ctx} name="${name}"${round}, or remove it from inputs`)
+    else if (!forms.some((form) => isAncestor(form, drawn))) fail(`the input "${name}" stands outside the form. To fix: put it inside <KitForm fields={fields} ctx={ctx}>`)
+    const input = descriptor.inputs![name]!, buttons = drawnOptions.get(name), isList = !!drawn && ts.isJsxSelfClosingElement(drawn)
+    if (!drawn || !optionsOf(input).length || (isList && !buttons && input.kind === "choice")) continue
+    if (isList) { fail(input.kind === "choice" ? `the choice "${name}" is drawn as a list and as buttons. To fix: remove one of the two` : `the multiple choice "${name}" is drawn without its boxes. To fix: write <KitInput fields={fields} ctx={ctx} name="${name}"> round one <KitInput … option="…" /> for each option`); continue }
+    for (const option of optionsOf(input)) {
+      const button = buttons?.get(option)
+      if (!button) fail(`the option "${option}" of the input "${name}" is in inputs, but the block does not draw it. To fix: draw <KitInput fields={fields} ctx={ctx} name="${name}" option="${option}" /> with its words, or remove it from options`)
+      else if (!isAncestor(drawn.parent, button)) fail(`the option "${option}" stands outside "${name}". To fix: put it inside <KitInput fields={fields} ctx={ctx} name="${name}">`)
+    }
+  }
+  // A visitor ticks the words beside a box, and the block stores the option of the box. Their `name`, `option` and `htmlFor` may say anything, so only the place counts.
+  const ticks = Object.entries(descriptor.inputs ?? {}).flatMap(([name, input]) => isTick(input.kind) ? [{ name, option: "", words: `${name}Label`, drawn: drawnInputs.get(name) }]
+    : optionsOf(input).map((option) => ({ name, option, words: optionText(name, option), drawn: drawnOptions.get(name)?.get(option) }))).flatMap(({ drawn, ...one }) => { const said = drawnTexts.get(`primary.${one.words}`); return drawn && said ? [{ ...one, drawn, said }] : [] })
+  const called = ({ name, option }: { name: string; option: string }) => option ? `the option "${option}" of the input "${name}"` : `the tick box "${name}"`
+  const pairs = ticks.map((one) => {
+    // The tag round this box and no other one.
+    let near: ts.Node = one.drawn
+    while (near.parent && !ticks.some((other) => other !== one && isAncestor(near.parent, other.drawn))) near = near.parent
+    return { one, beside: isAncestor(near, one.said) ? one : ticks.find(({ said }) => isAncestor(near, said)) }
+  })
+  // Where the boxes and their words stand side by side in one tag, both have the same order.
+  const loose = pairs.filter(({ beside }) => !beside).map(({ one }) => one), inOrder = (of: "drawn" | "said") => loose.toSorted((a, b) => a[of].pos - b[of].pos), texts = inOrder("said")
+  for (const { one, beside } of [...pairs, ...inOrder("drawn").map((one, at) => ({ one, beside: texts[at] }))])
+    if (beside && beside !== one) fail(`${called(one)} stands beside the words of ${called(beside)}, so a visitor would choose the wrong one. To fix: put the words primary.${one.words} beside it`)
+  // A press on a label reaches the input that it names, wherever that one stands.
+  for (const one of ticks) {
+    let label: ts.Node | undefined = one.said
+    while (label && !(ts.isJsxElement(label) && label.openingElement.tagName.getText(file) === "label")) label = label.parent
+    const id = label && ts.isJsxElement(label) ? attribute(label.openingElement, "htmlFor")?.initializer?.getText(file) : undefined
+    if (id && !id.endsWith(`}-${one.name}${one.option && `-option-${one.option}`}\`}`)) fail(`the label of ${called(one)} names another input, so a press on its words would choose that one. To fix: write htmlFor={\`\${block.id}-${one.name}${one.option && `-option-${one.option}`}\`}`)
+  }
+  if (forms.length > 1) fail("a block has one form; this one draws more than one <KitForm>")
+  if (forms.length === 1 && !isSentByEnter(descriptor.inputs ?? {}) && !sendButtons.some((button) => isAncestor(forms[0]!, button)))
+    fail("nobody can send this form, because it has no button. To fix: draw <button type=\"submit\"> inside <KitForm>")
   // A Buttons row pairs its own link and label; the Buttons kit binds both.
   const buttonControl = (path: string) => {
     const row = path.lastIndexOf("[]")
@@ -1691,7 +1776,9 @@ function analyzeRendererBindings(
       fail(`${field.path}: missing kit binding (${field.kind})`)
     if (
       factory &&
-      (field.status === "unsupported" || field.status === "legacy")
+      (field.status === "unsupported" || field.status === "legacy") &&
+      // Only a visitor who sent the form sees it (`sentPath`).
+      !bound.has(field.path)
     )
       fail(`${field.path}: unsupported visible ${field.kind}; ${field.reason}`)
   }

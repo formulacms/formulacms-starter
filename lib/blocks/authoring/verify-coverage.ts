@@ -10,6 +10,7 @@ import {
   type BlockRendererRegistry,
 } from "@/components/blocks/block-list"
 import { blockDefs, type Block } from "@/convex/lib/blocks"
+import { optionText } from "@/convex/lib/blocks/formInputs"
 import { isOptionalField } from "@/convex/lib/blocks/requiredFields"
 import { walkDef, walkValue } from "@/convex/lib/blocks/walk"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
@@ -22,7 +23,7 @@ import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
 import { resolvePageOutline } from "@/lib/blocks/page-outline"
 import { CONTACT_EDITABLE_DEFAULTS } from "@/lib/forms/contact"
 import { contactFormPresentation } from "@/lib/forms/contact-presentation"
-import { CONTACT_AFTER_SEND, CONTACT_TEXT_PATHS, needsForms, type ContactBlock } from "@/lib/forms/contact-block"
+import { CONTACT_AFTER_SEND, CONTACT_TEXT_PATHS, isContactBlock, type ContactBlock } from "@/lib/forms/contact-block"
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import type { CoverageOutcome } from "./coverage-report"
@@ -87,16 +88,27 @@ export type CoverageDefect = { path: string; kind?: string; problem: string }
 
 /** Binding defects, kept apart from a render that could not complete: a
  * thrown render proves nothing about the bindings it did not reach. */
+/** The texts of the options whose choice is drawn as a list, and whether the list has a line with their words. An option without words has no line. */
+function optionsInLists(html: string, { inputs = {} }: Pick<CoverageDescriptor, "inputs">, block: unknown): Map<string, boolean> {
+  return new Map(Object.entries(inputs).flatMap(([name, input]) => {
+    const lines = input.kind === "choice" && new RegExp(`<select\\b[^>]*\\sname="${name}"[^>]*>(.*?)</select>`, "s").exec(html)?.[1]
+    return input.kind !== "choice" || typeof lines !== "string" ? [] : input.options.map((option) => {
+      const path = `primary.${optionText(name, option)}`, words = String(coverageValueAt(block, path) ?? "")
+      return [path, !words.trim() || lines.includes(`<option value="${option}">${escape(words)}</option>`)] as const
+    })
+  }))
+}
+
 function inspectCoverageFixture(
   fixture: CoverageFixture,
   descriptor: CoverageDescriptor,
   render: (block: Block, ctx: BlockRenderContext) => ReactNode,
   isolated = false
-): { defects: CoverageDefect[]; renderError?: string; provenPaths?: string[] } {
+): { defects: CoverageDefect[]; renderError?: string; provenPaths?: string[]; sentTexts?: Map<string, string | undefined> } {
   // Expected values come from the pure engine definition, never from emitted
   // callbacks. Render the original omitted/empty fixture below unchanged.
   // Form module: its blocks render default contact copy for empty fields.
-  const formBlock = needsForms(descriptor)
+  const formBlock = isContactBlock(descriptor)
   const effectiveBlock = formBlock
     ? { ...fixture.block, primary: { ...(fixture.block.primary as Record<string, unknown>), ...Object.fromEntries(Object.entries(CONTACT_EDITABLE_DEFAULTS.en).map(([key, fallback]) => [key, (fixture.block.primary as Record<string, string>)[key]?.trim() || fallback])) } }
     : fixture.block
@@ -104,6 +116,7 @@ function inspectCoverageFixture(
   const fail = (path: string, problem: string) =>
     defects.push({ path, kind: kinds.get(path), problem })
   const seen = new Map<string, string[]>()
+  const inLists = new Set<string>(), sentTexts = new Map<string, string | undefined>()
   const hostMarkup = new Map<string, string>()
   const kinds = new Map<string, string>()
   const inspect = (
@@ -135,6 +148,8 @@ function inspectCoverageFixture(
     value?: unknown
   }): ReactNode => {
     const path = canonical(fieldPath)
+    // An input stands without its placeholder too, so that a press in the editors finds it.
+    if (!expected.has(path) && isValidElement<Record<string, unknown>>(rendered) && /^(?:input|textarea|select)$/.test(String(rendered.type)) && !rendered.props.placeholder) return rendered
     const token = `host-${seen.size}-${seen.get(path)?.length ?? 0}`
     const entries = seen.get(path) ?? []
     entries.push(token)
@@ -184,7 +199,8 @@ function inspectCoverageFixture(
     } else {
       const text =
         kind === "richText" ? richTextToPlainText(String(value)) : String(value)
-      const actual = html.replace(/<[^>]*>/g, "")
+      // The placeholder of an input is its own text host. That of a list is its first line.
+      const actual = html.startsWith("<select") ? /<option value=""[^>]*>([^<]*)/.exec(html)?.[1] ?? "" : /^<(?:input|textarea)\b/.test(html) ? /\splaceholder="([^"]*)"/.exec(html)?.[1] ?? "" : html.replace(/<[^>]*>/g, "")
       if (
         (kind === "richText" ? actual.replace(/\s+/g, " ").trim() : actual) !==
         escape(text)
@@ -207,13 +223,20 @@ function inspectCoverageFixture(
     pagePaths: {},
     previewField: stamp,
     previewRichText: (field) => stamp({ ...field, kind: "richText" }),
+    previewSentText: (path, words) => { sentTexts.set(path, words) },
   }
   try {
     const html = renderSample(
       render(structuredClone(fixture.block) as Block, ctx)
     )
+    // A list draws the words of its options as its lines.
+    for (const [path, drawn] of optionsInLists(html, descriptor, effectiveBlock)) {
+      if (!expected.has(path)) continue
+      if (drawn) inLists.add(path)
+      else fail(path, `the list does not show the words of its option`)
+    }
     for (const path of expected)
-      if (!seen.has(path)) fail(path, `missing emitted kit host`)
+      if (!seen.has(path) && !inLists.has(path) && !defects.some((defect) => defect.path === path)) fail(path, `missing emitted kit host`)
     for (const [path, tokens] of seen) {
       if (tokens.length !== 1)
         fail(path, `repeated binding emitted ${tokens.length} hosts`)
@@ -236,7 +259,7 @@ function inspectCoverageFixture(
       renderError: error instanceof Error ? error.message : String(error),
     }
   }
-  return { defects, provenPaths: [...expected].filter((path) => seen.has(path) && !defects.some((defect) => defect.path === path)) }
+  return { defects, sentTexts, provenPaths: [...expected].filter((path) => (seen.has(path) || inLists.has(path)) && !defects.some((defect) => defect.path === path)) }
 }
 
 /** Prove conditional slots using the same host/value stamping as block coverage. */
@@ -298,8 +321,11 @@ export function verifyPreviewHosts(
   label: string,
   block: CoverageFixture["block"],
   expected: { hosts: readonly string[]; slots?: readonly string[] },
-  render: (block: Block, ctx: BlockRenderContext) => ReactNode
+  render: (block: Block, ctx: BlockRenderContext) => ReactNode,
+  descriptor?: CoverageDescriptor
 ): string[] {
+  // The words of an option in a list are changed as a text of the page: nothing in the preview can be pressed for them.
+  const inLists = new Set<string>()
   const seen = new Map<string, boolean>()
   const record = (field: {
     fieldPath: string
@@ -310,7 +336,7 @@ export function verifyPreviewHosts(
     return field.rendered
   }
   try {
-    renderSample(
+    const html = renderSample(
       render(structuredClone(block) as Block, {
         locale: "en",
         defaultLocale: "en",
@@ -320,6 +346,7 @@ export function verifyPreviewHosts(
         previewRichText: record,
       })
     )
+    for (const [path, drawn] of optionsInLists(html, descriptor ?? {}, block)) if (drawn) inLists.add(path)
   } catch (error) {
     return [
       `${label}: render threw in the editor preview: ${error instanceof Error ? error.message : String(error)}`,
@@ -327,10 +354,10 @@ export function verifyPreviewHosts(
   }
   return [
     ...expected.hosts
-      .filter((path) => !seen.has(path))
+      .filter((path) => !seen.has(path) && !inLists.has(path))
       .map((path) => `${label}: ${path}: required field host missing in the editor preview`),
     ...(expected.slots ?? [])
-      .filter((path) => seen.get(path) !== true)
+      .filter((path) => seen.get(path) !== true && !inLists.has(path))
       .map((path) => `${label}: ${path}: empty required field keeps no marked slot in the editor preview`),
   ]
 }
@@ -374,7 +401,8 @@ export function verifyEmptyLooks(
       label,
       coverageBlock,
       { hosts: requiredHostPaths(type, descriptor, coverageBlock) },
-      render
+      render,
+      descriptor
     )
   })
 }
@@ -445,7 +473,8 @@ export async function verifyFieldCoverage(
             `field coverage presentation ${presentation.id}: ${fixture.block.type}/${fixture.id}`,
             recorded,
             { hosts: fixture.previewPaths, slots: fixture.previewPaths },
-            renderInBlockList(catalog, options.registry)
+            renderInBlockList(catalog, options.registry),
+            descriptor
           )
         )
     }
@@ -500,10 +529,14 @@ export function checkPresentationCoverage(
       descriptor,
       render
     )
-    if (needsForms(descriptor) && entry.presentation === "default") {
+    if (isContactBlock(descriptor) && entry.presentation === "default") {
       const conditional = inspectConditionalContactCoverage(filled, descriptor)
       inspected.defects.push(...conditional.defects)
       labProofs = conditional.proofs
+    } else {
+      // The word of the block is no proof: its form must really get this text, to show it after sending.
+      const { sentTexts } = inspected
+      labProofs = (descriptor.coverage ?? []).flatMap(({ path, status, reason }) => status === "unsupported" && sentTexts?.has(path) && sentTexts.get(path) === coverageValueAt(filled.block, path) ? [{ path, reason }] : [])
     }
   } catch (error) {
     return {

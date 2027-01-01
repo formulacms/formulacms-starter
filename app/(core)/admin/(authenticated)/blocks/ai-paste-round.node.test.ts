@@ -244,7 +244,7 @@ it("tells AI where the buttons without words stand that only a script needs", as
 
 it("names such a button by its line below a part that was cut, and never one that AI does not see", async () => {
   mocks.generate.mockResolvedValueOnce(says(answer()))
-  const form = '<form class="p-2">\n<input name="email"><button aria-expanded="false"></button>\n</form>\n'
+  const form = '<form class="p-2">\n<input type="file"><button aria-expanded="false"></button>\n</form>\n'
   const code = paste.trim().replace("  <svg", `${form}<div hidden>${form}</div>\n  <svg`)
     .replace("</section>", '<button aria-expanded="false">\n<svg></svg>\n</button>\n</section>')
   expect(await first(code)).toMatchObject({ status: "held" })
@@ -285,7 +285,7 @@ it.each([
   ["a site header", '<header class="p-4"><a href="/">Harbour</a><nav class="flex"><a href="/tours">Tours</a><a href="/crew">Crew</a></nav></header>', "code.siteHeaderOrFooter"],
   ["a site footer", '<footer class="p-4"><h2 class="sr-only">Footer</h2><p>Open daily</p></footer>', "code.siteHeaderOrFooter"],
   ["a menu bar", '<nav class="flex p-4"><a href="/tours">Tours</a><a href="/crew">Crew</a></nav>', "code.siteHeaderOrFooter"],
-  ["a form", '<form class="p-4"><input class="border" name="mail"><button class="p-2">Send</button></form>', "code.mostlyForm"],
+  ["a form without an input that a block has", '<form class="p-4"><input class="border" type="file"><button class="p-2">Send</button></form>', "code.mostlyForm"],
   ["two outer elements", '<section class="p-4"><p>One</p></section><section class="p-4"><p>Two</p></section>', "code.severalBlocks"],
   ["80,001 characters", `<section class="p-4"><p>${"a".repeat(80_001 - 38)}</p></section>`, "code.pasteLimit"],
 ])("refuses %s before any call", async (what, code, key) => {

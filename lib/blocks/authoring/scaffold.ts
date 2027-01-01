@@ -19,6 +19,7 @@ import {
   type Primitive,
 } from "@/convex/lib/blocks/primitives"
 import { button } from "@/convex/lib/blocks/fields"
+import { inputTexts, type FormInputs } from "@/convex/lib/blocks/formInputs"
 import { pastedIconFile } from "@/convex/lib/blocks/pastedIcon"
 import {
   iconNameOrSample,
@@ -171,6 +172,9 @@ export interface BlockSpec {
   labels?: BlockLabels
   fieldLabels?: Record<string, BlockFieldLabel>
   markdownImport?: { bodyField: string }
+  /** The form of the block. FormulaCMS makes both when it reads a pasted form; AI never writes them. */
+  formId?: string
+  inputs?: FormInputs
   coverage?: BlockCoverageException[]
   /** Sample copy per language, keyed by field path (`items[0].label`). */
   localizedSample?: Record<string, Record<string, string>>
@@ -234,10 +238,17 @@ function isLiveSampleKey(spec: BlockSpec, key: string): boolean {
   return field?.kind === "text" || field?.kind === "richText"
 }
 
+/** The texts of the inputs of a form, as fields of the spec: `inputTexts` writes the same in the descriptor. */
+export const inputTextFields = (inputs: FormInputs = {}): Record<string, FieldSpec> =>
+  Object.fromEntries(Object.entries(inputTexts(inputs)).map(([name, field]) => [name, primitiveToSpec(field as Primitive)]))
+
 /** A field's facts follow it: once a field is removed, its label, coverage
  * row, Markdown target, sample copy and `shownWith` mentions go too, so the
  * registry's load-time definition check keeps passing. */
 export function withLiveFacts(spec: BlockSpec): BlockSpec {
+  // The inputs say which texts they have, so none of those can go alone.
+  const missing = Object.entries(inputTextFields(spec.inputs)).filter(([name]) => !Object.hasOwn(spec.primary.fields, name))
+  if (missing.length) spec = { ...spec, primary: { ...spec.primary, fields: { ...spec.primary.fields, ...Object.fromEntries(missing) } } }
   const paths = specFieldPaths(spec)
   const isField = (path: string) =>
     path !== "primary" && !path.endsWith("[]") && paths.has(path)
@@ -433,6 +444,7 @@ export function primitiveToSpec(p: Primitive): FieldSpec {
             ? { placeholder: p.config.placeholder }
             : {}),
           ...(p.config.smallEditor === true ? { smallEditor: true } : {}),
+          ...(p.config.consent === true ? { consent: true } : {}),
         } as RichTextContractConfig & { placeholder?: string },
       }
     case "link": {
@@ -850,8 +862,15 @@ function emitConfig(config: Record<string, unknown> | undefined): string {
   return Object.keys(kept).length === 0 ? "" : emitValue(kept)
 }
 
-/** Emit the factory-call source for one field spec at the given indent. */
-function emitPrimitive(spec: FieldSpec, indent: number): string {
+/** The fields that the descriptor names itself: the texts of the inputs come from their own list, unless one was changed. */
+function withoutInputTexts(fields: Record<string, FieldSpec>, inputs?: FormInputs): Record<string, FieldSpec> {
+  const usual = inputTextFields(inputs), written = (field: FieldSpec) => emitPrimitive(field, 0)
+  const isUsual = ([name, field]: [string, FieldSpec]) => Object.hasOwn(usual, name) && written(field) === written(usual[name]!)
+  return Object.fromEntries(Object.entries(fields).filter((entry) => !isUsual(entry)))
+}
+
+/** Emit the factory-call source for one field spec at the given indent. `inputs`: those of the form of this block. */
+function emitPrimitive(spec: FieldSpec, indent: number, inputs?: FormInputs): string {
   const opt = spec.optional ? ".optional()" : ""
   switch (spec.kind) {
     case "text":
@@ -885,11 +904,15 @@ function emitPrimitive(spec: FieldSpec, indent: number): string {
     case "ref":
       return `${spec.ref}${opt}`
     case "group": {
+      const own = withoutInputTexts(spec.fields, inputs)
+      let isWritten = false
       const fields = Object.entries(spec.fields)
-        .map(
-          ([key, child]) =>
-            `${pad(indent + 2)}${key}: ${emitPrimitive(child, indent + 2)},`
-        )
+        .flatMap(([key, child]) => {
+          if (Object.hasOwn(own, key)) return `${pad(indent + 2)}${key}: ${emitPrimitive(child, indent + 2)},`
+          if (isWritten) return []
+          isWritten = true
+          return `${pad(indent + 2)}...inputTexts(inputs),`
+        })
         .join("\n")
       return `group({\n${fields}\n${pad(indent)}})${opt}`
     }
@@ -929,7 +952,7 @@ function buildDescriptor(spec: BlockSpec, stored?: BlockSpec): string {
   const pascal = toPascal(spec.type)
   const factories = new Set<string>()
   const refs = new Set<string>()
-  collectImports(spec.primary, factories, refs)
+  collectImports({ ...spec.primary, fields: withoutInputTexts(spec.primary.fields, spec.inputs) }, factories, refs)
   const itemsSpec: FieldSpec | undefined = spec.items
     ? {
         kind: "list",
@@ -960,7 +983,7 @@ function buildDescriptor(spec: BlockSpec, stored?: BlockSpec): string {
   ]
   const factoryImport = FACTORY_ORDER.filter((f) => factories.has(f)).join(", ")
 
-  const primarySrc = emitPrimitive(spec.primary, 0)
+  const primarySrc = emitPrimitive(spec.primary, 0, spec.inputs)
   const itemsSrc = itemsSpec ? emitPrimitive(itemsSpec, 0) : undefined
   const preview = resolveBlockSpecPreview(spec)
   const previewPrimarySrc = JSON.stringify(preview.primary, null, 2)
@@ -994,7 +1017,15 @@ function buildDescriptor(spec: BlockSpec, stored?: BlockSpec): string {
     `import { v, type Infer } from "convex/values"`,
     `import { ${factoryImport} } from "./primitives"`,
     ...(refs.has("button") ? [`import { button } from "./fields"`] : []),
+    ...(spec.inputs ? [`import { inputTexts, type FormInputs } from "./formInputs"`] : []),
     ``,
+    ...(spec.inputs ? [
+      `/** The inputs of the form. The label, the help and the placeholder of each one are texts of the page. */`,
+      `const inputs = {`,
+      ...Object.entries(spec.inputs).map(([name, input]) => `  ${name}: ${emitValue(input)},`),
+      `} as const satisfies FormInputs`,
+      ``,
+    ] : []),
     `const primary = ${primarySrc}`,
     ...(itemsSrc ? [``, `const items = ${itemsSrc}`] : []),
     ``,
@@ -1010,6 +1041,12 @@ function buildDescriptor(spec: BlockSpec, stored?: BlockSpec): string {
     ` *  and replace the renderer stub with designed JSX before merging. */`,
     `export const ${camel}Def = {`,
     `  type: "${spec.type}" as const,`,
+    ...(spec.inputs ? [
+      `  requiresModule: "form",`,
+      `  // The answers of the visitors stand under this name. Never change it.`,
+      `  formId: ${JSON.stringify(spec.formId)},`,
+      `  inputs,`,
+    ] : []),
     ...(spec.labels ? [`  labels: ${emitValue(spec.labels)},`] : []),
     ...(spec.fieldLabels
       ? [`  fieldLabels: ${emitValue(spec.fieldLabels)},`]
@@ -1250,6 +1287,8 @@ const HELPER_NAMES = [
   "Buttons",
   "KitImage",
   "KitIcon",
+  "KitForm",
+  "KitInput",
   "RichTextContent",
   "BlockImage",
   "BlockButtons",
@@ -1257,7 +1296,7 @@ const HELPER_NAMES = [
 ] as const
 
 /** What a renderer imports from the block kit. `formatSiteDate` is the one that is no tag. */
-const KIT_HELPERS = ["RichText", "Text", "Buttons", "KitImage", "KitIcon", "formatSiteDate"]
+const KIT_HELPERS = ["RichText", "Text", "Buttons", "KitImage", "KitIcon", "KitForm", "KitInput", "formatSiteDate"]
 
 const HELPER_REGEXPS = new Map(
   HELPER_NAMES.map((name) => [name, new RegExp(`<${name}\\b`)])
@@ -1489,7 +1528,8 @@ export function scaffoldBlock(
     descriptorPath: paths.descriptor,
     descriptorSource: site ? buildDescriptor(spec, options.stored)
       .replaceAll('from "./primitives"', 'from "@/convex/lib/blocks/primitives"')
-      .replaceAll('from "./fields"', 'from "@/convex/lib/blocks/fields"') : buildDescriptor(spec, options.stored),
+      .replaceAll('from "./fields"', 'from "@/convex/lib/blocks/fields"')
+      .replaceAll('from "./formInputs"', 'from "@/convex/lib/blocks/formInputs"') : buildDescriptor(spec, options.stored),
     rendererPath: paths.renderer,
     rendererSource: site ? buildRenderer(spec, options.customRendererBody)
       .replaceAll('from "./render-helpers"', 'from "@/components/blocks/render-helpers"') : buildRenderer(spec, options.customRendererBody),

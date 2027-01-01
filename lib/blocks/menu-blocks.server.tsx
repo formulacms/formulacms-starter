@@ -27,11 +27,12 @@ const cachedUrls = cache((ids: Id<"_storage">[]) =>
 
 /**
  * The blocks of one panel, drawn by the renderers of a page. The public header and the preview of the menu editor both use it.
+ * `menuItem`: the item of the menu whose panel holds them; a form names it when a visitor sends.
  * `sendsNothing`: the blocks are what visitors get, but a form in them is as in the preview of a page.
  */
 export async function drawMenuBlocks(
   stored: readonly StoredBlock[],
-  { locale, config, isPreview, sendsNothing = false }: { locale: string; config: Language; isPreview: boolean; sendsNothing?: boolean }
+  { locale, config, isPreview, menuItem, sendsNothing = false }: { locale: string; config: Language; isPreview: boolean; menuItem?: string; sendsNothing?: boolean }
 ): Promise<ReactNode> {
   const { defaultLocale, languageVersion, timezone: timeZone } = config
   const filled = await fillPageLists(stored as Block[], { locale, languageVersion, timeZone, fresh: isPreview })
@@ -39,7 +40,7 @@ export async function drawMenuBlocks(
   const ctx = await buildBlockRenderContext({
     blocks, renderLocale: locale, defaultLocale, timeZone, languageVersion, isPreview, publicPath: `/${locale}`,
   })
-  const held = holdBlocks(ctx, undefined, "menu")
+  const held = holdBlocks({ ...ctx, menuItem }, undefined, "menu")
   return (
     <MenuBlocksPlace>
       <BlockList blocks={blocks} ctx={sendsNothing ? { ...held, isPreview: true } : held} outline={resolvePageOutline({ blocks, locale, mode: "section" })} />
@@ -58,7 +59,7 @@ export async function drawPublicMenuBlocks(
     const blocks = panelBlocks(item.panel)
     if (!blocks?.length) return []
     try {
-      return [[item.id, await drawMenuBlocks(blocks, { locale, config, isPreview: false, sendsNothing: isPagePreview })] as const]
+      return [[item.id, await drawMenuBlocks(blocks, { locale, config, isPreview: false, menuItem: item.id, sendsNothing: isPagePreview })] as const]
     } catch (error) {
       if (isSiteLanguageVersionChanged(error)) throw error
       console.error("The blocks of a menu panel are not shown, because they could not be read.", error)

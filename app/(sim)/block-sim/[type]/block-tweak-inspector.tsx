@@ -78,7 +78,7 @@ export function BlockTweakInspector({
     )
   return (
     <div className="flex flex-col gap-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0">
-      <ColourPanel target={target} width={tweak.border.shown && (
+      {!target.native && <ColourPanel target={target} width={tweak.border.shown && (
         <BorderToolbar
           key={`${target.loc}|${store.scope}`}
           values={tweak.values}
@@ -89,7 +89,7 @@ export function BlockTweakInspector({
           onSpacingSet={tweak.onSpacingSet}
           onTypedPending={tweak.onTypedPending}
         />
-      )} />
+      )} />}
       {target.section && <ColourPanel />}
       {(target.ownText || store.activeText || (TYPOGRAPHY_CONTROLS_ENABLED && target.role)) && (
         <SimInspectorSection
@@ -134,6 +134,7 @@ export function BlockTweakInspector({
           busy={tweak.busy}
           values={tweak.values}
           compact={compact}
+          native={target.native}
           linked={linked}
           onLinkedChange={setLinked}
           onSpacingStep={tweak.onSpacingStep}
@@ -143,7 +144,7 @@ export function BlockTweakInspector({
           onClose={onClose}
         />
       </SimInspectorSection>
-      <SimInspectorSection name="corners" label={corners("title")} className="border-t pt-2">
+      {!target.native && <SimInspectorSection name="corners" label={corners("title")} className="border-t pt-2">
         <CornerToolbar
           key={`${target.loc}|${store.scope}`}
           values={tweak.values}
@@ -156,7 +157,7 @@ export function BlockTweakInspector({
           onSpacingSet={tweak.onSpacingSet}
           onTypedPending={tweak.onTypedPending}
         />
-      </SimInspectorSection>
+      </SimInspectorSection>}
     </div>
   )
 }

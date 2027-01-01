@@ -7,7 +7,7 @@ import { blockFieldGaps, isRequiredField } from "./requiredFields"
 type Fields = Record<string, Primitive>
 const event = (fields: Fields) => ({ primary: group(fields) })
 const block = (primary: Record<string, never> | object) => ({ id: "b1", type: "event", enabled: true, primary: primary as Record<string, string> })
-const read = (fields: Fields, primary: object) => currentBlock(block(primary), () => event(fields)).primary
+const read = (fields: Fields, primary: object) => currentBlock(block(primary), () => event(fields), "en").primary
 
 const words = {
   title: "Trips", subtitle: "Three hours on the water", when: "Every Sunday at 10",
@@ -55,7 +55,7 @@ describe("what the database accepts", () => {
 
 describe("an empty field and Publish", () => {
   const gaps = (fields: Fields, primary: object) =>
-    blockFieldGaps(event(fields), currentBlock(block(primary), () => event(fields))).map((gap) => gap.path)
+    blockFieldGaps(event(fields), currentBlock(block(primary), () => event(fields), "en")).map((gap) => gap.path)
 
   it("stops Publish only for a field that is marked as required", () => {
     expect(gaps({ price: number({ default: 0 }).optional(), when: date().optional(), days: list(text()).optional() }, {})).toEqual([])

@@ -34,12 +34,14 @@ const optional = {
     submitContact: makeFunctionReference<"mutation">(
       "cms/formSubmissions:submitContact"
     ),
+    submitForm: makeFunctionReference<"mutation">("cms/formSubmissions:submitForm"),
     listForAdmin: makeFunctionReference<"query">(
       "cms/formSubmissions:listForAdmin"
     ),
     listForAdminPaginated: makeFunctionReference<"query">(
       "cms/formSubmissions:listForAdminPaginated"
     ),
+    listFormsForAdmin: makeFunctionReference<"query">("cms/formSubmissions:listFormsForAdmin"),
     getForAdmin: makeFunctionReference<"query">(
       "cms/formSubmissions:getForAdmin"
     ),
@@ -1485,6 +1487,24 @@ export const contentRows: AuthorizationRow[] = [
     { value: { ok: false, throttled: false, kind: "unavailable" } }
   ),
   allActors(
+    "cms/formSubmissions:submitForm",
+    "mutation",
+    (actor, fixture) =>
+      actor.mutation(optional.formSubmissions.submitForm, {
+        formId: "form-matrix",
+        pageId: fixture.pageId,
+        blockId: "matrix",
+        locale: "en",
+        answers: [{ name: "message", value: "Matrix message" }],
+        marks: "",
+        trap: "",
+        ipHash: "0".repeat(64),
+        ipHashExpiresAt: 1,
+        ipHashSignature: "0".repeat(64),
+      }),
+    { value: { kind: "unavailable" } }
+  ),
+  allActors(
     "cms/pages:getPublicPageById",
     "query",
     (actor, fixture) =>
@@ -2303,7 +2323,7 @@ export const contentRows: AuthorizationRow[] = [
         expect(value).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
-              payload: expect.objectContaining({ name: "Matrix" }),
+              start: expect.stringContaining("Matrix"),
             }),
           ])
         ),
@@ -2321,11 +2341,17 @@ export const contentRows: AuthorizationRow[] = [
         expect(value).toMatchObject({
           page: [
             expect.objectContaining({
-              payload: expect.objectContaining({ name: "Matrix" }),
+              start: expect.stringContaining("Matrix"),
             }),
           ],
         }),
     }
+  ),
+  inboxOwnerOnly(
+    "cms/formSubmissions:listFormsForAdmin",
+    "query",
+    (actor) => actor.query(optional.formSubmissions.listFormsForAdmin, {}),
+    { value: [{ form: "contact", name: null, deleted: false }] }
   ),
   inboxOwnerOnly(
     "cms/formSubmissions:getForAdmin",
@@ -2336,7 +2362,7 @@ export const contentRows: AuthorizationRow[] = [
       }),
     {
       check: (value) =>
-        expect(value).toMatchObject({ payload: { name: "Matrix" } }),
+        expect(value).toMatchObject({ lines: [{ name: "name", value: "Matrix" }, { name: "email" }, { name: "message" }] }),
     }
   ),
   inboxOwnerOnly(

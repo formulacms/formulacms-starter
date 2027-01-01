@@ -69,6 +69,7 @@ import {
   type PersistedEmailProviderState,
 } from "./lib/email/providerState"
 import { readOwnerState } from "./lib/access/owner"
+import { recordNotificationResult, setNotificationRun } from "./lib/formPayloads"
 import { rateLimiter } from "./lib/rateLimits"
 
 /**
@@ -536,9 +537,7 @@ export async function queueFormulaCmsEmail(
   )
   await ctx.db.patch("emailDeliveryEvents", eventId, { runId: runId as string })
   if (input.consumer.kind === "contact") {
-    await ctx.db.patch("formSubmissions", input.consumer.submissionId, {
-      notifyRunId: runId as string,
-    })
+    await setNotificationRun(ctx, input.consumer.submissionId, runId as string)
   }
   return { eventId, runId: runId as string, state: "queued" }
 }
@@ -807,22 +806,7 @@ export const _recordDeliveryResult = internalMutation({
     })
 
     if (event.consumer.kind === "contact") {
-      const submission = await ctx.db.get("formSubmissions", event.consumer.submissionId)
-      if (submission && event.runId === submission.notifyRunId) {
-        await ctx.db.patch("formSubmissions", submission._id, {
-          notifyStatus:
-            terminal.state === "provider_accepted" ? "sent" : "failed",
-          notifyError:
-            terminal.state === "provider_accepted"
-              ? undefined
-              : terminal.state === "unknown"
-                ? "delivery_unknown"
-                : terminal.reason,
-          notifiedAt:
-            terminal.state === "provider_accepted" ? Date.now() : undefined,
-          notifyAttempts: event.attempts,
-        })
-      }
+      await recordNotificationResult(ctx, event.consumer.submissionId, event, terminal)
     } else if (event.consumer.kind === "owner_test") {
       await recordOwnerTestCompletion(ctx, event, terminal)
     }

@@ -60,6 +60,7 @@ import { KeptWhileTagsPending } from "./pending-tags"
 import { SNAPSHOT_UPDATED_EVENT, type SnapshotUpdatedDetail } from "@/components/admin/blocks/block-sim-events"
 import { thumbnailUrl } from "@/lib/blocks/thumbnails"
 import { createSampleBlock } from "@/lib/blocks/sample"
+import { withOwnConsents } from "./block-editor-text"
 import { mapPastedIcons } from "@/convex/lib/blocks/pastedIcon"
 import { useDragReorder, moveItem } from "@/lib/use-drag-reorder"
 import { useConfirm } from "@/components/providers/confirm-provider"
@@ -411,6 +412,7 @@ export function BlockBuilder({
   blocks,
   onChange,
   currentLocale,
+  defaultLocale = currentLocale,
   sourceBlocks,
   translate,
   generate,
@@ -434,6 +436,7 @@ export function BlockBuilder({
   blocks: Block[]
   onChange: (next: Block[]) => void
   currentLocale: string
+  defaultLocale?: string
   /** Source-locale blocks for per-field translation; matched by index + type. */
   sourceBlocks?: Block[]
   translate?: FieldTranslate
@@ -740,7 +743,7 @@ export function BlockBuilder({
     // same data the thumbnail/sim renders), so an editor never lands on an
     // empty checkerboard — handoff Track 1. Editors override from there.
     // The tab language picks the descriptor's localized sample copy.
-    const block = createSampleBlock(type, { locale: currentLocale })
+    const sample = createSampleBlock(type, { locale: currentLocale }), block = currentLocale === defaultLocale ? sample : withOwnConsents([sample])[0]!
     const files = new Set<string>()
     mapPastedIcons(block, (file) => files.add(file))
     if (files.size) return void addBlockWithIcons(block, [...files])

@@ -13,7 +13,7 @@ function page(stored: StoredFields) {
   const read = () => def
   return {
     fields(fields: Fields) { def = event(fields); return this },
-    shown: () => currentBlock(row, read).primary as StoredFields,
+    shown: () => currentBlock(row, read, "en").primary as StoredFields,
     row: () => row.primary,
     strange: () => strangeFields(row, def).map(({ path, fault }) => `${path} ${fault}`),
     save(next: StoredFields) {

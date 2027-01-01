@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { Editor, getSchema, type JSONContent } from "@tiptap/core"
 import { fireEvent } from "@testing-library/react"
 import {
@@ -449,4 +450,15 @@ test.each([
     expect(reloaded.editor.getJSON()).toEqual(json)
     expect(() => reloaded.editor.state.doc.check()).not.toThrow()
   } finally { pasted.dispose(); reloaded.dispose() }
+})
+
+// A pasted consent: "I agree to the Terms", and the link has no address yet.
+test("in the open editor only a link with an address has its own weight", () => {
+  const rules = readFileSync("app/globals.css", "utf8").match(/^\.ProseMirror\[data-preview-inline-editor\][^{]*\{[^}]*\}/gm)!.join("")
+  document.head.innerHTML = `<style>.bold-links a { font-weight: 700 }${rules}</style>`
+  document.body.innerHTML = `<div class="bold-links"><div class="ProseMirror" data-preview-inline-editor><a href="">Terms</a><a href="/privacy">Privacy</a></div><a href="">Page</a></div>`
+  const weights = [...document.querySelectorAll("a")].map((link) => getComputedStyle(link).fontWeight)
+  document.head.innerHTML = document.body.innerHTML = ""
+  expect(weights[0]).not.toBe("700")
+  expect(weights.slice(1)).toEqual(["700", "700"])
 })

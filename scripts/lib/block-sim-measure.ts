@@ -89,7 +89,16 @@ export const measureFieldWords = (host: Element): FieldWord[] => {
   return words
 }
 
-/** Whether a visitor sees the element: it has a box, and neither CSS visibility nor opacity hides it. */
+/** Words for screen readers only, such as Tailwind's `sr-only`: the element or a box around it is cut off at one pixel. */
+export const elementClipped = (host: Element): boolean => {
+  for (let node: Element | null = host; node; node = node.parentElement) {
+    const { width, height } = node.getBoundingClientRect()
+    if (width > 0 && height > 0 && width <= 1 && height <= 1 && /hidden|clip/.test(getComputedStyle(node).overflow)) return true
+  }
+  return false
+}
+
+/** Whether a visitor sees the element: it has a box, and neither CSS visibility nor opacity nor a cut-off box hides it. */
 export const elementShows = (host: Element): boolean => {
   const box = host.getBoundingClientRect()
   return (
@@ -98,8 +107,26 @@ export const elementShows = (host: Element): boolean => {
     host.checkVisibility({
       visibilityProperty: true,
       opacityProperty: true,
-    })
+    }) &&
+    !(window as unknown as FieldBoxWindow).__fcgClipped(host)
   )
+}
+
+/** The first field with words on more than one line, scrolled until only its first line is on screen. An input is no text, however high it is. */
+export const showFirstLine = ({ paths, closed }: { paths: readonly string[]; closed: string }): string | null => {
+  for (const path of paths) {
+    const host = document.querySelector<HTMLElement>(`[data-sim-field="${path}"]`)!
+    if (host.matches("input,textarea,select") || host.closest(closed) || !(window as unknown as FieldBoxWindow).__fcgShows(host)) continue
+    const line = parseFloat(getComputedStyle(host).lineHeight) || 24
+    const box = host.getBoundingClientRect()
+    if (box.height < line * 1.6) continue
+    window.scrollTo(
+      0,
+      window.scrollY + box.top - (window.innerHeight - line * 1.5)
+    )
+    return path
+  }
+  return null
 }
 
 export type BlockElement = FieldBox & {
@@ -249,13 +276,14 @@ export async function blockIsStill(
 }
 
 /** Page scripts have no tsx helpers; evaluate them as a string. */
-export const installFieldBox = `window.__fcgChromeSelector = ${JSON.stringify(EDITOR_CHROME_SELECTOR)}; window.__fcgFieldBox = ${measureFieldBox.toString()}; window.__fcgFieldWords = ${measureFieldWords.toString()}; window.__fcgBlock = ${measureBlock.toString()}; window.__fcgShows = ${elementShows.toString()}`
+export const installFieldBox = `window.__fcgChromeSelector = ${JSON.stringify(EDITOR_CHROME_SELECTOR)}; window.__fcgFieldBox = ${measureFieldBox.toString()}; window.__fcgFieldWords = ${measureFieldWords.toString()}; window.__fcgBlock = ${measureBlock.toString()}; window.__fcgClipped = ${elementClipped.toString()}; window.__fcgShows = ${elementShows.toString()}`
 
 export type FieldBoxWindow = {
   __fcgChromeSelector: string
   __fcgBlock: typeof measureBlock
   __fcgFieldBox: typeof measureFieldBox
   __fcgFieldWords: typeof measureFieldWords
+  __fcgClipped: typeof elementClipped
   __fcgShows: typeof elementShows
 }
 
@@ -474,6 +502,17 @@ export async function selfTestFieldBox(browser: Browser): Promise<string[]> {
         `self-test: ${fixture.name}: ${failed ? "FAIL (expected)" : "PASS"}`
       )
     }
+    // A form as sites have it: the label for screen readers only, and a dropdown higher than two lines of text.
+    await page.setContent(`<!doctype html><body style="font:16px/24px monospace">
+      <label style="position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap"><span data-sim-field="clipped">Email address</span></label>
+      <select data-sim-field="list" style="height:48px"><option value="">-</option></select>
+      <p data-sim-field="short">Seats</p><p data-sim-field="long" style="width:12ch">Your ticket is sent here.</p></body>`)
+    await page.evaluate(installFieldBox)
+    const shown = await page.evaluate(() => Array.from(document.querySelectorAll("[data-sim-field]")).filter((host) => (window as unknown as FieldBoxWindow).__fcgShows(host)).map((host) => host.getAttribute("data-sim-field")).join())
+    if (shown !== "list,short,long") problems.push(`screen reader label: expected list,short,long to show, got ${shown}.`)
+    const wrapped = await page.evaluate(showFirstLine, { paths: ["clipped", "list", "short", "long"], closed: "[hidden]" })
+    if (wrapped !== "long") problems.push(`wrapped text: expected long, got ${wrapped}.`)
+    if (shown === "list,short,long" && wrapped === "long") console.log("self-test: screen reader label and high dropdown: PASS")
     // The same no-click control must reject ongoing motion rather than blame the click.
     await page.setContent('<div id="root"><span id="host">Help</span></div>')
     await page.evaluate(installFieldBox)

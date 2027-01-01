@@ -7,7 +7,7 @@ import dynamic from "next/dynamic"
 import { useQuery } from "convex/react"
 import { useResilientQuery } from "@/components/admin/use-resilient-query"
 import { api } from "@/convex/_generated/api"
-import { isUploadedIconValue } from "@/convex/lib/blocks/primitives"
+import { isConsentSentence, isUploadedIconValue } from "@/convex/lib/blocks/primitives"
 import { createContext, use, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
@@ -749,11 +749,11 @@ function RichTextWidget({
   def,
   value,
   onChange,
-  sourceValue,
-  translate,
-  generate,
   locale,
+  ...ai
 }: WidgetProps) {
+  // AI never writes or translates the sentence of a consent, and it is no copy of another language.
+  const { sourceValue, translate, generate }: Pick<WidgetProps, "sourceValue" | "translate" | "generate"> = isConsentSentence(def) ? {} : ai
   const contract = resolveFieldContract(
     def.config as {
       profile?: RichTextProfile

@@ -21,7 +21,7 @@ describe("the setting of a list that posts fill", () => {
     const stored = storedBlocks(["cars", "plain"])
     for (const block of [inNamed, inItems]) {
       expect(validate(stored, block)).toBe(true)
-      expect(currentBlock(block, read)).toMatchObject({ lists: block.lists })
+      expect(currentBlock(block, read, "en")).toMatchObject({ lists: block.lists })
       expect(acceptBlocks([block], [block], read, (_, field) => { throw new Error(field) })).toEqual([block])
     }
     expect(validate(stored, { ...inNamed, lists: [{ ...newest, source: "random" }] })).toBe(false)

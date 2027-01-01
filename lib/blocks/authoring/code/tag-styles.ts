@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 import { isPlainArbitraryClass } from "../plain-class"
 import { endClass } from "./class-order"
 import { siteNames } from "./dark-colours"
+import { inputKind, isSendInput, pastedForm, sendLink, sendWords } from "./form-inputs"
 import { classParts, ownName } from "./paint-containment"
 
 // A colour or a text size in the `style` of a tag becomes a class there, so that a block can hold it and the Block editor can
@@ -157,12 +158,38 @@ const isTag = (node: D.Node | null | undefined): node is D.Element => !!node && 
 const tagsIn = (node: D.Node): D.Element[] => ("content" in node ? node.content.childNodes : "childNodes" in node ? node.childNodes : []).flatMap(child => isTag(child) ? [child, ...tagsIn(child)] : [])
 const attribute = ({ attrs }: D.Element, name: string) => attrs.find(attr => attr.name === name)?.value
 
+const isLight = /^bg-(?:white|[a-z]+-(?:50|100|200))$/, isDark = /^bg-(?:black|[a-z]+-(?:800|900|950))$/
+/**
+ * The classes that an input needs here and the paste leaves out. `around`: the classes of each tag around it, the nearest first.
+ * - Its line, its ground and its space: a paste that gives an input only the colour of its line was drawn with the forms plugin of
+ *   Tailwind, and without that plugin nobody would see the input. https://github.com/tailwindlabs/tailwindcss-forms/blob/main/src/index.js
+ * - The colour of its words, where the paste gives their background only: a dark page would write in white on the white of the paste.
+ * - The look of the pressed input in dark mode: the Block editor can then give it a colour for dark mode, which would hide the one without `dark:`.
+ */
+function inputClasses(names: readonly string[], around: readonly (readonly string[])[]): string[] {
+  const more: string[] = [], isWidth = /^border(?:-[xytrblse]|-b[se])?(?:-(?:\d+|\[[\d.]+[a-z]*\]))?$/
+  const isLine = (name: string) => name.startsWith("border-") && !isWidth.test(name) && !/^border-(?:solid|dashed|dotted|double|hidden|none|collapse|separate|spacing-.+)$/.test(name)
+  // Its look comes from the CSS of the paste (`keepCss`).
+  if (names.some(name => name.startsWith("tag-"))) return more
+  if (names.some(isLine) && !names.some(name => isWidth.test(name) || name.startsWith("appearance-"))) {
+    const has = (form: RegExp) => names.some(name => form.test(name))
+    more.push("border", ...(has(/^bg-/) ? [] : ["bg-white"]), ...(has(/^p[xselr]?-/) ? [] : ["px-3"]), ...(has(/^p[ytb]?-/) ? [] : ["py-2"]))
+  }
+  const chain = [[...names, ...more], ...around], holder = chain.findIndex(one => one.some(name => sets(name, "background") && name !== "bg-transparent")), ground = chain[holder] ?? []
+  if (holder >= 0 && !chain.slice(0, holder + 1).some(one => one.some(name => sets(name, "color"))) && !ground.some(name => /(?:^|:)dark:(?:.+:)?bg-/.test(name)))
+    more.push(...(ground.some(name => isLight.test(name)) ? ["text-black"] : ground.some(name => isDark.test(name)) ? ["text-white"] : []))
+  const night = names.filter(name => name.startsWith("dark:")).map(name => name.slice("dark:".length))
+  return [...more, ...names.filter(name => /^focus(?:-visible)?:(?:border|bg|text)-/.test(name) &&
+    !night.some(one => one.replace(/^focus(?:-visible)?:/, "").startsWith(/:(\w+-)/.exec(name)![1]!))).map(name => `dark:${name}`)]
+}
+
 /** The paste with the colours and text sizes of each `style` as classes. Every line break stays between the same two tags. */
 export const stylesAsClasses = (paste: string) => withClasses(paste).code
 
-/** The same. `at`: where a tag of the paste starts in `code`. */
+/** The same, with the classes that an input needs here (`inputClasses`), and with a button for each `<input>` or link that sends the form.
+ * `at`: where a tag of the paste starts in `code`. */
 export function withClasses(paste: string): { code: string; at: (start: number) => number } {
-  if (!/\sstyle\s*=/i.test(paste)) return { code: paste, at: start => start }
+  if (!/\sstyle\s*=|<(?:input|textarea|select)\b/i.test(paste)) return { code: paste, at: start => start }
   const errors: number[] = [], edits = new Map<number, { end: number; by: string }>()
   const page = parseFragment(paste, { sourceCodeLocationInfo: true, onParseError: ({ startOffset }) => void errors.push(startOffset) })
   const tags = tagsIn(page), defined = namesOfStyles(tags)
@@ -190,6 +217,30 @@ export function withClasses(paste: string): { code: string; at: (start: number) 
     const gap = by || paste[endOffset] === "/" ? 0 : /[^\S\r\n]*$/.exec(paste.slice(open!.startOffset, startOffset))![0].length
     edits.set(startOffset - gap, { end: endOffset, by })
     if (attrs.class && now.list !== list.text) edits.set(attrs.class.startOffset, { end: attrs.class.endOffset, by: `${list.start}${list.quote}${now.list}${list.quote}` })
+  }
+  for (const tag of tags) {
+    const at = tag.sourceCodeLocation?.attrs?.class, around: string[][] = []
+    // The browser draws the button of a choice and a tick box itself.
+    if (!at || !inputKind(tag) || /^\s*(?:radio|checkbox)\s*$/i.test(attribute(tag, "type") ?? "")) continue
+    for (let host = tag.parentNode; isTag(host); host = host.parentNode) around.push(split(attribute(host, "class")))
+    const ground = inputClasses(split(attribute(tag, "class")), around).join(" ")
+    if (ground && /["']$/.test(paste.slice(at.startOffset, at.endOffset)))
+      edits.set(at.startOffset, { end: at.endOffset, by: (edits.get(at.startOffset)?.by ?? paste.slice(at.startOffset, at.endOffset)).replace(/\s*(["'])$/, ` ${ground}$1`) })
+  }
+  // `<input type="submit" value="Send">` is `<button type="submit">Send</button>`. It is written here, before any place in the text counts.
+  const form = pastedForm(page)
+  for (const tag of form ? tagsIn(form.tag).filter(isSendInput) : []) {
+    const { startOffset, endOffset, attrs = {} } = tag.sourceCodeLocation!, last = Math.max(...Object.values(attrs).map(at => at.endOffset))
+    edits.set(startOffset + 1, { end: startOffset + 1 + tag.tagName.length, by: "button" })
+    for (const [name, at] of Object.entries(attrs)) if (/^(?:type|value|src|alt|width|height|name)$/.test(name))
+      edits.set(at.startOffset, { end: at.endOffset, by: (name === "type" ? 'type="submit"' : "") + breaks(paste.slice(at.startOffset, at.endOffset)) })
+    edits.set(last, { end: endOffset, by: `${breaks(paste.slice(last, endOffset))}>${sendWords(tag).replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</button>` })
+  }
+  const { startOffset = 0, attrs, endTag } = (form && sendLink(form))?.sourceCodeLocation ?? {}
+  if (endTag) {
+    edits.set(startOffset + 1, { end: startOffset + 2, by: 'button type="submit"' })
+    for (const [name, at] of Object.entries(attrs ?? {})) if (/^(?:href|target|rel|download|type)$/.test(name)) edits.set(at.startOffset, { end: at.endOffset, by: breaks(paste.slice(at.startOffset, at.endOffset)) })
+    edits.set(endTag.startOffset, { end: endTag.endOffset, by: "</button>" })
   }
   let code = paste
   for (const [start, { end, by }] of [...edits].sort(([a], [b]) => b - a)) code = code.slice(0, start) + by + code.slice(end)

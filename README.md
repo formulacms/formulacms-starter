@@ -242,7 +242,7 @@ You make blocks on your computer. The hosted site does not have the screens for 
 
 Without AI, start from a block that you have: open it in Settings -> Blocks, select **Duplicate** and give the copy a name. Then go on with step 5.
 
-The Block creator cannot make forms yet.
+To make a form, paste a section with a form in **From code**, or [write it by hand](docs/starter/content-model-authoring.md#make-a-form-by-hand). **Prompt** and **Snapshot** cannot make a form.
 
 ### By hand
 

@@ -221,7 +221,7 @@ export const getPreviewPage = mutation({
         ...(authority === "snapshot_active"
           ? { publishedAt: await readFirstPublishedAt(ctx, pageId, renderLocale) }
           : {}),
-        content: { [renderLocale]: currentContent(draft.content) },
+        content: { [renderLocale]: currentContent(draft.content, renderLocale) },
       } as CurrentPage,
       requestedLocale: locale,
       renderLocale,

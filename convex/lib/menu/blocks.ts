@@ -13,7 +13,7 @@ import { writeBlockFields } from "../richtext/write"
 import { assertNewBlockReferencesAvailable } from "./targetCheck"
 
 /** The header is the one menu with panels that open. */
-const MENU_WITH_BLOCKS = "primary"
+export const MENU_WITH_BLOCKS = "primary"
 
 const isKnown = (block: StoredBlock) => readBlockDefinition(block.type) !== undefined
 
@@ -70,7 +70,7 @@ async function acceptMenuBlocks(
     .map((block) => writeBlockFields(block, locale, {}).value)
   validateUniqueBlockIds(blocks)
   const known = blocks.filter(isKnown)
-  const current = currentBlocks(known)
+  const current = currentBlocks(known, locale)
   validateBlocksRichText(current)
   await assertReferences(known)
   await validateBlocksIcons(ctx, current, storedContentPreservation(locale, { blocks: stored }, menu.id, menu.updatedAt))
@@ -84,14 +84,14 @@ export const editorMenuBlocks = (nav: readonly NavItem[]): NavItem[] =>
   nav.map((item) => {
     const blocks = panelBlocks(item.panel)
     return blocks && item.panel && !isColumnPanel(item.panel)
-      ? { ...item, panel: { ...item.panel, blocks: Object.fromEntries(Object.entries(blocks).map(([locale, list]) => [locale, currentBlocks(list) as StoredBlock[]])) } }
+      ? { ...item, panel: { ...item.panel, blocks: Object.fromEntries(Object.entries(blocks).map(([locale, list]) => [locale, currentBlocks(list, locale) as StoredBlock[]])) } }
       : item
   })
 
 /** What a visitor may get of the blocks of each panel. A block whose module is off is left out, so that a panel with nothing else counts as empty. */
-export async function readPublicMenuBlocks(ctx: QueryCtx, panels: readonly (readonly StoredBlock[])[]): Promise<(blocks: readonly StoredBlock[]) => StoredBlock[]> {
+export async function readPublicMenuBlocks(ctx: QueryCtx, panels: readonly (readonly StoredBlock[])[], locale: string): Promise<(blocks: readonly StoredBlock[]) => StoredBlock[]> {
   const needsModule = panels.flat().some((block) => readBlockDefinition(block.type)?.requiresModule)
   const moduleAvailability = needsModule ? await readBlockModuleAvailability(ctx) : {}
   const isShown = (block: StoredBlock) => block.enabled && isKnown(block) && isBlockModuleRendered(readBlockDefinition(block.type), { moduleAvailability })
-  return (blocks) => publicPart({ blocks: publicBlocks(blocks.filter(isShown)) as StoredBlock[] }).blocks
+  return (blocks) => publicPart({ blocks: publicBlocks(blocks.filter(isShown), locale) as StoredBlock[] }).blocks
 }

@@ -1,5 +1,6 @@
 import { isBlockModuleRendered, readBlock, type BlockStructure } from "@/convex/lib/blocks/identity"
 import { readBlockDefinition, type Block } from "@/convex/lib/blocks"
+import { withPublicFormTexts } from "@/convex/lib/blocks/current"
 import {
   visibleOutlineBlocks,
   type PageOutline,
@@ -7,6 +8,8 @@ import {
 import type { BlockRenderContext } from "@/lib/blocks/links"
 import { needsForms } from "@/lib/forms/contact-block"
 import { ContactFormResult } from "@/lib/forms/contact-presentation"
+import { formPlace, sendsForms } from "@/lib/forms/form-place"
+import { FormResult } from "@/lib/forms/form-sender"
 import { RichTextContent } from "./render-helpers"
 import { BLOCK_COMPONENTS } from "./block-registry"
 import { resolveRenderedBlockPresentation } from "@/components/blocks/presentations/resolution"
@@ -83,6 +86,7 @@ export function BlockList({
       Record<string, (block: never, ctx: BlockRenderContext) => React.ReactNode>
     >
   > = registry
+  if (ctx.publicLinksOnly) blocks = blocks.map((block) => withPublicFormTexts(block, ctx.locale))
   const visible = visibleOutlineBlocks(blocks)
   const installed = blocksForOutline(blocks, ctx, registry)
   const installedIds = new Set(installed.map((block) => readBlock(block).id))
@@ -93,7 +97,13 @@ export function BlockList({
         if (!isModuleVisible(block, ctx)) {
           // While Forms is off, the module prints the result of a sent message
           // (nothing when idle), outside any block layout.
-          if (!needsForms(readBlockDefinition(type)) || registry !== BLOCK_COMPONENTS || ctx.previewBlock) return null
+          const definition = readBlockDefinition(type)
+          if (!needsForms(definition) || registry !== BLOCK_COMPONENTS || ctx.previewBlock) return null
+          if (definition?.inputs) {
+            if (!sendsForms(ctx)) return null
+            const { address, words } = formPlace(id, ctx)
+            return <FormResult key={id} address={address} words={words} />
+          }
           return <ContactFormResult key={id} block={block as never} ctx={ctx} />
         }
         if (!installedIds.has(id)) {

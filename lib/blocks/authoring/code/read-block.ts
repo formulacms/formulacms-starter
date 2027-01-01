@@ -16,7 +16,7 @@ type Host = { element: Element; box: Box; up?: Host; link?: Occurrence; names: M
 
 const kits: Readonly<Record<string, FieldSpec["kind"]>> = { Text: "text", RichText: "richText", KitImage: "image", KitIcon: "icon" }
 const kept = /^(?:style|id|role|aria-.+|data-.+)$/
-const known = /^(?:fields|fieldPath|ctx|as|place|width|height|placeholder(?:(?:Natural)?Size|ClassName)|key|href|target|rel|download|type)$/
+const known = /^(?:fields|fieldPath|ctx|as|place|width|height|placeholder(?:(?:Natural)?Size|ClassName)|key|href|target|rel|download|type|name|rows|htmlFor)$/
 const plain = (text: string) => text.trim().replace(/\s+/g, " ")
 const kids = (node: ts.JsxChild) => ts.isJsxElement(node) || ts.isJsxFragment(node) ? [...node.children] : []
 const openingOf = (node: Jsx) => ts.isJsxElement(node) ? node.openingElement : node
@@ -337,9 +337,13 @@ export function readBlock({ fields, sample, body }: BlockToCheck): BlockReading 
     const tag = openingOf(node).tagName.getText(file)
     if (Object.hasOwn(kits, tag)) return kit(node, tag, host)
     if (tag === "a") return link(node, host)
-    if (tag !== "svg" && !containers.has(tag) && !linkWrappers.has(tag) && !/^(?:button|details|summary|h[1-6])$/.test(tag)) return skip(node, tag)
-    const { me } = enter(node, tag, host)
-    if (tag === "button") skip(node, "a button without its link")
+    if (tag === "KitForm" || tag === "KitInput") {
+      const { me } = enter(node, tag === "KitForm" ? "form" : "input", host)
+      return within(me, () => kids(node).forEach(child => visit(child, me)))
+    }
+    if (tag !== "svg" && !containers.has(tag) && !linkWrappers.has(tag) && !/^(?:button|label|details|summary|h[1-6])$/.test(tag)) return skip(node, tag)
+    const { me, literal } = enter(node, tag, host)
+    if (tag === "button" && literal("type") !== "submit") skip(node, "a button without its link")
     within(me, () => {
       if (tag === "svg") add("drawing", node, me, { look: lookOf(shape(node)[0] ?? { tag, attrs: [], children: [] }) })
       else kids(node).forEach(child => visit(child, me))

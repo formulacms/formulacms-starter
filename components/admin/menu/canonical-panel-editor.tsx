@@ -241,6 +241,7 @@ export function CanonicalPanelEditor({
         <PanelBlocksEditor
           blocks={panel.blocks}
           locale={locale}
+          defaultLocale={locale}
           onChange={(blocks) => onChange({ ...panel, blocks })}
         />
       )}

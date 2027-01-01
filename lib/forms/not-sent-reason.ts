@@ -28,18 +28,21 @@ export const NOT_SENT_REASON = {
 
 export type NotSentReasonKey = (typeof NOT_SENT_REASON)[keyof typeof NOT_SENT_REASON]
 
-/** A terminal unknown result is not proof that the provider sent nothing. */
+/**
+ * A terminal unknown result is not proof that the provider sent nothing.
+ * An entry without a status was stored before its form could send email.
+ */
 export function notificationStatusKey(submission: {
-  notifyStatus: "pending" | "sent" | "failed" | "rate_limited"
+  notifyStatus?: "pending" | "sent" | "failed" | "rate_limited"
   notifyError?: string
 }): "pending" | "sent" | "failed" | "rate_limited" | "unknown" {
   return submission.notifyStatus === "failed" && submission.notifyError === "delivery_unknown"
-    ? "unknown" : submission.notifyStatus
+    ? "unknown" : submission.notifyStatus ?? "failed"
 }
 
 /** The reason line for a message whose email was not sent, or null when it was sent or is still sending. */
 export function notSentReasonKey(submission: {
-  notifyStatus: "pending" | "sent" | "failed" | "rate_limited"
+  notifyStatus?: "pending" | "sent" | "failed" | "rate_limited"
   notifyError?: string
 }): NotSentReasonKey | null {
   if (submission.notifyStatus === "rate_limited") return "tooManyEmails"

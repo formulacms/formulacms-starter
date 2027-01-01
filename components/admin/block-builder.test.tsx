@@ -13,7 +13,7 @@ import {
   readBlockDefinition,
   type Block,
 } from "@/convex/lib/blocks"
-import { group, list, richText } from "@/convex/lib/blocks/primitives"
+import { EMPTY_SENTENCE, group, list, richText } from "@/convex/lib/blocks/primitives"
 import { createSampleBlock } from "@/lib/blocks/sample"
 import { pastedIconFile, pastedIconValue } from "@/convex/lib/blocks/pastedIcon"
 import { BLOCK_METADATA, type BlockMetadata } from "@/lib/blocks/builder"
@@ -1623,6 +1623,22 @@ describe("BlockBuilder block list editing", () => {
       expect(onPickerOpenChange).toHaveBeenLastCalledWith(true)
     }
   )
+
+  it("a block with a consent starts without its sentence, except in the main language of the site", blockProfile([]), () => {
+    const def = blockDefs[articleType] as { inputs?: object }
+    def.inputs = { terms: { kind: "consent" } }
+    try {
+      const added = (defaultLocale: string) => {
+        mocks.installedTypes = [articleType]
+        const onChange = vi.fn(), view = render(<BlockBuilder title="About us" blocks={[]} onChange={onChange} currentLocale="fr" defaultLocale={defaultLocale} pickerOpen onPickerOpenChange={vi.fn()} />)
+        fireEvent.click(screen.getAllByRole("button", { name: /^Add example/ })[0]!)
+        view.unmount()
+        return (onChange.mock.calls[0]![0] as Block[])[0]!.primary
+      }
+      expect(added("fr")).not.toHaveProperty("termsLabel")
+      expect(added("en")).toMatchObject({ termsLabel: EMPTY_SENTENCE })
+    } finally { delete def.inputs }
+  })
 
   it("identifies the block and locale before removing it from the draft", blockProfile([]), async () => {
     const first = sampleBlock(bannerType, "block_a")

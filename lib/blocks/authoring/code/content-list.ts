@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils"
 import { isMargin } from "./allowed-losses"
 import { withCardLinks } from "./card-links"
 import type { ContentElement, ContentGroup, ContentItem, ContentList, ContentListResult, LeftOut, Mark, Place, RowDifference } from "./check-types"
+import { pastedForm } from "./form-inputs"
 import { isReactPaste } from "./is-react-paste"
 import { classParts, ownName } from "./paint-containment"
 import { parseBlockHtml } from "./parse-html"
@@ -213,6 +214,7 @@ function isSentence(nodes: TreeNode[], { tag, classes }: Box) {
 }
 /** The end of a sentence in any script, also before a closing quotation mark. An address or a job title has none. */
 const sentenceEnd = /[\p{Sentence_Terminal}:：…]\s*\p{Quotation_Mark}*$/u
+const hasFormTag = /<form\b/i
 const kept = /^(?:style|id|role|aria-.+|data-.+)$/
 
 /** What the paste says about one svg: all its attributes, how many shapes stand in it, and what an icon field can have of it (`pastedIcon`).
@@ -222,6 +224,8 @@ export type PastedTree = {
   roots: TreeNode[]; leftOut: LeftOut[]; hasForm: boolean
   place: (start: number, end: number) => Place
   svgOf: (node: TreeNode) => PastedSvg | undefined
+  /** Where a tag starts that holds the sentence of a consent: one text, whatever stands in it. */
+  sentences?: ReadonlySet<number>
   /** Told before the rows in a tag are compared, with the number of comparisons. It may throw. */
   spend?: (amount: number, at: Place) => void
 }
@@ -272,12 +276,13 @@ export function readContentList(code: string, reached: readonly number[] = []): 
       if ("content" in node) scan((node as D.Template).content.childNodes, true)
     }
   }
-  scan(parseFragment(code, { sourceCodeLocationInfo: true }).childNodes, false)
+  const page = parseFragment(code, { sourceCodeLocationInfo: true }), form = hasFormTag.test(code) ? pastedForm(page) : undefined
+  scan(page.childNodes, false)
   if (table) return { ok: false, refused: { code: "table", place: table } }
   const syntax = tree.warnings.find(isSyntaxError)
   if (syntax) return { ok: false, refused: { code: "syntax", place: place(syntax.range.start, syntax.range.end) } }
   // Nothing is in sight before a click, so the block would be empty to the eye.
-  if (tree.roots.length && !parseBlockHtml(code).roots.length) return { ok: false, refused: { code: "empty" } }
+  if (tree.roots.length && !parseBlockHtml(code, undefined, "kept").roots.length) return { ok: false, refused: { code: "empty" } }
 
   // A drawing that the tree lost (only a gradient, a reference) comes back at its place, without shapes.
   for (const [start, { end }] of svgs) {
@@ -289,11 +294,12 @@ export function readContentList(code: string, reached: readonly number[] = []): 
     nodes.splice(next < 0 ? nodes.length : next, 0, { kind: "element", tag: "svg", attrs: [], children: [], range, implied: false })
   }
 
-  return listContents({ roots: tree.roots, leftOut, hasForm, place, svgOf: node => svgs.get(node.range.start) })
+  return listContents({ roots: tree.roots, leftOut, hasForm, place, svgOf: node => svgs.get(node.range.start),
+    sentences: new Set(form?.inputs.flatMap(({ said }) => said?.sourceCodeLocation?.startOffset ?? [])) })
 }
 
 /** The list of a tree that a reader made from HTML or from JSX. */
-export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = () => {} }: PastedTree): ContentListResult {
+export function listContents({ roots, leftOut, hasForm, place, svgOf, sentences, spend = () => {} }: PastedTree): ContentListResult {
   // Of several tags side by side, none holds the whole paste.
   const single = roots.filter(node => node.kind === "element" || /\S/.test(node.value)).length === 1
   const items: ContentItem[] = []
@@ -371,7 +377,7 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = ()
         value: plain(value("alt") ?? ""), ...(width && { width }), ...(height && { height }), ...(node.sourceSize &&
           { naturalWidth: Number(node.sourceSize.width), naturalHeight: Number(node.sourceSize.height) }),
       })
-    } else if (tag === "a" || tag === "button") {
+    } else if (tag === "a" || (tag === "button" && !node.submit)) {
       const link = add(tag === "a" ? "link" : "button", at, me, around, node.cover && { cover: node.cover })
       read(node.children, me, { ...inner, link })
       const held = items.filter(item => item.inLink === link.id && /^(?:text|image)$/.test(item.kind))
@@ -388,7 +394,7 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = ()
 
   // The contents of one tag. With words of its own, the tag is one text; a block inside it ends that text.
   function read(nodes: TreeNode[], me: Node, around: Around) {
-    const own = nodes.some(node => node.kind === "text" && /\S/.test(node.value)) || isSentence(nodes, me.box)
+    const own = nodes.some(node => node.kind === "text" && /\S/.test(node.value)) || isSentence(nodes, me.box) || !!sentences?.has(me.element.place?.start)
     let sentence: TreeNode[] = []
     for (const node of nodes) {
       if (own && (node.kind === "text" || inSentence(node) || !hasWords(node))) sentence.push(node)
@@ -465,6 +471,8 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, spend = ()
           if (kind && isWord(wordsInSight(node))) nextText(open)
           const hasIcon = flat(node.children).some(tag => classesOf(tag).some(name => /^tag-(?:i|sign|svg|img)$/.test(name)))
           const styled: Part[] = [{ words: "", mark, classes, at: all.words.length, ...(hasIcon && { hasIcon }) }, ...more.map(mark => ({ words: "", mark, classes: [], at: all.words.length }))]
+          // What stands before the first word, such as the box of a sentence, is not among the words.
+          if (!text) waiting = elements.length
           const { id: sentence } = begin(node.range.start)
           parts.push(...styled)
           const next = kind ? enter(node, host) : host
@@ -571,7 +579,10 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
     return key !== "unit" && !cover && linkForm !== "in-sentence" && (!inLink || byId.get(inLink)!.linkForm === "card")
   }).length
 
+  // Each input of a form has a name of its own in the code, so a part with one is no row of a list.
+  const hasInput = ({ element, children }: Node): boolean => element.tag === "input" || children.some(hasInput)
   function runsOf({ element, children }: Node): Row[][] {
+    if (/^(?:[uod]l)$/.test(element.tag) && children.some(hasInput)) return []
     const filled = children.filter(node => node.element.holds.length)
     const pairs = filled.filter(node => /^d[td]$/.test(node.element.tag))
     // A row starts at each dt that follows a dd.
@@ -591,7 +602,7 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
         const last = run.at(-1)!.nodes[0]!
         const fits = equal(row.contents, widest.contents) || equal(row.texts, widest.texts) || (akin(node.classes, last.classes) &&
           (within(row.contents, widest.contents) || within(widest.contents, row.contents)))
-        if (!row.contents.length || !widest.contents.length || node.element.tag !== last.element.tag || !fits) break
+        if (hasInput(node) || hasInput(last) || !row.contents.length || !widest.contents.length || node.element.tag !== last.element.tag || !fits) break
         run.push(row)
         if (row.contents.length > widest.contents.length) widest = row
       }

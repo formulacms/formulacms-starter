@@ -1,14 +1,14 @@
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { connection } from "next/server"
-import { getTranslations } from "next-intl/server"
+import { getLocale, getTranslations } from "next-intl/server"
 import { api } from "@/convex/_generated/api"
 import type { Id } from "@/convex/_generated/dataModel"
 import { fetchAuthQuery } from "@/lib/auth/server"
 import { Button } from "@/components/ui/button"
 import { MarkReadButton } from "@/components/admin/submissions/mark-read-button"
 import { LocalDateTime, NotificationActions, NotificationDetails } from "@/components/admin/submissions/notification-actions"
-import { publicPathForSubmission } from "@/lib/pages/url"
+import { answerText, isAnswered } from "@/lib/forms/answers"
 
 export const dynamic = "force-dynamic"
 
@@ -27,10 +27,10 @@ export default async function SubmissionDetailPage({ params }: Props) {
   )
   if (!submission) notFound()
 
-  const { defaultLocale } = await fetchAuthQuery(api.cms.settings.getSiteConfig, {})
-  const publicSourcePath = publicPathForSubmission(submission.sourcePath, submission.sourceLocale, defaultLocale)
-  const t = await getTranslations("submissionsRoute")
+  const [t, tMenu, locale] = await Promise.all([getTranslations("submissionsRoute"), getTranslations("menus.list.defaults.primary"), getLocale()])
+  const sender = submission.senderEmail
   const unread = submission.readAt === undefined
+  const words = { yes: t("detail.yes"), no: t("detail.no"), given: t("detail.agreed"), notGiven: t("detail.notAgreed") }
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -43,7 +43,7 @@ export default async function SubmissionDetailPage({ params }: Props) {
             ← {t("title")}
           </Link>
           <h1 className="mt-1 text-2xl font-semibold [overflow-wrap:anywhere]">
-            {t("detail.title", { name: submission.payload.name })}
+            {t("detail.formTitle", { form: submission.formName ?? t("filter.contactForm") })}
           </h1>
         </div>
         <div className="flex items-start gap-2">
@@ -56,20 +56,21 @@ export default async function SubmissionDetailPage({ params }: Props) {
         <dl className="grid grid-cols-[120px_1fr] gap-y-2 text-sm">
           <dt className="text-muted-foreground">{t("detail.from")}</dt>
           <dd className="min-w-0 [overflow-wrap:anywhere]">
-            {submission.payload.name}{" "}
-            <a
-              href={`mailto:${submission.payload.email}`}
-              className="text-muted-foreground hover:underline"
-            >
-              &lt;{submission.payload.email}&gt;
-            </a>
+            {sender ? (
+              <a
+                href={`mailto:${sender}`}
+                className="text-muted-foreground hover:underline"
+              >
+                {sender}
+              </a>
+            ) : <span className="text-muted-foreground">{t("noSender")}</span>}
           </dd>
           <dt className="text-muted-foreground">{t("detail.received")}</dt>
           <dd><LocalDateTime value={submission.createdAt} /></dd>
           <NotificationDetails submission={submission} />
           <dt className="text-muted-foreground">{t("detail.sourcePage")}</dt>
           <dd className="text-sm">
-            {publicSourcePath ?? (
+            {submission.fromMenu ? tMenu("name") : submission.page === null ? t("detail.pageDeleted") : submission.page ?? (
               <span className="text-muted-foreground">{t("detail.unknown")}</span>
             )}
           </dd>
@@ -100,17 +101,24 @@ export default async function SubmissionDetailPage({ params }: Props) {
 
       <div className="rounded-md border p-4">
         <h2 className="mb-3 text-sm font-medium text-muted-foreground">
-          {t("detail.message")}
+          {t("detail.answers")}
         </h2>
-        <p className="whitespace-pre-wrap text-sm leading-relaxed">
-          {submission.payload.message}
-        </p>
+        <dl className="space-y-4 text-sm leading-relaxed [overflow-wrap:anywhere]">
+          {submission.lines.map((line) => (
+            <div key={line.name}>
+              <dt className="font-medium">{line.label}</dt>
+              <dd className={isAnswered(line) ? "whitespace-pre-wrap" : "text-muted-foreground"}>{answerText(line, locale, words) || t("detail.noAnswer")}</dd>
+            </div>
+          ))}
+        </dl>
       </div>
 
       <div className="flex justify-end">
-        <Button asChild variant="outline" size="sm">
-          <a href={`mailto:${submission.payload.email}`}>{t("reply")}</a>
-        </Button>
+        {sender ? (
+          <Button asChild variant="outline" size="sm">
+            <a href={`mailto:${sender}`}>{t("reply")}</a>
+          </Button>
+        ) : <p className="text-sm text-muted-foreground">{t("noReply")}</p>}
       </div>
     </div>
   )

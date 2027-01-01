@@ -1971,7 +1971,7 @@ export const duplicatePage = mutation({
       ? await readEffectiveBlockPresentationCatalog(ctx) : undefined
     const copied = Object.fromEntries(await Promise.all(Object.entries(named).map(async ([locale, content]) => {
       const options = copyOptionsByLocale.get(locale)!
-      const value = currentContent(writePageContent(source.pageType, { [locale]: content }, options).value[locale])
+      const value = currentContent(writePageContent(source.pageType, { [locale]: content }, options).value[locale], locale)
       if (value.blocks) {
         validateBlocksRichText(value.blocks, "write", { options, locale })
         await validateBlocksIcons(ctx, value.blocks, { options, locale })
@@ -2688,7 +2688,7 @@ export const listSnapshotHistory = query({
             ...frozen.payload,
             localized: {
               ...frozen.payload.localized,
-              content: currentContent(frozen.payload.localized.content),
+              content: currentContent(frozen.payload.localized.content, args.locale),
             },
           }),
           unavailablePaths: findUnavailableBlockLocations({
@@ -2840,7 +2840,7 @@ export const restoreSnapshotAsDraft = mutation({
     )
     if (descriptor.capabilities.blockBody) {
       refuseGoneChoices(localized.content.blocks as StoredBlock[])
-      const restored = currentBlocks(localized.content.blocks as StoredBlock[])
+      const restored = currentBlocks(localized.content.blocks as StoredBlock[], args.locale)
       validateUniqueBlockIds(restored)
       validateBlocksRichText(restored, "write", {
         options: copyOptions,
@@ -3137,7 +3137,7 @@ export const saveLocaleDraft = mutation({
         : undefined
     if (incomingBlocks) {
       validateUniqueBlockIds(incomingBlocks)
-      validateBlocksRichText(currentBlocks(incomingBlocks))
+      validateBlocksRichText(currentBlocks(incomingBlocks, args.locale))
     }
     const localizedContent: Record<string, unknown> = {}
     for (const key of Object.keys(descriptor.localizedFields)) {
@@ -3149,7 +3149,7 @@ export const saveLocaleDraft = mutation({
     if (incomingBlocks)
       await validateBlocksIcons(
         ctx,
-        currentBlocks(incomingBlocks),
+        currentBlocks(incomingBlocks, args.locale),
         storedContentPreservation(
           args.locale,
           presentationBaseline,
@@ -3478,7 +3478,7 @@ async function writeEditorDraft(
         : undefined
     if (incomingBlocks) {
       validateUniqueBlockIds(incomingBlocks)
-      validateBlocksRichText(currentBlocks(incomingBlocks))
+      validateBlocksRichText(currentBlocks(incomingBlocks, locale))
     }
     const localizedContent: Record<string, unknown> = {}
     for (const key of Object.keys(descriptor.localizedFields)) {
@@ -3492,7 +3492,7 @@ async function writeEditorDraft(
     if (incomingBlocks)
       await validateBlocksIcons(
         ctx,
-        currentBlocks(incomingBlocks),
+        currentBlocks(incomingBlocks, locale),
         storedContentPreservation(
           locale,
           presentationBaseline,

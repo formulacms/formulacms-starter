@@ -318,7 +318,8 @@ export function BlockTweakToolbar({
   onSpacingStep,
   onSpacingSet,
   onTypedPending,
-}: BlockTweakToolbarPropsExt) {
+  native,
+}: BlockTweakToolbarPropsExt & { native?: boolean }) {
   const fr = useLocale() === "fr"
   const [focused, setFocused] = useState<ToolbarSpacingAxis | null>(null)
   function input(
@@ -366,7 +367,7 @@ export function BlockTweakToolbar({
           </div>
         </div>
       )}
-      {(["padding", "margin"] as const).map((tone) => {
+      {(native ? ["margin"] as const : ["padding", "margin"] as const).map((tone) => {
         const prefix = tone === "padding" ? "p" : "m"
         const mode = linked[tone]
         const toneLabel = fr ? (tone === "padding" ? "Marge intérieure" : "Marge extérieure") : (tone === "padding" ? "Padding" : "Margin")

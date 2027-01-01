@@ -1,6 +1,7 @@
 import { parse, parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import { settle as settleClasses } from "./class-order"
 import { hasDarkColours } from "./dark-colours"
+import { inputLabel, inputsOfForm, isOutOfReach, isSendInput, linksOf, pastedForm, withWholeSentences } from "./form-inputs"
 import { isReactPaste } from "./is-react-paste"
 import type { Lost } from "./not-copied"
 import { joinOpacity } from "./old-opacity"
@@ -167,23 +168,40 @@ function pictureOf(tag: D.Element, classes: string, closed: boolean) {
  * A map or a video becomes a picture in its place. A block has no script, so everything looks as the page does before any
  * click: a tag whose classes a script sets gets those of that moment, a part that a script shows later gets `hidden`, and a
  * tag that is selected or pressed at the start gets the classes for that look.
+ * Of a form (`pastedForm`) the inputs stay that a block can have, and the button that sends. Its address, its method and its scripts go.
  * A button and the panel that it opens under it become one `<details>`, which opens on a click without a script.
  * `lost` names each part that is gone, and each colour whose opacity of Tailwind 3 cannot be written for Tailwind 4.
  * `cutOnly` is the paste with the blanks, before any class is written. `moved`: what stands in such a panel, and by how much it moved.
  */
-export function takeOut(paste: string): { code: string; lost: Lost[]; cutOnly: string; moved: { start: number; end: number; by: number }[] } {
-  const page = parseFragment(paste, { sourceCodeLocationInfo: true })
+export function takeOut(given: string): { code: string; lost: Lost[]; cutOnly: string; moved: { start: number; end: number; by: number }[] } {
+  const read = (code: string) => parseFragment(code, { sourceCodeLocationInfo: true })
+  const { code: paste, lost: gaps } = /<form\b/i.test(given) ? withWholeSentences(given, pastedForm(read(given))?.inputs ?? []) : { code: given, lost: [] }
+  const page = read(paste)
   const gone = new Set<Node>()
   /** The picture in the place of each map and video. */
   const pictures = new Map<Node, string>()
   const closed = new Set<Node>()
-  const lost: Lost[] = []
+  const isIn = (node: D.Node, host: D.Element): boolean => { const up = (node as D.Element).parentNode; return !!up && (up === host || isIn(up, host)) }
+  const lost: Lost[] = [...gaps]
   const fields: D.Element[] = []
+  const form = pastedForm(page), kept = new Set(form?.controls.keys())
   const cut = (node: D.Node, outer: State) => {
     for (const child of inside(node)) {
       if (!isTag(child)) continue
       const state = stateIn(child, outer)
       const { tagName: tag, sourceCodeLocation: at } = child
+      if (child === form?.tag) { cut(child, state); continue }
+      if (form && kept.has(child)) continue
+      const inForm = !!form && isIn(child, form.tag)
+      // `withClasses` has made a button of it, but not in a paste as it was written.
+      if (inForm && isSendInput(child)) continue
+      // What no visitor sees, and what only belongs to an input.
+      if (inForm && ((tag === "input" && /^\s*hidden\s*$/i.test(value(child, "type") ?? "")) || tag === "datalist")) { gone.add(child); continue }
+      if (inForm && tag === "button" && /^\s*reset\s*$/i.test(value(child, "type") ?? "")) {
+        gone.add(child)
+        lost.push({ key: "script-button", value: wordsIn(child), at: at?.startOffset ?? 0 })
+        continue
+      }
       const field = isField(child)
       if (!field && !/^(?:form|table|iframe|video|audio)$/.test(tag)) {
         cut(child, state)
@@ -201,10 +219,22 @@ export function takeOut(paste: string): { code: string; lost: Lost[]; cutOnly: s
       }
       gone.add(child)
       if (field) fields.push(child)
-      lost.push({ key, at: at?.startOffset ?? 0 })
+      lost.push(field && inForm ? { key: isOutOfReach(child) ? "input-unreachable" : "input", value: inputLabel(form.tag, child), at: at?.startOffset ?? 0 } : { key, at: at?.startOffset ?? 0 })
     }
   }
   cut(page, new Map())
+  if (form) {
+    for (const { tag, label, notKept } of [...form.rules, ...form.inputs]) lost.push(...notKept.map(rule => ({ key: "input-rule" as const, value: `${label}: ${rule}`, at: tag.sourceCodeLocation?.startOffset ?? 0 })))
+    for (const { label, tag } of form.apart) lost.push({ key: "input-apart", value: label, at: tag.sourceCodeLocation?.startOffset ?? 0 })
+    // What follows from the one or the other is the site owner's to know: only a consent keeps its sentence from AI.
+    for (const { tag, label, facts: { kind } } of form.inputs) if (kind === "consent" || kind === "checkbox") lost.push({ key: kind === "consent" ? "input-consent" : "input-tick", value: label, at: tag.sourceCodeLocation?.startOffset ?? 0 })
+    for (const { tag, sentence } of form.inputs) for (const words of linksOf(sentence)) lost.push({ key: "input-link", value: words, at: tag.sourceCodeLocation?.startOffset ?? 0 })
+    for (const { tag, unsure = [] } of form.inputs) lost.push(...unsure.map(value => ({ key: "input-tick" as const, value, at: tag.sourceCodeLocation?.startOffset ?? 0 })))
+    const at = form.tag.sourceCodeLocation?.startOffset ?? 0, emails = form.inputs.filter(({ facts }) => facts.kind === "email"), facts = inputsOfForm(form)
+    if (!emails.length) lost.push({ key: "input-no-email", at })
+    else if (emails.length > 1) lost.push({ key: "input-emails", value: emails.map(({ label }) => label).join(", "), at })
+    else if (!emails[0]!.facts.required && facts[emails[0]!.name]!.required) lost.push({ key: "input-required", value: emails[0]!.label, at })
+  }
 
   // The label of a field: with its id, around it, or the last one before it with no words between them but a link.
   const ids = new Set(fields.map(field => value(field, "id")).filter(Boolean))
@@ -216,9 +246,10 @@ export function takeOut(paste: string): { code: string; lost: Lost[]; cutOnly: s
       if (gone.has(child)) {
         if (before && isField(child)) gone.add(before)
         before = undefined
-      } else if ("value" in child) before = inLink || isFixed(child.value) ? before : undefined
+      } else if (isTag(child) && (kept.has(child) || form?.labels.has(child))) before = undefined
+      else if ("value" in child) before = inLink || isFixed(child.value) ? before : undefined
       else if (isTag(child) && isLabel(child)) {
-        const own = ids.has(value(child, "for")) || all(child).some(isField)
+        const own = ids.has(value(child, "for")) || all(child).some(one => gone.has(one))
         if (own) gone.add(child)
         before = own ? undefined : child
       } else label(child, inLink || (isTag(child) && /^(?:a|button)$/.test(child.tagName)))
@@ -227,8 +258,8 @@ export function takeOut(paste: string): { code: string; lost: Lost[]; cutOnly: s
   if (fields.length) label(page)
 
   /** Nothing in it says or shows anything of its own: icons, buttons without words, words for a screen reader only. */
-  const serves = (node: Node): boolean => gone.has(node) || ("value" in node ? isFixed(node.value) : !isTag(node) ||
-    (!/^(?:a|img|picture|iframe|video)$/.test(node.tagName) && (hidesWords((value(node, "class") ?? "").split(/\s+/)) || inside(node).every(serves))))
+  const serves = (node: Node): boolean => gone.has(node) || (!(isTag(node) && (kept.has(node) || form?.sends.has(node) || (!!form && isSendInput(node)))) && ("value" in node ? isFixed(node.value) : !isTag(node) ||
+    (!/^(?:a|img|picture|iframe|video)$/.test(node.tagName) && (hidesWords((value(node, "class") ?? "").split(/\s+/)) || inside(node).every(serves)))))
   for (const field of fields) {
     let last: D.Element = field
     for (let box = field.parentNode; isTag(box) && (gone.has(box) || box.childNodes.every(serves)); box = box.parentNode) gone.add(last = box)
@@ -250,6 +281,10 @@ export function takeOut(paste: string): { code: string; lost: Lost[]; cutOnly: s
   let code = paste
   const put = (start: number, by: string) => { code = code.slice(0, start) + by + code.slice(start + by.length) }
   for (const { sourceCodeLocation: at } of [...gone, ...pictures.keys()]) if (at) put(at.startOffset, blanks(paste.slice(at.startOffset, at.endOffset)))
+  // The address, the method and the scripts of the form, and what only its old page reads of an input. The steps of a number may start at its value.
+  const keptNames = /^(?:class|id|style|role|title|lang|dir|aria-[\w-]+)$/, inputNames = /^(?:type|name|placeholder|required|min|max|step|minlength|maxlength|autocomplete|rows|for)$/
+  for (const tag of form ? [form.tag, ...kept] : []) for (const [name, at] of Object.entries(tag.sourceCodeLocation?.attrs ?? {}))
+    if (!keptNames.test(name) && (tag === form!.tag || !(inputNames.test(name) || (name === "value" && /^(?:radio|checkbox|number)$/i.test(value(tag, "type")?.trim() ?? ""))))) put(at.startOffset, blanks(paste.slice(at.startOffset, at.endOffset)))
   const cutOnly = code
   const tags = all(page), couples: Pair[] = []
   const write = (node: Node, outer: State, around: Stated[]) => {

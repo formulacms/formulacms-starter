@@ -8,6 +8,10 @@ export type TreeNode =
       range: Span; implied: boolean; sourceSize?: { width: string; height: string }
       /** A button that acts on the page (toggle, menu, submit). It never becomes a link. */
       inert?: true
+      /** The button that sends the form. Its words are a text, and it never becomes a link. */
+      submit?: true
+      /** One input of the form that stays: its name in the code of the block. */
+      input?: string
       /** A button with a click of its own, or one that a script of the paste reaches. A block has no script. */
       clicks?: true
       /** The transparent link that stands for a pasted one: where that one stood (`card-links.ts`). */

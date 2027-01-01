@@ -35,7 +35,7 @@ async function fixture() {
   await write(".formulacms/place.json", JSON.stringify({ format: 1, place: "mother" }))
   await symlink(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir")
   await copyLibraryPaths(root, [
-    "package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/blocks/keptFields.ts", "convex/lib/blocks/listSettings.ts",
+    "package.json", "tsconfig.json", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/blocks/keptFields.ts", "convex/lib/blocks/formTexts.ts", "convex/lib/blocks/formInputs.ts", "convex/lib/blocks/listSettings.ts",
     "convex/lib/richtext", "convex/lib/blocks/index.ts", "lib/blocks/builder.ts",
     "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx",
     "components/blocks/block-styles.css",
@@ -184,6 +184,32 @@ test("registered Rich text keeps localized content, title role and body contract
   expect(await read(blockPaths("rich-text", root).descriptor)).toEqual(before)
   expect(await read("components/blocks/block-registry.tsx")).toContain("ArticleProseRenderer")
   expect((await readManifest(root)).at(-1)?.admission.exempt).toEqual([])
+})
+
+// The owner duplicated the Contact Form and was refused: the messages of both would have stood together.
+test("a copy of the Contact Form has an identifier of its own, and the same questions, with one that a developer added", blockProfile(["contact-form"]), async () => {
+  await fixture()
+  await copyLibraryPaths(root, ["convex/lib/blocks/contactForm.ts", "components/blocks/contact-form.tsx"])
+  const { descriptor, renderer } = blockPaths("contact-form", root)
+  await write(descriptor, (await read(descriptor)).replace("  message: {", '  phone: { kind: "phone" },\n  message: {'))
+  await write(renderer, (await read(renderer)).replace("                  <div>\n", '                  <div><Text fields={fields} fieldPath="primary.phoneLabel" as="span" ctx={ctx} /><KitInput fields={fields} ctx={ctx} name="phone" /><Text fields={fields} fieldPath="primary.phoneHelp" ctx={ctx} /></div>\n                  <div>\n'))
+  const before = await sources("contact-form")
+  expect(await copy("contact-form", "Ask us")).toEqual({ type: "ask-us" })
+  const original = await definition("contact-form"), made = await definition("ask-us")
+  expect([original.formId, made.formId]).toEqual(["contact", expect.stringMatching(/^form-[a-z0-9]{12}$/)])
+  expect(Object.keys(made.inputs!)).toEqual(["name", "email", "phone", "message"])
+  expect([made.inputs, made.localizedSample, made.requiresModule]).toEqual([original.inputs, original.localizedSample, "form"])
+  expect(await sources("contact-form")).toEqual(before)
+})
+
+test("the Contact Form of before release 0.7 is not copied: its code sends under the identifier of the original", blockProfile(["contact-form"]), async () => {
+  await fixture()
+  await copyLibraryPaths(root, ["convex/lib/blocks/contactForm.ts", "components/blocks/contact-form.tsx"])
+  const { descriptor } = blockPaths("contact-form", root)
+  await write(descriptor, (await read(descriptor)).replace('  formId: "contact",\n  inputs,\n', ""))
+  const prior = await files()
+  expect(await copy("contact-form", "Ask us")).toHaveProperty("reason")
+  expect(await files()).toEqual(prior)
 })
 
 for (const source of ["rich-text", "photo-card"]) {

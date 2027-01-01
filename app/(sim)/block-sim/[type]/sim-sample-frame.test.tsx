@@ -332,7 +332,9 @@ test("contact-form bridge accepts all sample paths and rejects unknown paths", b
   render(bufferingFrame("contact-form"))
   const bridge = currentSimBridge(window)!
   bridge.connect("parent", { change: () => true, history: vi.fn(), groupEnd: vi.fn(), save: vi.fn() })
-  expect(bridge.fields.map(field => field.path)).toEqual(["primary.heading", "primary.submitLabel", "primary.thankYouMessage"])
+  expect(bridge.fields.map(field => field.path)).toEqual([
+    "heading", "nameLabel", "namePlaceholder", "emailLabel", "emailPlaceholder", "messageLabel", "messageHelp", "messagePlaceholder", "submitLabel", "thankYouMessage",
+  ].map(name => `primary.${name}`))
   const values = Object.fromEntries(bridge.fields.map((field) => [field.path, field.value]))
   const input = { generation: bridge.generation, sessionId: "parent", revision: 1, values, selection: null, replay: 0, reset: 0, mode: "edit" as const }
   expect(bridge.replace(input)).toBe(true)

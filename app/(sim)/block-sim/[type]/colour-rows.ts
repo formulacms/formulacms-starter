@@ -244,7 +244,9 @@ export function partRows(element: Element, targets: readonly PendingTweakTarget[
   const shown = (index: number) => getComputedStyle(chain[index].element).color
   // A title, or a short text that takes bold and links, draws its words in one <span>, which has the colour of its tag.
   const isShort = tag === "Text" || (tag === "RichText" && element.firstElementChild?.localName === "span")
-  const isText = isShort || element.matches("a,button") || [...element.childNodes].some((node) => node.nodeType === 3 && node.nodeValue?.trim())
+  // What a visitor types, and the placeholder, have the colour of the input. No words stand in the tag.
+  const isInput = element.matches("input,textarea,select")
+  const isText = isShort || isInput || element.matches("a,button") || [...element.childNodes].some((node) => node.nodeType === 3 && node.nodeValue?.trim())
   const value = drawnColour(element, "color")
   const words = rich ? drawnColour(element, "rich:color") : undefined
   const picked = words && read(0, "rich:color")
@@ -255,7 +257,7 @@ export function partRows(element: Element, targets: readonly PendingTweakTarget[
       : picked && NAME.test(picked) ? { name: picked } : name && NAME.test(name) && words === shown(holder) ? { name, given } : { name: words, value: words, given }) })
   } else if (name && NAME.test(name) && (holder === 0 || shown(0) === shown(holder))) rows.push({ ...row, name })
   // A long formatted text of the kit can draw a colour that no class of the block sets.
-  else if (value && isText && (isShort || !/^[A-Z]/.test(tag)))
+  else if (value && isText && (isShort || isInput || !/^[A-Z]/.test(tag)))
     rows.push({ ...row, ...(read(part, "color") === undefined ? lockedColour(chain[part].element, "color", dark)! :
       { name: value, value, given: value !== drawnColour(chain[part].element.parentElement!, "color") }) })
   const own = chain.filter(({ target }, index) => !index || target.loc === link)
@@ -298,7 +300,8 @@ export const takesOwn = ({ places, dark, given, name }: ColourRow, edits: Pendin
   if ((!dark && fixedSiteMode() === "light") || colourOf(target, `dark:${use}`, edits) !== null) return true
   const hover = hoverOf(use)
   if (hover && [hover, `dark:${hover}` as const].some((axis) => colourOf(target, axis, edits) === undefined)) return false
-  if (target.sourceClassTokens.some((token) => !/^(?:hover:)?$|(?:^|:)dark:/.test(variantsOf(token, use) ?? ""))) return false
+  // The same class with `dark:` stays on top of a new one: an input has it for the look while somebody types (tag-styles.ts).
+  if (target.sourceClassTokens.some((token) => !/^(?:hover:)?$|(?:^|:)dark:/.test(variantsOf(token, use) ?? "") && !target.sourceClassTokens.includes(`dark:${token}`))) return false
   const own = [...target.sourceClassTokens, ...(target.originalSourceClassTokens ?? []),
     ...Object.entries(edits[target.loc] ?? {}).map(([axis, edit]) => isColour(axis) && emitScopedSpacingUtility(axis, edit!.suffix, "desktop"))]
   // Without a colour of its own in light, dark mode keeps the one that all these elements get from the site or from round them.

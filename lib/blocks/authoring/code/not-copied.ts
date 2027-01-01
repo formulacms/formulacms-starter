@@ -1,10 +1,15 @@
 import type { CompareResult, LossId, Place } from "./check-types"
 import { classParts } from "./paint-containment"
 
-type Key = "form" | "table" | "video" | "audio" | "map" | "embedded-page" | "script-file" | "script-error" | "script-part" | "script-package" | "colour" | "font" | "style" | "picture-part" | "movement" |
+type Key = "form" | "input" | "input-rule" | "input-required" | "input-emails" | "input-no-email" | "input-unreachable" | "input-apart" | "input-consent" | "input-link" | "input-tick" | "table" | "video" | "audio" | "map" | "embedded-page" | "script-file" | "script-error" | "script-part" | "script-package" | "colour" | "font" | "style" | "picture-part" | "movement" |
   "picture-file" | "font-file" | "style-file" | "fixed-part" | "icon-drawing" | "background-drawing" |
   Exclude<LossId, "page-overlay" | "first-tag-outside" | "separate-paragraphs" | "identifier" | "hidden-words" | "refused-class" | "style-attribute">
 /** What a block could not take over, in the order of the paste: each key with its value once. The screen has the words for a key.
+ * Of a form that stays, `input`: one that a block cannot have yet. `input-rule`: what the paste asks of an input and a block cannot. `input-required`: the only
+ * email, which must now be filled in. `input-emails`: several emails, where the code must name one. `input-no-email`: none.
+ * `input-unreachable`: one that only a program can fill in. `input-consent` and `input-tick`: as which of the two a single box was read.
+ * `input-link`: words in a consent that were a link; its address is the site owner's to give.
+ * `input-apart`: a question whose boxes became questions of their own, because a visitor must tick each one.
  * `picture-part`: a part of a React paste whose code is not in the paste, taken as a picture.
  * `movement`: how tags of the library Motion move.
  * `icon-drawing`: the field of an icon stays empty, because its drawing cannot be kept whole. `background-drawing`: one behind the content that is gone or lost a part.

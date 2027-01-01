@@ -3,7 +3,7 @@ import { join, relative, sep } from "node:path"
 import { notFound } from "next/navigation"
 import React from "react"
 import ts from "typescript"
-import { bindBlockFields, KitIcon, KitImage, RichText, Text } from "@/components/block-kit"
+import { bindBlockFields, KitForm, KitIcon, KitImage, KitInput, RichText, Text } from "@/components/block-kit"
 import { blockLinkAttrs } from "@/components/blocks/render-helpers"
 import { BlockList } from "@/components/blocks/block-list"
 import { PublicSurface } from "@/lib/site/parts.generated"
@@ -49,6 +49,8 @@ export async function renderPreview(nonce: string) {
     type,
     primary: group(Object.fromEntries(Object.entries(spec.primary.fields)
       .map(([name, field]) => [name, specToPrimitive(field)]))),
+    formId: spec.formId,
+    inputs: spec.inputs,
   }
   const sample = { id: nonce, type, primary: spec.preview!.primary }
   const fields = bindBlockFields(descriptor, sample)
@@ -66,12 +68,12 @@ export async function renderPreview(nonce: string) {
     fileName: "preview.tsx",
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
   })
-  const view = new Function("React", "Text", "RichText", "KitImage", "KitIcon", "fields", "ctx", "blockLinkAttrs", "block", "primary",
+  const view = new Function("React", "Text", "RichText", "KitImage", "KitIcon", "KitForm", "KitInput", "fields", "ctx", "blockLinkAttrs", "block", "primary",
     `"use strict";\n${outputText}\nreturn view`)
   const registry = {
     [type]: (_block: Block, ctx: BlockRenderContext) =>
       // With its attributes, but without its script: that starts in the created block.
-      withWiring(view(React, Text, RichText, KitImage, KitIcon, fields, ctx, blockLinkAttrs, sample, sample.primary),
+      withWiring(view(React, Text, RichText, KitImage, KitIcon, KitForm, KitInput, fields, ctx, blockLinkAttrs, sample, sample.primary),
         held.source === "paste" && held.script ? held.script.wiring : {}),
   }
   return (

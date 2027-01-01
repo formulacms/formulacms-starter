@@ -1,7 +1,8 @@
 import type { GenericValidator } from "convex/values"
 import { MODULE_CATALOG } from "../../../lib/modules/catalog"
 import type { BlockDescriptorStructure } from "../blocks/identity"
-import type { Primitive } from "../blocks/primitives"
+import { inputProblems, isFormId, newFormId, textsOfInput } from "../blocks/formInputs"
+import { isConsentSentence, type Primitive } from "../blocks/primitives"
 import {
   resolveFieldContract,
   type RichTextContractConfig,
@@ -31,7 +32,7 @@ type BlockDefinitionInput = {
   readonly items?: Primitive
 } & Pick<
   BlockDescriptorStructure,
-  "labels" | "fieldLabels" | "markdownImport" | "coverage" | "localizedSample"
+  "labels" | "fieldLabels" | "markdownImport" | "coverage" | "localizedSample" | "formId" | "inputs"
 >
 
 type AddProblem = (field: string | undefined, rule: DefinitionRule, detail: string) => void
@@ -139,6 +140,23 @@ function blockFactProblems(def: BlockDefinitionInput, add: AddProblem) {
       add("markdownImport", "markdown-import",
         `"${path}" is inside a group or list, where the import cannot write; move the body field to the top of primary and point bodyField at it.`)
   }
+  if (def.inputs !== undefined) {
+    const say = (field: string, detail: string) => add(field, "form-inputs", detail)
+    const wrong = inputProblems(def.inputs)
+    wrong.forEach((detail) => say("inputs", detail))
+    if (!isFormId(def.formId))
+      say("formId", `the form needs an identifier of its own; add this line under type, and never change it: formId: "${newFormId()}",`)
+    else if (def.formId === "contact" && def.type !== "contact-form")
+      say("formId", `"contact" belongs to the Contact Form, so the answers of both would mix; give this form an identifier of its own: formId: "${newFormId()}",`)
+    if (def.requiresModule !== "form")
+      say("requiresModule", 'a block with a form needs the Form module; add the line requiresModule: "form",')
+    const missing = wrong.length ? [] : Object.entries(def.inputs).flatMap(([name, input]) => textsOfInput(name, input)
+      .filter((text) => { const own = paths.get(`primary.${text}`); return !own || !(input.kind === "consent" && text === `${name}Label` ? isConsentSentence(own) : own.kind === "text") })
+      .map((text) => `primary.${text}`))
+    if (missing.length)
+      say("inputs", `the page has no text for ${missing.join(", ")}; write ...inputTexts(inputs) in the primary group.`)
+  } else if (def.formId !== undefined)
+    add("formId", "form-inputs", "only a block with inputs has a formId; add its inputs, or remove the line.")
   for (const entry of def.coverage ?? []) {
     if (!isField(entry.path))
       add(entry.path, "coverage-path",
@@ -223,6 +241,12 @@ export function blockDefinitionProblems(input: {
       "duplicate-type",
       `two descriptors use the type "${type}"; give each block its own type.`
     )
+  }
+  const forms = Object.values(input.definitions)
+  for (const formId of repeated(forms.flatMap((def) => def.formId ?? []))) {
+    const types = forms.filter((def) => def.formId === formId).map(({ type }) => type)
+    add(types[1]!, "formId", "form-inputs",
+      `the blocks ${types.map((type) => `"${type}"`).join(" and ")} have the same formId, so their answers would mix; give the newer one a line of its own: formId: "${newFormId()}",`)
   }
   if (input.entries) {
     for (const type of repeated(input.entries.map((entry) => entry.type))) {

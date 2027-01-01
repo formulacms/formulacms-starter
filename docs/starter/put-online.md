@@ -167,15 +167,41 @@ has. The backend and the pages stay as they are. The message names the block and
 the pages, and after a page it can name the place. Clear each use on the live
 site, then run the command again:
 
-- **No place named.** Remove the block from the page and publish the page. An
-  unpublished page also keeps its last public content, so publish it and then
-  unpublish it again. For a page that was never public, saving the draft is
-  enough.
-- **`language is off`.** Switch that language on in Settings, Languages. Remove
-  the block from the page in that language and publish it. Then switch the
-  language off again.
-- **`in Trash`.** Restore the page, remove the block and publish the page. Or
-  delete the page permanently, and run the command again after it is erased.
+- **No place named.** Each language of a page has its own draft and its own
+  public content. Look at each language by itself, in this order:
+  1. The page was never public, or its public content does not have the block.
+     Remove the block and select **Save**. That is enough. Do not publish the page.
+  2. The page is public with the block. Only Publish removes the block there.
+     **Publish shows visitors the whole draft of that page in that language, and
+     the saved fields that all languages share, such as the social share image.**
+     Copy your unfinished changes first. Then select **Discard unpublished changes**
+     under **More page actions**: the last public words come back. It is there only
+     when the page has changes in that language. Put the shared fields back by hand.
+     Now remove the block and select **Save** and **Publish**. Then put your unfinished
+     changes back, without the block, and select **Save**.
+  3. The page is unpublished, but it was public with the block. It keeps its last
+     public content. If you do not need the page in any language, move it to Trash
+     and delete it permanently: visitors see nothing. If you need it, you must
+     publish it once. **Visitors can see the page until you unpublish it again.**
+     Choose a quiet moment, do the steps of 2, and unpublish the page before you
+     put your unfinished changes back.
+
+  If you are not sure about the public content, start with 1 and run the command
+  again. It names the page again when the public content has the block. The command
+  names no place for a page in the Archive. Bring it back first: **Unarchive** in
+  the page editor, or **Restore** on the Archive screen. Visitors do not see it
+  then. Then follow 1 or 3.
+- **`language is off`.** If you do not need the page in any language, move it to
+  Trash and delete it permanently: visitors see nothing. If you need it, you must
+  add the language again in Settings, Languages. **Visitors then see all published
+  pages and the menus of that language at once.** Choose a quiet moment. Remove
+  the block from the page in that language, as under **No place named**. Then
+  remove the language again at once. For a menu, section 0.6.8 of `CHANGELOG.md`
+  has a way that does not show the language.
+- **`in Trash`.** If you do not need the page, delete it permanently, in every
+  language, and run the command again after it is erased. If you need it, restore
+  it. Visitors do not see it then. Then follow 1 or 3 under **No place named**: a
+  page that was public before is now an unpublished page.
 - **`being erased`.** Wait. FormulaCMS erases the page within a day.
 - **`open AI suggestion`.** The block stands in an AI job for the page, not on
   the page, so an edit of the page does not clear it. This holds for every job
@@ -253,7 +279,9 @@ The warning says which version and commit you chose and what will be removed or
 undone: added pages, changes to existing pages, contact messages and images.
 It shows counts, the newest message time and up to two page titles, without
 showing message text or senders. Unknown backup layouts stop the restore rather
-than give misleading counts. The warning also says:
+than give misleading counts. **A page that you unpublished after that version, or
+a language that you removed after it, becomes public again.** The warning does not
+say this: it only counts such a page as changed. It also says:
 
 > Sign-in: the password from that version comes back. If you changed it since then,
 > sign in with the old one.

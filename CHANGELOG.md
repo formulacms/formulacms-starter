@@ -7,6 +7,141 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.7.0
+
+Run `pnpm site:update` in a site of 0.6.8 to get this version. The data needs no
+step. Your blocks belong to you and an update never changes them, so your Contact form stays
+as it is. To get the new one, follow the steps at the end of this release.
+
+### Added
+
+- A section with a form can be pasted in **Create block**. The form becomes a block with
+  questions: text, long text, email, phone, number, date, choice, multiple choice, tick box
+  and consent. After the paste, the result names what a visitor would see and a block cannot
+  have, also a link in a consent that has no address yet. A hidden input, such as the name of a
+  campaign, is left out and the result does not name it.
+- A form that is written by hand in `site/blocks/`, see "Make a form by hand" in
+  `docs/starter/content-model-authoring.md`.
+- **Duplicate** works for a form, also for the new Contact form, but not for the one of
+  before this release. The copy has its own answers and its own line in the filter of the Inbox.
+- **Inbox** has the messages of every form in one list, with a filter by form and a search by
+  email address.
+- A form can also stand in a panel of the main menu. Visitors send it from every page. Without
+  JavaScript, a visitor sees only the links of the menu. In the Inbox its message has "Main
+  navigation" in the place of the page. A Contact form that you keep from before this release
+  shows the page where the visitor was.
+- `docs/starter/personal-data.md`: what a form stores about a visitor, and how to delete it.
+
+### Changed
+
+- The Contact form of a new site is an ordinary block. Its questions are in the code of the
+  block and their words are on the page, so you can add a question, such as a phone
+  number. It looks the same.
+- In the Inbox, an old message is shown as its three answers, beside the new ones.
+- A form that is sent twice with one press or after a lost connection is stored once. Without
+  JavaScript, or after the page is loaded again, the same answers are stored again. The
+  Contact form of before this release leaves out an equal message for one hour; the new one
+  does not.
+- A question whose words or rules changed while a visitor was writing is asked again.
+
+### Known limits
+
+- A form cannot send a file and cannot have steps. It has 50 questions at most: a
+  paste leaves out the questions after the 50th and names them, and a form that is written by
+  hand with more is refused.
+- The rules `pattern` and `list` of an input are not taken from a paste. They are named in the
+  result. Of `step`, a number keeps only whether it must be a whole number. The result names
+  `step` when it asks for something else than whole numbers or any number.
+- Without JavaScript, a browser does not ask for one box out of several. The server does.
+- Words of a pasted form start in the language of the paste. The check before publishing does
+  not see that a word is in the wrong language.
+- AI never writes or translates the sentence of a consent.
+
+#### Take the new Contact form in an existing site
+
+Without these steps the Contact form works as before. The pages and the messages stay as they
+are, and both forms use the same list in the Inbox.
+
+1. Run the update and commit it. It brings the new files, but not into your block.
+2. Copy `convex/lib/blocks/contactForm.ts` over `site/blocks/contact-form/descriptor.ts`, and
+   `components/blocks/contact-form.tsx` over `site/blocks/contact-form/renderer.tsx`. If you
+   changed your files, bring your changes over by hand. Keep your `custom.css`.
+3. In the new `descriptor.ts`, give these four imports their full address:
+
+   ```ts
+   import { inputTexts, type FormInputs } from "@/convex/lib/blocks/formInputs"
+   import { group, text, richText } from "@/convex/lib/blocks/primitives"
+   import { buildPMDocForContract } from "@/convex/lib/richtext/build"
+   import type { BlockCoverageException } from "@/convex/lib/blocks/identity"
+   ```
+
+   In the new `renderer.tsx`, change one import:
+
+   ```tsx
+   import { contactFormDef, type ContactFormBlock } from "@/site/blocks/contact-form/descriptor"
+   ```
+
+4. Run `pnpm blocks:sync`, `pnpm check:factories` and `pnpm typecheck`.
+5. Look at the page with `pnpm dev`. The questions have the words of FormulaCMS in the language
+   of the page, or in English when FormulaCMS has no words in that language.
+6. Commit, and put the site online as always.
+7. To change the words of the questions, click them in the page editor of your live site, in each
+   language, and select **Save**. Visitors see them after **Publish**. It shows the whole draft of
+   that page in that language, and the saved fields that all languages share, such as the social
+   share image. So first finish your other changes there, or put them back.
+
+#### Go back to 0.6.8
+
+You lose the messages of the new forms, because 0.6.8 cannot store them. Messages of the Contact
+form that you kept from before this release stay, also the ones that came in after the update.
+Delete nothing yet. Do these steps in this order:
+
+1. Find the version that had 0.6.8: the last one that you put online before the update.
+   `pnpm site:prod` printed its number. Run `pnpm site:rollback <number>`. Before the command
+   changes the live site, it shows the date, the number and the commit message of that version
+   and asks `Continue? [y/N]`. Answer `n`: nothing changes. If a block does not fit the earlier
+   code, the command stops before this question and names the block and its places. Then look up
+   the number and the date in the list of your versions; `docs/starter/put-online.md` says where
+   it is. `git show <its commitSha>:starter.release-lock.json` shows `"recipeVersion": "0.6.8"`.
+   Always give the number.
+2. Copy the answers, texts and settings that you want to keep. Steps 3 and 4 delete them, and the
+   backup that the command makes in step 5 no longer has them.
+3. Remove the blocks that you made after the update, while your site still has 0.7.0. Do it in the
+   admin of your live site, in every language of each page:
+   - A page that was never public, or whose public content does not have the block: remove the block
+     and select **Save**. That is enough. Do not publish the page.
+   - Every other page keeps the block in its public content until you publish it again, also a
+     page that you unpublished. **Publish shows visitors the whole draft of that page in that
+     language, and the saved fields that all languages share, such as the social share image.**
+     First read "Deleted and archived blocks" in `docs/starter/put-online.md`. It has the steps
+     that keep unfinished changes private.
+   - A page in **Trash** or **Archive** counts too. The same section says what to do.
+   - **A language that you add again shows visitors its published pages and menus at once.** If your
+     site had a language that it does not have now, read the same section first, and section 0.6.8
+     for a menu.
+   - A panel of a menu: remove the block, then select **Save menu**.
+
+   Leave the files in `site/blocks/` as they are.
+4. In **Inbox**, filter by form. Open each message of a new form and select **Delete message**, then
+   **Delete permanently**. If you took the new Contact form, also delete the messages that came in
+   through it, and only those. They have the same name as the old ones. Do not go by the date: around
+   the moment that you put the new form online, visitors could still send the old one. Open the
+   message and read the words above its answers:
+   - A message of the old form has three answers, under the words `Name`, `Email` and `Message`. In
+     another language they are, for example, `Nom`, `E-mail` and `Message`. Keep it.
+   - A message of the new form has the words that the visitor saw above the questions, such as
+     `Full name (required)`. Delete it.
+
+   If you gave the questions of the new form these same three words, look at the email that you got
+   about the message. For the old form its subject has the name of the visitor, and for the new form
+   the name of the form. When you are not sure, keep the message. Step 5 stops, and the live site
+   stays as it is, while a message of the new form is still there.
+5. Run `pnpm site:rollback` again with the number of step 1 and answer `y`. When a block is
+   still there, the command stops and names the block and the page. Then do step 3 again. When a
+   message of a new form is still there, the command stops and you read:
+   `Today's data in the table "formSubmissions" does not fit that code.` Then do step 4 again. Each
+   time, the live site stays as it is.
+
 ## 0.6.8
 
 Run `pnpm site:update` in a site of 0.6.7 to get this version. Your blocks and your menus do
@@ -72,10 +207,12 @@ has them.
      has blocks, the command stops and the live site stays as it is. This is true only when the
      version that comes back has 0.6.7 or older. A version with 0.6.8 can have blocks in the menu.
 - Blocks of a language that your site does not have now stay stored in the menu, and you do not
-  see them. They stop the command too. Add the language again, remove the blocks from its
-  panels, select **Save menu**, then remove the language again. If you cannot add the language,
-  open the panel in the main language and select **Remove panel**, then **Save menu**. This also
-  deletes the links and texts of the panel, in every language.
+  see them. They stop the command too. To remove them without showing that language, open the
+  panel in the main language and select **Remove panel**, then **Save menu**. This also deletes
+  the links and texts of the panel, in every language, so copy them first. To keep the panel, you
+  must add the language again. **Visitors then see its published pages and menus at once**, so
+  choose a quiet moment. Remove the blocks from its panels, select **Save menu**, then remove the
+  language again at once.
 
 #### The lines in `site/header/main-menu.tsx` and `site/header/phone-menu.tsx`
 

@@ -1513,7 +1513,7 @@ describe("unique page address: transactional policies", () => {
       }))!.page.content!.en!
       if (!("blocks" in localized))
         throw new Error("Expected the page block body")
-      const loaded = currentBlocks(localized.blocks)
+      const loaded = currentBlocks(localized.blocks, "en")
       const body = JSON.parse(
         (loaded[0] as { primary: { body: string } }).primary.body
       ) as { content: Array<{ content?: Array<{ text: string }> }> }

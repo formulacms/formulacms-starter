@@ -3,6 +3,7 @@ import type {
   BlockCoverageException,
   BlockDescriptorStructure,
 } from "@/convex/lib/blocks/identity"
+import type { FormInputs } from "@/convex/lib/blocks/formInputs"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import { walkDef } from "@/convex/lib/blocks/walk"
 
@@ -12,6 +13,8 @@ export type CoverageDescriptor = {
   items?: Primitive
   /** The optional module the block needs (definition fact). */
   requiresModule?: string
+  /** The inputs of its form, by name. */
+  inputs?: FormInputs
   /** The definition's own coverage exceptions; read before `exclusions`. */
   coverage?: readonly BlockCoverageException[]
   preview?: {

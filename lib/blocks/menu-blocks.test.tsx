@@ -9,7 +9,7 @@ import { drawPublicMenuBlocks } from "./menu-blocks.server"
 
 vi.mock("next/navigation", async (actual) => ({ ...(await actual<object>()), usePathname: () => "/en" }))
 vi.mock("next/cache", () => ({ unstable_cache: (read: unknown) => read }))
-vi.mock("@/app/(public)/[locale]/_actions/contact", () => ({ submitContactAction: async () => ({ status: "idle" }) }))
+vi.mock("@/app/(public)/[locale]/_actions/form", () => ({ sendFormAction: async () => ({ status: "sent" }) }))
 // The modules of blocks are on; no page, picture or post is found.
 vi.mock("convex/nextjs", () => ({ fetchQuery: async () => ({ form: true }) }))
 beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}))
@@ -27,12 +27,11 @@ async function menuHtml(type: string, isPreview: boolean) {
 const types = activeBlockTypes(ARCHIVED_BLOCK_TYPES)
 const forms = types.filter((type) => needsForms(readBlockDefinition(type)))
 
-test.each(forms)("in Draft Mode the form of %s in the menu takes no words and sends nothing, as in the page", async (type) => {
+test.each(forms)("the form of %s in the menu names its item for a visitor, and in Draft Mode it sends nothing, as in the page", async (type) => {
   const [visitor, preview] = [await menuHtml(type, false), await menuHtml(type, true)]
-  expect(visitor).toMatch(/<button type="submit"/)
-  expect(visitor).not.toMatch(/readonly/i)
-  expect(preview).not.toMatch(/<button type="submit"/)
-  expect(preview.match(/<(?:input|textarea)[^>]* readonly/gi)).toHaveLength(3)
+  expect(visitor).toMatch(/<input type="hidden" name="_menu" value="news"/)
+  expect(preview).toMatch(/<form [^>]*method="dialog"/)
+  expect(preview).not.toContain('name="_')
 })
 
 test.each(types.filter((type) => !forms.includes(type)))("in Draft Mode %s in the menu is what visitors get", async (type) => {

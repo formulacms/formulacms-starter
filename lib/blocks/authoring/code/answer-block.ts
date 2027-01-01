@@ -1,5 +1,6 @@
 import "server-only"
 
+import { isSentByEnter } from "../../../../convex/lib/blocks/formInputs"
 import { resolveFieldContract } from "../../../../convex/lib/richtext/contracts"
 import { exceedsServerActionBody } from "../../../server-action-body-limit"
 import { assertSiteBlockWritable } from "../../../site/paths"
@@ -16,6 +17,8 @@ import { finalBlock, finalBlockWithoutPaste, hasPastedCss, styleOf, withButtonBo
 import type { CompareResult, ContentList } from "./check-types"
 import { compareBlock, tooManyCells } from "./compare-block"
 import { readContentList } from "./content-list"
+import { formIn, moreTexts, withInputLabels, withInputs, withPastedInputs } from "./form-block"
+import { inputsOfForm } from "./form-inputs"
 import { withInlineTexts } from "./inline-texts"
 import { isReactPaste } from "./is-react-paste"
 import type { PastedCss } from "./keep-css"
@@ -183,8 +186,9 @@ export async function readPaste(
     const styled = withClasses(paste), inside = insideBody(styled.code)
     const { code, lost, cutOnly, moved } = takeOut(inside)
     // A wrong sign inside a part that was cut does no harm. A tag without its end does: the cut may have taken too much.
-    const tree = parseBlockHtml(inside)
-    const warnings = tree.warnings.filter(warning => !isSyntaxError(warning) || warning.code === "missing-end-tag" || cutOnly[warning.range.start] === inside[warning.range.start])
+    const tree = parseBlockHtml(inside), form = formIn(code)
+    const warnings = tree.warnings.filter(warning => !(form && warning.code === "form-mostly") &&
+      (!isSyntaxError(warning) || warning.code === "missing-end-tag" || cutOnly[warning.range.start] === inside[warning.range.start]))
     if (warnings.some(isSyntaxError)) return refused(syntaxWarning, { key: "code.syntax" })
     // A script names a button by a class of the paste as it came.
     const read = readContentList(code, reachedButtons(paste).map(styled.at).map(start =>
@@ -192,6 +196,7 @@ export async function readPaste(
     const nothing = !read.ok && read.refused.code === "empty" && (["form", "table"] as const).find(cut => lost.some(({ key }) => key === cut))
     const refusal = await pasteRefusal(css?.asPasted ?? paste, { ...tree, warnings }, !!react) ?? (nothing && (nothing === "form" ? "code.mostlyForm" : "code.onlyTable"))
     if (refusal) return refused(pasteRefusals[refusal], { key: refusal })
+    if (form && !form.sends.size && !isSentByEnter(inputsOfForm(form))) return refused(pasteRefusals["code.formWithoutButton"], { key: "code.formWithoutButton" })
     if (!read.ok || isReactPaste(inside)) return cannotAdapt([`the paste: ${read.ok ? "react" : read.refused.code}`])
     // The reader of React saw each `style`, so it is asked about the HTML as it was written.
     const asWritten = takeOut(insideBody(paste)).code, plain = react && readContentList(asWritten)
@@ -221,8 +226,9 @@ export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, 
   const unsaved = (block: Refused) => block.reason.split("\n").map(sentence =>
     repairFault(["answer", "the json block", "a definition that can be saved", sentence], sentence))
   try {
-    const answer = readable(given)
+    const form = formIn(read.code), { answer, faults: ofForm } = form ? withPastedInputs(readable(given), form) : { answer: readable(given), faults: [] }
     const answered = readAnswer(answer, { type, label, description: label, icon: "Layers", group: "misc" })
+    if (form && answered.spec) answered.spec = withInputs(answered.spec, form)
     const fields = answered.spec?.primary.fields ?? answer.fields
     // The product writes this itself too: before the comparison, which then finds the classes at their place.
     // An icon beside a text would take its size from the text. Here the pasted CSS gives it.
@@ -232,11 +238,11 @@ export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, 
     const tried = <Result>(check: () => Result) => {
       try { return check() } catch (error) { if (answered.spec) throw error }
     }
-    const result = tried(() => compareBlock(list, { fields, sample: answer.sample, body }))
+    const result = tried(() => compareBlock(list, { fields, sample: form ? { ...answer.sample, ...moreTexts(form) } : answer.sample, body }))
     // Nothing was compared, so nothing may pass as right.
     if (result?.notCompared.some(({ what }) => what === tooManyCells)) return final(cannotAdapt([`the paste: ${tooManyCells}`]))
     // The product writes this itself, so AI never has to know it. The first tag stands before every link in it.
-    const made = withButtonBoxes(body, result?.buttons, result?.ownRatios)
+    const boxed = withButtonBoxes(body, result?.buttons, result?.ownRatios), made = form ? withInputLabels(boxed, form) : boxed
     // Before any check of the sample: a link that had no name in the paste may have none here.
     const spec = answered.spec && withPastedIcons(withUnnamedLinks(answered.spec, result?.unnamed ?? []), result?.icons)
     const finish = (body: string, again: boolean) => finalBlock({
@@ -250,7 +256,7 @@ export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, 
     const checked = block ? !block.ok && "refusedCode" in block ? block.refusedCode : undefined : tried(() => finish(made, false))
     const code = checked && !checked.ok ? codeFaults(checked) : []
     if (block && !block.ok && !code.length && !("unsaved" in block)) return final(block)
-    const differences = result ? pasteFaults(result) : []
+    const differences = [...ofForm, ...(result ? pasteFaults(result) : [])]
     if (block?.ok && !answered.wrong.length) return { ...block, faults: differences, notCopied: notCopied(lost, result!.allowed) }
     const texts = answered.wrong
       // The comparison names the address of a text that is drawn.

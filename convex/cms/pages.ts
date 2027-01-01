@@ -1038,7 +1038,7 @@ export const getForEdit = query({
               liveShared.set(state.locale, base.payload.shared)
           }
         }
-        if (localized) content[state.locale] = currentContent(localized)
+        if (localized) content[state.locale] = currentContent(localized, state.locale)
         if (slug) localizedSlugs[state.locale] = slug
       }
       // A live language lacks the saved shared values when its snapshot's

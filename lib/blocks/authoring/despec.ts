@@ -120,6 +120,8 @@ export function blockDefinitionToSpec(
     ...(def.markdownImport
       ? { markdownImport: structuredClone(def.markdownImport) }
       : {}),
+    ...(def.formId ? { formId: def.formId } : {}),
+    ...(def.inputs ? { inputs: structuredClone(def.inputs) } : {}),
     ...(def.coverage ? { coverage: structuredClone([...def.coverage]) } : {}),
     ...(def.localizedSample
       ? { localizedSample: structuredClone(def.localizedSample) as BlockSpec["localizedSample"] }

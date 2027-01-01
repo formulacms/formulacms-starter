@@ -2,6 +2,7 @@ import { parse, parseFragment, type DefaultTreeAdapterTypes as D } from "parse5"
 import { siteCss } from "../../../site/generated-outputs"
 import { lookIn, winner, withIconFields, withPhotoClasses, withPhotoFields } from "./css-pictures"
 import { canBeBuilt, cssString, filesIn, readCss, withoutFiles, type CssAtRule, type CssDeclaration, type CssNode, type CssRoot, type CssRule } from "./css-tools"
+import { isSendInput, pastedForm } from "./form-inputs"
 import { iconFont } from "./content-list"
 import { paintOfClass } from "./drawing"
 import { packageAt } from "./keep-script"
@@ -18,6 +19,7 @@ const isTag = (node: D.Node | null | undefined): node is Tag => !!node && "tagNa
 const inside = (node: D.Node): D.ChildNode[] => "childNodes" in node ? node.childNodes : []
 const all = (node: D.Node): Tag[] => inside(node).flatMap(child => isTag(child) ? [child, ...all(child)] : [])
 const value = ({ attrs }: Tag, name: string) => attrs.find(attr => attr.name === name)?.value
+const isIn = (tag: Tag, host: Tag): boolean => tag.parentNode === host || (isTag(tag.parentNode) && isIn(tag.parentNode, host))
 const classesOf = (tag: Tag) => (value(tag, "class") ?? "").split(/\s+/).filter(Boolean)
 const textOf = (node: D.Node): string => "value" in node ? node.value : inside(node).map(textOf).join("")
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -26,7 +28,7 @@ const bare = (name: string) => name.replace(/\\(.)/g, "$1")
 const hasWords = (node: D.Node) => inside(node).some(child => "value" in child && child.value.trim())
 
 const inert = /^(?:script|style|link|meta|title|template|noscript|base)$/
-/** A block cannot hold these. */
+/** A block cannot hold these, except the one form that `pastedForm` finds, with its inputs. */
 const cut = /^(?:form|table|iframe|video|audio|select|textarea|input|object)$/
 const noMark = /^(?:br|wbr|source|picture|track|html|head|body)$/
 /** Tags in a sentence. In a formatted text they stand without a class. */
@@ -57,6 +59,11 @@ const looks: Record<string, string> = {
   blockquote: "display: block; margin: 1em 40px;", figure: "display: block; margin: 1em 40px;", address: "display: block; font-style: italic;",
   pre: "display: block; margin: 1em 0; font-family: monospace; font-size: 13px; white-space: pre;",
   button: "display: inline-block; box-sizing: border-box; padding: 1px 6px; border: 2px outset buttonborder; background: buttonface; color: buttontext; font: 13.3333px Arial, sans-serif; letter-spacing: normal; text-align: center; text-decoration: none; text-transform: none;",
+  // A form, a label and the inputs: https://html.spec.whatwg.org/multipage/rendering.html#form-controls
+  form: "display: block;", fieldset: "display: block; margin: 0 2px; padding: .35em .75em .625em; border: 2px groove threedface;", legend: "display: block; padding: 0 2px;",
+  input: "display: inline-block; box-sizing: content-box; padding: 1px 2px; border: 2px inset buttonborder; background: field; color: fieldtext; font: 13.3333px Arial, sans-serif; letter-spacing: normal; text-align: start; text-transform: none;",
+  textarea: "display: inline-block; box-sizing: content-box; padding: 2px; border: 1px solid buttonborder; background: field; color: fieldtext; font: 13.3333px monospace; letter-spacing: normal; text-align: start; text-transform: none;",
+  select: "display: inline-block; box-sizing: border-box; padding: 0; border: 1px solid buttonborder; background: field; color: fieldtext; font: 13.3333px Arial, sans-serif; letter-spacing: normal; text-align: start; text-transform: none;",
   strong: "font-weight: bold;", b: "font-weight: bold;", em: "font-style: italic;", cite: "font-style: italic;", small: "font-size: smaller;",
   code: "font-family: monospace; font-size: 13px;", kbd: "font-family: monospace; font-size: 13px;", mark: "background: yellow; color: black;",
   u: "text-decoration: underline;", ins: "text-decoration: underline;", s: "text-decoration: line-through;", del: "text-decoration: line-through;",
@@ -110,14 +117,15 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
   if (!await hasOwnCss(paste)) return { paste: withPhotoClasses(paste), lost: [] }
   const page = /<body[\s>]/i.test(paste) ? parse(paste, { sourceCodeLocationInfo: true }) : parseFragment(paste, { sourceCodeLocationInfo: true })
   const every = all(page), lost: Lost[] = [], fonts: string[] = []
-  const within = (tag: Tag, names: RegExp): boolean => isTag(tag.parentNode) && (names.test(tag.parentNode.tagName) || within(tag.parentNode, names))
+  const within = (tag: Tag, names: RegExp): boolean => isTag(tag.parentNode) && ((tag.parentNode !== form?.tag && names.test(tag.parentNode.tagName)) || within(tag.parentNode, names))
+  const form = pastedForm(page), ofForm = new Set<Tag>(form ? [form.tag, ...form.controls.keys(), ...every.filter(tag => isSendInput(tag) && isIn(tag, form.tag))] : [])
   const pageTags = every.filter(({ tagName }) => /^(?:html|body)$/.test(tagName)), host = pageTags.find(({ tagName }) => tagName === "body")
   // A block draws a picture without its <picture>. One that has a look is a box around it, and becomes a <span>, which a browser draws alike.
   // What stands in a drawing belongs to its file.
   const inDrawing = (tag: Tag) => within(tag, /^svg$/)
   const styles = every.filter(tag => tag.tagName === "style" && !inDrawing(tag)).map(textOf).join("\n"), namesPicture = /(?<![\w.#-])picture(?![\w-])/i.test(styles.replace(/\/\*[^]*?\*\//g, ""))
   const isBox = (tag: Tag) => tag.tagName === "picture" && !!tag.sourceCodeLocation?.endTag && (namesPicture || ["class", "id", "style"].some(name => value(tag, name)))
-  const body = every.filter(tag => tag.sourceCodeLocation && !inert.test(tag.tagName) && (isBox(tag) || !noMark.test(tag.tagName)) && !cut.test(tag.tagName) &&
+  const body = every.filter(tag => tag.sourceCodeLocation && !inert.test(tag.tagName) && (isBox(tag) || !noMark.test(tag.tagName)) && (ofForm.has(tag) || !cut.test(tag.tagName)) &&
     !within(tag, /^(?:head|script|style|template|noscript|form|table|iframe|video|audio|select|object|svg)$/))
   const edits: { start: number; end: number; by: string }[] = []
   const takeAway = (tag: Tag) => { const at = tag.sourceCodeLocation; if (at) edits.push({ start: at.startOffset, end: at.endOffset, by: "" }) }
@@ -325,6 +333,8 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
     const tag = name.toLowerCase()
     if (tag === "*") return name
     if (tag === "a") return "a:where(:not(.tag-button))"
+    // The lines of a list carry no class.
+    if (tag === "option") return tag
     if (drawing.test(tag)) return `${name}:where(:not([data-icon-place] *))`
     // Paragraphs that follow each other are one text. Its box has the mark, and gives them its space.
     const prose = tag === "p" ? `.prose ${hasRowsOfText ? "" : "> "}p:not(.tag-p *)` : tag === highlight ? "mark:not([class])" : inProse[tag] && (inText.test(tag) ? `:is(${inProse[tag]}):not([class])` : `.prose ${inProse[tag]}`)
@@ -648,6 +658,9 @@ export async function keepCss(paste: string, type: string, root = process.cwd())
       `:where(ul, ol):where(:not(.prose *)) { list-style: none; }`,
       `/* A list that the paste did not have adds no box. */\n:where(ul:not([class], .prose *)) { display: contents; }`,
       ...Object.keys(looks).filter(tag => looksOf.has(tag)).map(tag => `:where(.tag-${tag}) { ${looks[tag]} }`),
+      // The browser draws the button of a choice and a tick box itself.
+      ...([["radio", "3px 3px 0 5px"], ["checkbox", "3px 3px 3px 4px"]] as const).filter(([type]) => looksOf.has("input") && body.some(tag => tag.tagName === "input" && (value(tag, "type") ?? "").toLowerCase() === type))
+        .map(([type, margin]) => `:where(.tag-input[type="${type}"]) { box-sizing: border-box; margin: ${margin}; padding: 0; border: 0; background: none; }`),
       ...(looksOf.has("p") ? [`/* Paragraphs of one text have the space of its box. */\n:where(.tag-p > .prose) { display: contents; margin: inherit; }\n:where(.tag-p > .prose > p) { margin: inherit; }\n:where(.tag-p > .prose > p:first-child) { margin-top: 0; }\n:where(.tag-p > .prose > p:last-child) { margin-bottom: 0; }`] : []),
       ...(highlight ? [`/* A highlight here is the <${highlight}> of the paste. */\n:where(mark:not([class])) { ${`background: none; color: inherit; ${looks[highlight] ?? ""}`.trim()} }`] : []),
       ...(hasRowsOfText ? [] : [":where(.prose :is(li, blockquote) > p) { margin: 0; }"]),

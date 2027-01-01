@@ -164,7 +164,8 @@ The hand-written files import them and remain ordinary source files.
 - Read `docs/starter/content-model-authoring.md` before creating or changing a
   content type or Block Type. For a block, "Write a block by hand" gives every
   key of its entry in the block list, and "What the code of a block needs" gives
-  the rules for its text, pictures, classes and optional fields.
+  the rules for its text, pictures, classes and optional fields. For a form,
+  "Make a form by hand" gives the kinds of questions.
 - Do not add maintainer planning docs, private project history, or commercial
   strategy. Keep only technical ADRs that explain shipped behavior.
 - Keep docs focused on clone, environment setup, local development, deployment,

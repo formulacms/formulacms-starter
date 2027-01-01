@@ -146,7 +146,7 @@ describe("createSampleBlock", () => {
   ] as const)("contact-form sample copy follows the %s tab", blockProfile(["contact-form"]), (locale, language, heading) => {
     const block = createSampleBlock("contact-form", { locale })
     const primary = block.primary as Record<string, unknown>
-    expect(Object.keys(primary).sort()).toEqual(["heading", "submitLabel", "thankYouMessage"])
+    expect(Object.keys(primary).sort()).toEqual(["emailLabel", "emailPlaceholder", "heading", "messageHelp", "messageLabel", "messagePlaceholder", "nameLabel", "namePlaceholder", "submitLabel", "thankYouMessage"])
     expect(richTextToPlainText(primary.heading as string)).toBe(heading)
     expect(primary.submitLabel).toBe(CONTACT_EDITABLE_DEFAULTS[language].submitLabel)
     expect(primary.thankYouMessage).toBe(CONTACT_EDITABLE_DEFAULTS[language].thankYouMessage)
@@ -154,12 +154,12 @@ describe("createSampleBlock", () => {
     expect(() => validateBlocksRichText([block])).not.toThrow()
   })
 
-  test("O10/Q1/Q2: contact-form accepts only the three approved editable fields", blockProfile(["contact-form"]), () => {
+  test("O10/Q1/Q2: contact-form accepts only its heading, its two messages and the words of its questions", blockProfile(["contact-form"]), () => {
     const block = createSampleBlock("contact-form")
     const validator = blockDefs["contact-form"].validator
     const primary = block.primary as Record<string, unknown>
-    expect(validate(validator, { ...block, primary: { heading: primary.heading } })).toBe(true)
-    for (const key of ["eyebrow", "body", "privacyNote", "formTitle", "formDescription", "nameLabel", "namePlaceholder", "nameError", "emailLabel", "emailPlaceholder", "emailError", "messageLabel", "messagePlaceholder", "messageError", "submittingLabel", "successTitle", "successMessage", "throttleMessage", "networkMessage"]) {
+    expect(validate(validator, { ...block, primary: { heading: primary.heading, nameLabel: "Name", emailLabel: "Email", messageLabel: "Message" } })).toBe(true)
+    for (const key of ["eyebrow", "body", "privacyNote", "formTitle", "formDescription", "nameError", "emailError", "messageError", "submittingLabel", "successTitle", "successMessage", "throttleMessage", "networkMessage"]) {
       expect(validate(validator, { ...block, primary: { ...primary, [key]: "Removed copy" } }), key).toBe(false)
     }
     expect(validate(validator, { ...block, items: [] })).toBe(false)
@@ -222,9 +222,8 @@ describe("createSampleBlock", () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
-  for (const type of ["contact-form", fixtureButtonsType] as const)
-    test(`a placeholder-filled design is not treated as settled content (${type})`, blockProfile(type === "contact-form" ? [type] : []), () => {
-      // Guards the negative side of the check the verifier's rule 3 depends on.
-      expect(hasCuratedPreview(type)).toBe(false)
-    })
+  test("a placeholder-filled design is not treated as settled content", () => {
+    // Guards the negative side of the check the verifier's rule 3 depends on.
+    expect(hasCuratedPreview(fixtureButtonsType)).toBe(false)
+  })
 })

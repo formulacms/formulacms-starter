@@ -533,7 +533,7 @@ describe("whole-page saved-content duplication", () => {
     await owner.mutation(api.cms.publication.saveLocaleDraft, {
       pageId: result.pageId, locale: "en", slug: loaded.page.slug,
       expectedDraftGeneration: 1, expectedLifecycleGeneration: 1,
-      draft: { pageType: "page", localized, blocks: currentBlocks(blocks ?? []) },
+      draft: { pageType: "page", localized, blocks: currentBlocks(blocks ?? [], "en") },
     })
     const reloaded = await owner.query(api.cms.pages.getForEdit, { id: result.pageId })
     expect(reloaded?.page.content).toEqual(loaded.page.content)
@@ -820,7 +820,7 @@ describe("duplicate presentation metadata", () => {
           draft: {
             pageType: "page",
             localized: { title: "Owner edited title" },
-            blocks: currentBlocks((english.content as { blocks: StoredBlock[] }).blocks),
+            blocks: currentBlocks((english.content as { blocks: StoredBlock[] }).blocks, "en"),
           },
         },
       })

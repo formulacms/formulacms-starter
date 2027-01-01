@@ -74,14 +74,15 @@ test("Inbox opens: the lists and one message", async () => {
     })
   })
   await widen("formSubmissions")
-  const rows = [await as.query(api.cms.formSubmissions.getForAdmin, { id })]
+  const rows: unknown[] = [await as.query(api.cms.formSubmissions.getForAdmin, { id })]
   for (const status of ["all", "unread", "failed"] as const) {
     rows.push(...(await as.query(api.cms.formSubmissions.listForAdmin, { status })))
     rows.push(...(await as.query(api.cms.formSubmissions.listForAdminPaginated, { status, paginationOpts })).page)
   }
   expect(rows).toHaveLength(7)
+  expect(rows[0]).toMatchObject({ lines: [{ name: "name", value: "Ada" }, { name: "email" }, { name: "message" }] })
   for (const row of rows) {
-    expect(row).toMatchObject({ _id: id, payload: { name: "Ada" } })
+    expect(row).toMatchObject({ _id: id, form: "contact" })
     expect(row).not.toHaveProperty("laterField")
   }
 })

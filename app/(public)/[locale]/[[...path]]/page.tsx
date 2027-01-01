@@ -12,6 +12,7 @@ import { loadPublicBranding as loadBrandingUrls } from "@/lib/blocks/public-site
 import { PageScriptsPlace } from "@/lib/blocks/site-scripts.server"
 import { readInIdGroups } from "@/lib/cms/batched-read"
 import { fillPageLists } from "@/lib/cms/fill-page-lists"
+import { readPublicPage } from "@/lib/cms/public-page"
 import { buildBlockRenderContext } from "@/lib/blocks/render-context"
 import { holdBlocks } from "@/components/blocks/block-place.server"
 import { toPublicPath } from "@/lib/pages/url"
@@ -127,19 +128,7 @@ const loadPreviewPage = cache(
       .then((result) => result?.page ?? null)
       .catch(() => null)
 )
-const loadPublicPage = cache(
-  (id: Id<"pages">, locale: string, languageVersion: number) =>
-    requiredCmsRead(
-      () =>
-        fetchQuery(api.cms.pages.getPublicPageById, {
-          id,
-          locale,
-          languageVersion,
-        }),
-      ["cms-page", id, locale, String(languageVersion)],
-      [CMS_TAGS.pages]
-    )
-)
+const loadPublicPage = cache(readPublicPage)
 // Navigation alternates (M05 C5): one entry per enabled locale with a current
 // routable version; `indexable` marks the SEO alternates.
 const loadLocaleAlternates = cache(
@@ -522,6 +511,7 @@ async function renderCmsPage(
     isPreview,
     languageVersion: config.languageVersion,
     publicPath: formPath,
+    pageId: page._id,
   })
 
   // Structured data for indexable pages (skipped in preview / when noindex).

@@ -10,9 +10,9 @@ import { classParts, ownName, pseudoElements } from "./paint-containment"
 type Fields = Record<string, FieldSpec>
 const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value)
 
-/** The fields of an answer without the mark for the small editor: only the product writes it. */
+/** The fields of an answer without the marks that only the product writes: for the small editor, and for the sentence of a consent. */
 const withoutMark = (value: unknown): unknown => Array.isArray(value) ? value.map(withoutMark) : isRecord(value)
-  ? Object.fromEntries(Object.entries(value).filter(([name]) => name !== "smallEditor" || isRecord(value[name])).map(([name, inner]) => [name, withoutMark(inner)])) : value
+  ? Object.fromEntries(Object.entries(value).filter(([name]) => (name !== "smallEditor" && name !== "consent") || isRecord(value[name])).map(([name, inner]) => [name, withoutMark(inner)])) : value
 
 const decoration = new RegExp(`^(?:${pseudoElements})$`)
 /** Whether a class may style the <span> of a text inside its own tag. A decoration, or a tag of another name, is not that span. */

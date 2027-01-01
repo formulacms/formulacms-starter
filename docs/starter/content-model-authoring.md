@@ -477,6 +477,140 @@ For a block with data of its own, such as bookings, see
 carousel or a script, see
 [Scripts and animations](site-folder.md#scripts-and-animations).
 
+### Make a form by hand
+
+A form is a block with questions. Write the questions once, in `inputs` of the
+descriptor. The browser check, the check on the server, the Inbox and the email
+all read them there. The Contact form in `site/blocks/contact-form/` is such a
+block too: you can change it, or use **Duplicate** in the admin and start from
+the copy. This is not true for a Contact form that your site keeps from before
+0.7.0: it has no `inputs`, and **Duplicate** refuses it. The section 0.7.0 in
+`CHANGELOG.md` shows how to take the new one. Visitors see a form only when the
+modules Email, Inbox and Form are on.
+
+This example asks for a name, an email address and a day. Start with the steps of
+[Write a block by hand](#write-a-block-by-hand), with the type `visit-request`.
+
+1. In `descriptor.ts`, write the questions and take their texts into the fields:
+
+   ```ts
+   import { v, type Infer } from "convex/values"
+   import { inputTexts } from "@/convex/lib/blocks/formInputs"
+   import { group, text } from "@/convex/lib/blocks/primitives"
+
+   const inputs = {
+     name: { kind: "text", required: true, autocomplete: "name" },
+     email: { kind: "email", required: true, autocomplete: "email" },
+     day: { kind: "date", earliest: "today" },
+   } as const
+
+   const primary = group({ ...inputTexts(inputs), sendText: text() })
+
+   export const visitRequestDef = {
+     type: "visit-request" as const,
+     requiresModule: "form" as const,
+     inputs,
+     labels: {
+       en: { label: "Visit request", description: "Asks for a day to visit." },
+       fr: { label: "Demande de visite", description: "Demande un jour de visite." },
+     },
+     primary,
+     validator: v.object({
+       id: v.string(),
+       type: v.literal("visit-request"),
+       enabled: v.boolean(),
+       primary: primary.validator,
+     }),
+     preview: {
+       primary: { nameLabel: "Name", emailLabel: "Email", dayLabel: "Day", sendText: "Send" },
+     },
+     aiHint: {
+       purpose: "A form that asks for a day to visit.",
+       fields: "[sendText]\nThe words of the button.\n[/sendText]",
+     },
+   }
+   export const visitRequestBlock = visitRequestDef.validator
+   export type VisitRequestBlock = Infer<typeof visitRequestBlock>
+   ```
+
+   `inputTexts` makes the text fields of each question: `nameLabel`, `nameHelp`
+   and `namePlaceholder`. The owner writes them on the page, in each language.
+   A question without a label is not shown.
+
+2. In `renderer.tsx`, draw the form with `KitForm` and each question with
+   `KitInput`. The `id` of an input is the id of the block, a `-` and its name:
+
+   ```tsx
+   import { bindBlockFields, KitForm, KitInput, Text } from "@/components/block-kit"
+   import type { BlockRenderContext } from "@/lib/blocks/links"
+   import { visitRequestDef, type VisitRequestBlock } from "./descriptor"
+
+   export function VisitRequest({ block, ctx }: { block: VisitRequestBlock; ctx: BlockRenderContext }) {
+     const fields = bindBlockFields(visitRequestDef, block)
+     return (
+       <section className="mx-auto max-w-prose-content">
+         <KitForm fields={fields} ctx={ctx} className="grid gap-4">
+           <label htmlFor={`${block.id}-name`}><Text fields={fields} fieldPath="primary.nameLabel" ctx={ctx} /></label>
+           <KitInput fields={fields} ctx={ctx} name="name" className="rounded border border-input p-2" />
+           <Text id={`${block.id}-name-help`} fields={fields} fieldPath="primary.nameHelp" ctx={ctx} />
+           <label htmlFor={`${block.id}-email`}><Text fields={fields} fieldPath="primary.emailLabel" ctx={ctx} /></label>
+           <KitInput fields={fields} ctx={ctx} name="email" className="rounded border border-input p-2" />
+           <Text id={`${block.id}-email-help`} fields={fields} fieldPath="primary.emailHelp" ctx={ctx} />
+           <label htmlFor={`${block.id}-day`}><Text fields={fields} fieldPath="primary.dayLabel" ctx={ctx} /></label>
+           <KitInput fields={fields} ctx={ctx} name="day" className="rounded border border-input p-2" />
+           <Text id={`${block.id}-day-help`} fields={fields} fieldPath="primary.dayHelp" ctx={ctx} />
+           <button type="submit" className="rounded bg-primary p-2 text-primary-foreground">
+             <Text fields={fields} fieldPath="primary.sendText" ctx={ctx} />
+           </button>
+         </KitForm>
+       </section>
+     )
+   }
+   ```
+
+3. Run `pnpm check:factories`. It stops and prints a line such as
+   `formId: "form-…",`. Add that line under `type` in `descriptor.ts`, and never
+   change it: the Inbox keeps the answers of the form under it. Two blocks with
+   one `formId` are refused. **Duplicate** in the admin gives the copy its own.
+
+After sending, the visitor reads "Thank you. Your message was sent." in the
+language of the page. To use words of your own, add a text field, for example
+`thanks`, and write `sentPath="primary.thanks"` in `KitForm`. Nobody sees these
+words before sending, so name the field in `descriptor.ts`, under `preview`, or
+the check of the fields stops:
+
+```ts
+coverage: [
+  { path: "primary.thanks", status: "unsupported" as const, reason: "Shown after sending." },
+],
+```
+
+The kinds of questions:
+
+| `kind` | What the visitor gives | Rules that you can add |
+| --- | --- | --- |
+| `text` | One line, 200 characters at most | `minLength`, `maxLength` (up to 1,000) |
+| `longText` | Several lines, 5,000 characters at most | `minLength`, `maxLength` (up to 20,000) |
+| `email` | An email address | `sender: "email"` on the one that replies go to, when the form has more than one |
+| `phone` | A phone number with 5 digits or more | |
+| `number` | A number | `min`, `max`, `whole` |
+| `date` | A day | `earliest`, `latest`: a day such as `"2027-03-01"`, or `"today"` |
+| `choice` | One of your `options` | `empty: true` starts without an answer |
+| `multipleChoice` | Any of your `options` | `most` |
+| `checkbox` | One box | |
+| `consent` | One box at a sentence that can hold links | |
+
+In the main language, the sentence of a consent is the one of the section that
+you pasted. Read it, and write it in the language of your page, before you
+publish. In every other language it starts empty.
+
+Each kind can have `required: true`. A form has 50 questions at most, and no
+input for a file. To change a question that visitors answered already, change its
+label or its rules. Keep its name: a new name is a new question. Answers that are
+stored keep the words that the visitor saw.
+
+What is stored, and how to delete it: [Stored personal data](personal-data.md).
+
 ### What the code of a block needs
 
 Write each text, rich text and image field with `<Text>`, `<RichText>` or
@@ -532,6 +666,10 @@ card with a picture. Every block that a page can have works there, also one of y
 Each language has its own blocks: choose the language above the menu first, or take them
 over with **Copy from…**. The blocks stand below the links of the panel, and a block is as
 wide as the panel. The footer has no blocks.
+
+A form works there as on a page. In the **Inbox**, its messages are under the same form,
+with **Main navigation** in the place of the page. A Contact Form whose files are still those
+of 0.6.8 shows the page where the visitor was instead.
 
 The public menu is drawn by `site/header/main-menu.tsx` and `site/header/phone-menu.tsx`. A
 site that began before 0.6.8 needs a few lines in these two files before visitors see the

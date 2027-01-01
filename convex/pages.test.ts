@@ -2360,7 +2360,7 @@ describe("Markdown body is created with its page", () => {
     })
     const saved = await owner.query(api.cms.pages.getForEdit, { id })
     expect(saved).toMatchObject({ page: { status: "draft", content: { en: { blocks: [block] } } } })
-    const savedBody = currentBlocks((saved!.page.content!.en as { blocks: StoredBlock[] }).blocks)[0]
+    const savedBody = currentBlocks((saved!.page.content!.en as { blocks: StoredBlock[] }).blocks, "en")[0]
     expect(savedBody).toEqual(block)
     const stored = asFixtureProse(savedBody).primary.body
     expect(stored).toBe(body)

@@ -2,21 +2,22 @@ import { ConvexError } from "convex/values"
 import { readBlockDefinition, type Block } from "./index"
 import type { BlockStructure } from "./identity"
 import { acceptBlocks, currentBlock, strangeFields, unseenPaths, withoutPaths, type StoredBlock } from "./keptFields"
+import { withFormTexts } from "./formTexts"
 import { withoutHandRows } from "./listSettings"
 import { openRemovals, withoutFields } from "./removedFields"
 import type { Doc } from "../../_generated/dataModel"
 
 // The same list gives the same reading, so a preview sees "nothing changed".
-const readings = new WeakMap<object, Block[]>()
+const readings = new WeakMap<object, { locale: string; blocks: Block[] }>()
 
-/** Stored blocks as the definitions of today read them. */
-export function currentBlocks(stored: readonly (StoredBlock | BlockStructure)[]): Block[] {
+/** Stored blocks as the definitions of today read them. `locale`: the language of the page they stand on. */
+export function currentBlocks(stored: readonly (StoredBlock | BlockStructure)[], locale: string): Block[] {
   const known = readings.get(stored)
-  if (known) return known
+  if (known?.locale === locale) return known.blocks
   // `currentBlock` builds the exact shape of the definition: the one place
   // where a stored block becomes a `Block`.
-  const blocks = stored.map((block) => currentBlock(block, readBlockDefinition) as Block)
-  readings.set(stored, blocks)
+  const blocks = stored.map((block) => currentBlock(block, readBlockDefinition, locale) as Block)
+  readings.set(stored, { locale, blocks })
   return blocks
 }
 
@@ -26,18 +27,27 @@ export function currentBlocks(stored: readonly (StoredBlock | BlockStructure)[])
  * first, so the pages of before still draw a removed field for a moment. The
  * new pages do not read it, and the job deletes it when they are online.
  */
-export const publicBlocks = (stored: readonly StoredBlock[]) =>
-  stored.map((block) => currentBlock(block, readBlockDefinition, true) as Block)
+export const publicBlocks = (stored: readonly StoredBlock[], locale: string) =>
+  stored.map((block) => currentBlock(block, readBlockDefinition, locale, true) as Block)
+
+/**
+ * For the drawing of a public page or menu: the words that a form does not have, as `publicBlocks` fills them in. `site:prod`
+ * builds the pages while the backend of before is still live: without this, the first pages have no input for a new question.
+ */
+export function withPublicFormTexts<B extends BlockStructure | StoredBlock>(block: B, locale: string): B {
+  const def = readBlockDefinition(block.type), primary = block.primary as Record<string, unknown>
+  return def?.inputs ? { ...block, primary: withFormTexts(def, primary, primary, locale, true) } : block
+}
 
 export type CurrentContent<C> = {
   [K in keyof C]: K extends "blocks" ? Block[] | Extract<C[K], undefined> : C[K]
 }
 
 /** Page content with its blocks as the definitions of today read them. */
-export function currentContent<C extends object>(content: C): CurrentContent<C>
-export function currentContent(content: object) {
+export function currentContent<C extends object>(content: C, locale: string): CurrentContent<C>
+export function currentContent(content: object, locale: string) {
   return "blocks" in content && Array.isArray(content.blocks)
-    ? { ...content, blocks: currentBlocks(content.blocks) }
+    ? { ...content, blocks: currentBlocks(content.blocks, locale) }
     : content
 }
 

@@ -44,6 +44,7 @@ export const pasteRefusals = {
   "code.siteHeaderOrFooter": "This is a site header or footer, not a block. Paste or describe one page section.",
   "code.onlyTable": "Tables can't be copied yet.",
   "code.mostlyForm": "Forms can't be copied yet.",
+  "code.formWithoutButton": "Visitors can't send this form because it has no button. Add a button that sends it inside the form, then paste again.",
   "code.severalBlocks": "Please paste one block at a time.",
   "code.noLook": "The look of this section is not in the paste. Paste its CSS too, inside a style tag.",
   "code.noTailwind": "This section can't be copied. Use Snapshot instead.",

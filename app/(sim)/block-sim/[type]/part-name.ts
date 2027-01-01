@@ -35,6 +35,7 @@ const FRENCH: Record<string, string> = {
   Buttons: "Boutons",
   Button: "Bouton",
   Link: "Lien",
+  Input: "Champ de saisie",
 }
 
 /** "Cards" gives "Card"; nothing for a name without a plain plural. */

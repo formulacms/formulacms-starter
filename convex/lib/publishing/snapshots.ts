@@ -1214,7 +1214,7 @@ export function withoutUnknownBlocks(
     })
     return { ...content, blocks }
   }
-  const content = currentContent(known(publicPart(payload.localized.content, list)))
+  const content = currentContent(known(publicPart(payload.localized.content, list)), locale)
   const publicContent = known(publicPage.content[locale] ?? {})
   return {
     payload: { ...payload, localized: { ...payload.localized, content } },

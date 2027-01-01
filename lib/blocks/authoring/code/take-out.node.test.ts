@@ -22,8 +22,11 @@ describe("what a block cannot hold", () => {
     // The forms of real free sections, written new. The radio buttons of a table are no form of their own.
     ["a table with radio buttons beside a title, and its frame", `<section>\n${title}\n<div class="overflow-auto">\n<table><tbody><tr>\n<td><input name="plan" type="radio"></td></tr></tbody></table></div>\n<a href="#">Read more</a></section>`,
       `<section>${title}<a href="#">Read more</a></section>`, ["table"]],
-    ["a form, with all that is in it", `<section>${title}\n<form action="#">${field}\n<button>Send</button></form><p>No spam.</p></section>`,
+    ["a form without an input that a block has, with all that is in it", `<section>${title}\n<form action="#"><label>Photo <input type="file"></label>\n<button>Send</button></form><p>No spam.</p></section>`,
       `<section>${title}<p>No spam.</p></section>`, ["form"]],
+    // The only email input is required, and the result says so.
+    ["the address of a form, which stays", `<section>${title}\n<form action="/send" method="post">${field}\n<button>Send</button></form><p>No spam.</p></section>`,
+      `<section>${title}<form >${field}<button>Send</button></form><p>No spam.</p></section>`, ["input-required"]],
     ["a map that fills the back, and two loose fields with their labels", `<section class="relative">
 <div class="absolute inset-0"><iframe src="https://maps.google.com/maps?q=Quebec" title="map"></iframe></div>
 <div class="p-8">${title}<div class="mb-4"><label for="a">Mail</label>\n<input id="a"></div><div><label for="b">Message</label><textarea id="b"></textarea></div><button>Send</button></div></section>`,
@@ -59,9 +62,9 @@ describe("what a block cannot hold", () => {
       .toEqual([`<div x-data="{ open: false }">${title}<img alt="Our &quot;tour&quot;" hidden></div>`, []])
   })
 
-  it("a form in a closed window goes and is named, and the rest of the window stays", () => {
+  it("a form in a closed window stays, and a second form goes and is named", () => {
     expect(cut(`<section>${title}<dialog class="p-4"><h3>Write to us</h3><form>${field}</form></dialog><dialog><form>${field}</form></dialog></section>`))
-      .toEqual([`<section>${title}<dialog class="p-4"><h3>Write to us</h3></dialog></section>`, ["form", "form"]])
+      .toEqual([`<section>${title}<dialog class="p-4"><h3>Write to us</h3><form>${field}</form></dialog></section>`, ["form", "input-required"]])
   })
 
   it("a paste without any such part stays as it is, empty boxes included", () => {
@@ -144,7 +147,7 @@ describe("a part that a script opens and closes", () => {
     expect(cut(`<div class="flex">${colour("Red", false, icon("selected"))}${colour("Blue", true, icon("selected"))}</div>`))
       .toEqual([`<div class="flex">${colour("Red", false, closed(icon("selected")))}${colour("Blue", true, icon("selected"))}</div>`, []])
     // A box that only a form fills goes with it, as everywhere.
-    expect(cut(`<section x-data="{ open: false }">${title}<div class="p-4"><div x-show="open"><form>${field}</form></div></div></section>`))
+    expect(cut(`<section x-data="{ open: false }">${title}<div class="p-4"><div x-show="open"><form><input type="file"></form></div></div></section>`))
       .toEqual([`<section x-data="{ open: false }">${title}</section>`, ["form"]])
   })
   it("a question and the answer that it opens become one native part, and each line keeps its number (Landwind)", () => {

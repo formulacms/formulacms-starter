@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises"
 import { posix } from "node:path"
 import ts from "typescript"
 import { readBlockDefinition } from "@/convex/lib/blocks"
+import { newFormId } from "@/convex/lib/blocks/formInputs"
+import { withFormTexts } from "@/convex/lib/blocks/formTexts"
 import { scanCss, walkCss } from "@/lib/design-system/css-scan"
 import { resolveBlockPresentation, type BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
 import { SITE_PRESENTATION_DEFAULTS } from "@/components/blocks/presentations/site-defaults"
@@ -41,8 +43,11 @@ class Refusal extends Error {
 }
 function refuse(code: DuplicateError): never { throw new Refusal(code) }
 
+/** The Contact Form of before release 0.7: its code sends each message under the identifier "contact", so the messages of a copy would mix with its own. */
+const ofModule = (def?: { requiresModule?: string; inputs?: object }) => !!def?.requiresModule && !def.inputs
+
 async function snapshot(type: string, root: string) {
-  if (typeof type !== "string" || readBlockDefinition(type)?.requiresModule) refuse("source")
+  if (typeof type !== "string" || ofModule(readBlockDefinition(type))) refuse("source")
   const paths = blockPaths(type, root)
   const source = readListSource(root)
   rootFile(root, source.blocks)
@@ -126,11 +131,11 @@ function property(object: ts.Expression, key: string) {
 
 /** What a block outside site/ may import. A site has its own list, import-allowlist.json. */
 const shared = new Set([
-  "convex/values", "./primitives", "./fields", "../richtext/build",
+  "convex/values", "./primitives", "./fields", "./formInputs", "@/convex/lib/blocks/formInputs", "./identity", "@/convex/lib/blocks/identity", "../richtext/build",
   "@/convex/lib/blocks/primitives", "@/convex/lib/blocks/fields",
   "@/convex/lib/richtext/build", "@/lib/blocks/page-outline", "@/lib/blocks/links",
   "@/components/block-kit", "./render-helpers", "@/components/blocks/render-helpers",
-  "@/convex/lib/blocks", "react", "lucide-react", "@/lib/utils",
+  "@/convex/lib/blocks", "react", "lucide-react", "@/lib/utils", "@/lib/site/parts.generated",
 ])
 
 /** Finds the names that the block itself has: from its definition or from the top of its own file. The same name can
@@ -158,7 +163,7 @@ function ownNames(file: ts.SourceFile, isDefinition: (specifier: string) => bool
 
 // Preserve formatting, user strings, field names and every renderer expression.
 // Only descriptor discriminators, display labels and module bindings move.
-function prepareRebind(source: string, from: string, to: string, label: string, renderer: boolean, path: string, onlyName: (text: string) => boolean) {
+function prepareRebind(source: string, from: string, to: string, label: string, renderer: boolean, path: string, onlyName: (text: string) => boolean, formId = newFormId()) {
   const file = ts.createSourceFile(renderer ? "renderer.tsx" : "descriptor.ts",
     source, ts.ScriptTarget.Latest, true)
   if (Reflect.get(file, "parseDiagnostics")?.length) refuse("source")
@@ -231,6 +236,8 @@ function prepareRebind(source: string, from: string, to: string, label: string, 
         if (!ts.isCallExpression(literal) || literal.expression.getText(file) !== "v.literal")
           refuse("source")
         discriminator(literal.arguments[0])
+        // The answers of the visitors stand under it, so two blocks never share one.
+        if (ts.isObjectLiteralExpression(object) && object.properties.some(p => p.name?.getText(file) === "formId")) replace(property(object, "formId"), JSON.stringify(formId))
         if (ts.isObjectLiteralExpression(object) && object.properties.some(p =>
           p.name?.getText(file).replace(/["']/g, "") === "labels")) {
           const labels = property(object, "labels")
@@ -374,12 +381,13 @@ export async function duplicateBlock(from: string, expected: string, name: strin
       }
       // A description that a person wrote stays. One that is only the old name or type becomes the new name.
       const onlyName = (text: string) => [from, normalized(current.entry.label)].includes(normalized(text))
-      const bindDescriptor = prepareRebind(current.descriptor, from, type, label, false, current.paths.descriptor, onlyName)
+      const formId = newFormId()
+      const bindDescriptor = prepareRebind(current.descriptor, from, type, label, false, current.paths.descriptor, onlyName, formId)
       const bindRenderer = prepareRebind(current.renderer, from, type, label, true, current.paths.renderer, onlyName)
       const styleSource = scopedCss(current.css ?? "", from, type)
       validating = true
       const def = await loadCurrentBlockDefinition(root, current.entry)
-      if (def.requiresModule || !def.preview?.primary) refuse("source")
+      if (ofModule(def) || !def.preview?.primary) refuse("source")
       const spec = blockDefinitionToSpec(from, def, current.entry, true)
       const original = structuredClone({ ...spec, preview: def.preview })
       const { heading, body } = spec.primary.fields
@@ -391,8 +399,11 @@ export async function duplicateBlock(from: string, expected: string, name: strin
       if (requireHeading) delete heading.optional
       spec.type = type
       spec.label = label
+      if (spec.formId) spec.formId = formId
       if (onlyName(spec.description)) spec.description = label
       spec.preview = structuredClone(def.preview)
+      // A question that a developer added to the code and not to the sample has its usual label.
+      if (def.inputs) spec.preview.primary = withFormTexts(def, { ...def.preview.primary }, { ...def.preview.primary }, "en", false)
       const chosen: string[] = []
       const pageFields = [...emptyPageFields(spec.primary, "primary", spec.preview.primary, chosen),
         ...spec.items ? emptyPageFields({ kind: "list", item: spec.items.item }, "items", spec.preview.items, chosen) : []]

@@ -24,7 +24,7 @@ import {
 import { focusPageHeading } from "./page-editor/lib/page-heading-focus"
 import { buildPMDocForContract } from "@/convex/lib/richtext/build"
 import { pageNameKind, readPageHeading, storedPageHeading } from "@/convex/lib/contentTypes/pageHeading"
-import { readBlock } from "@/convex/lib/blocks/identity"
+import { blockIdsIn, readBlock } from "@/convex/lib/blocks/identity"
 
 import {
   prepareBlockTitles,
@@ -266,6 +266,7 @@ import {
   adminContentTypes,
 } from "@/lib/admin/content-types"
 import { focusEntryField } from "./block-builder"
+import { withOwnConsents } from "./block-editor-text"
 import { ContentTypeFieldsPanel } from "./content-type-fields-panel"
 import {
   EditionPageWorkflow,
@@ -2858,20 +2859,21 @@ function PageEditorSession({
 
   // Copy another locale's content into the editor for the active locale, so an
   // empty locale can be seeded for translation. Client-only: the user reviews
-  // and Saves to persist (no clobber until then). Block ids are regenerated so
-  // each locale owns independent instances.
+  // and Saves to persist (no clobber until then). Each locale owns independent
+  // instances, and their ids still say which block of the source they are.
   function handleCopyFrom(source: Locale, token: TransferToken) {
     const draft = drafts.current[source]
     const saved = asBlockBodyLocaleBag(page.content?.[source])
     const srcTitle = draft?.title ?? saved?.title ?? ""
     const srcBlocks = draft?.blocks ?? saved?.blocks ?? []
-    const cloned = srcBlocks.map((s) =>
+    const ids = blockIdsIn(srcBlocks, currentLocale)
+    const cloned = withOwnConsents(srcBlocks, blocksRef.current).map((s, at) =>
       Object.assign(
         {},
         structuredClone(s),
         writeBlockFields(s, source, { duplicate: true, identitiesOnly: true })
           .value,
-        { id: crypto.randomUUID() }
+        { id: ids[at] }
       )
     )
     const sourceReports = mergeTitleReports(
@@ -5513,7 +5515,9 @@ function PageEditorSession({
     draft: LocaleDraft
   ): LocaleDraft {
     const existing = locale === currentLocale ? { slug, addressWasTyped } : drafts.current[locale]
+    const before = locale === currentLocale ? blocksRef.current : getLocaleEditorContentForTransfer(locale).blocks
     const prepared = prepareIncomingDraft(draft, locale)
+    prepared.blocks = withOwnConsents(prepared.blocks, before)
     if (localeWasEverPublished(locale)) {
       prepared.slug = existing?.slug ?? initialSlugFor(locale)
       prepared.slugLinked = false

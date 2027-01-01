@@ -510,6 +510,8 @@ function validateStrictRendererOutput(
     "Buttons",
     "KitImage",
     "KitIcon",
+    "KitForm",
+    "KitInput",
     "RichTextContent",
     "BlockImage",
     "BlockButtons",

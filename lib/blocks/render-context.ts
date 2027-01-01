@@ -33,6 +33,8 @@ export async function buildBlockRenderContext(opts: {
   /** The stored time zone of the site (`getSiteConfig().timezone`). */
   timeZone?: string | null
   languageVersion: number
+  /** The page that is drawn. A form on a public page needs it. */
+  pageId?: string
 } & (
   | { isPreview: true; publicPath?: string }
   // The public route can also enter Draft Mode; it always knows the address.
@@ -137,6 +139,7 @@ export async function buildBlockRenderContext(opts: {
     pagePaths,
     publicLinksOnly: !isPreview,
     ...(opts.publicPath !== undefined ? { publicPath: opts.publicPath } : {}),
+    ...(opts.pageId !== undefined ? { pageId: opts.pageId } : {}),
     relationCards,
     presentationCatalog: await readBlockPresentationCatalog(),
   }

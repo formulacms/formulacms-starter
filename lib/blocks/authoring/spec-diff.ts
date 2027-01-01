@@ -70,6 +70,7 @@ function flattenSpec(spec: BlockSpec): FlatSpec {
   for (const [path, label] of Object.entries(spec.fieldLabels ?? {}))
     addValue(fields, `facts.fieldLabels.${path}`, label)
   addValue(fields, "facts.markdownImport", spec.markdownImport)
+  addValue(fields, "facts.inputs", spec.inputs)
   addValue(fields, "facts.coverage", spec.coverage)
   for (const [language, copy] of Object.entries(spec.localizedSample ?? {}))
     for (const [key, value] of Object.entries(copy))
@@ -146,7 +147,7 @@ function summarizeConfig(field: FieldSpec): string | undefined {
   switch (field.kind) {
     case "richText":
       summary = resolveFieldContract(field.config).contract
-      represented = ["contract", "profile", "smallEditor"]
+      represented = ["contract", "profile", "smallEditor", "consent"]
       break
     case "select":
       summary = `options: ${summarizeValue(field.config.options)}`

@@ -1,6 +1,7 @@
 import type { StoredBlock } from "./keptFields"
 import type { ListSetting } from "./listSettings"
 import type { GenericValidator } from "convex/values"
+import type { FormInputs } from "./formInputs"
 import type { Primitive } from "./primitives"
 import type { AIHint, Block } from "."
 
@@ -94,6 +95,26 @@ export function repairLocalizedBlockIds<
     return [locale, { ...localized, blocks }] as const
   })
   return changed ? (Object.fromEntries(entries) as TContent) : content
+}
+
+/** The identifier of a block that comes from another language: the one it has there, with this language behind it. */
+const fromLanguage = /--[A-Za-z]{2,3}(?:-[A-Za-z0-9]+)*$/
+/** Identifiers for blocks that come into `locale` from another language. Each one still says which block it was. */
+export function blockIdsIn(
+  blocks: readonly { id?: unknown }[],
+  locale: string
+): string[] {
+  const used = new Set<string>()
+  return blocks.map(({ id }) => {
+    const own = isNonEmptyBlockId(id) ? `${id.replace(fromLanguage, "")}--${locale}` : ""
+    const next = !own || used.has(own) ? crypto.randomUUID() : own
+    used.add(next)
+    return next
+  })
+}
+/** Whether it is certain that two blocks are the same one in two languages: one of them came from the other, or both from a third. */
+export function isSameBlock(a: { id: string; type: string }, b: { id: string; type: string }): boolean {
+  return a.type === b.type && a.id.replace(fromLanguage, "") === b.id.replace(fromLanguage, "") && [a, b].some(({ id }) => fromLanguage.test(id))
 }
 
 /**
@@ -208,6 +229,9 @@ export type BlockDescriptorStructure = {
   fieldLabels?: Readonly<Record<string, BlockFieldLabel>>
   /** Markdown import writes the document into this `primary` rich-text field. */
   markdownImport?: { readonly bodyField: string }
+  /** The form of this block: its permanent identifier, made once, and its inputs (`formInputs.ts`). */
+  formId?: string
+  inputs?: FormInputs
   /** Field-coverage exceptions for this block, by coverage path (`items[].link`). */
   coverage?: readonly BlockCoverageException[]
 }

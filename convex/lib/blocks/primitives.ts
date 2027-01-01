@@ -236,6 +236,11 @@ export function isEditorialTextPrimitive(def: Primitive): boolean {
 }
 
 /** Whether a text primitive is copy that a translation may change. */
+/** The sentence that a visitor agrees to (`consent` in formInputs.ts). AI never writes or translates it, and no language takes it from another. */
+export const isConsentSentence = (def: Primitive): boolean =>
+  def.kind === "richText" && def.config.consent === true
+export const EMPTY_SENTENCE = JSON.stringify({ type: "doc", content: [{ type: "paragraph" }] })
+
 export function isTranslatableTextPrimitive(def: Primitive): boolean {
   return (
     def.kind === "text" &&

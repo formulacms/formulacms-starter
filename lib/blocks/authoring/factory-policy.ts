@@ -1,3 +1,4 @@
+import { isOptionalInputText, type FormInputs } from "@/convex/lib/blocks/formInputs"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import type { AdmissionCause } from "./admission-feedback"
 import { BLOCK_ADMISSION_RULES, type BlockAdmissionRule } from "./registration"
@@ -169,7 +170,7 @@ export function assertEditorialContent(spec: BlockSpec, previous?: BlockSpec): v
   function check(field: FieldSpec, path: string, old?: FieldSpec) {
     // After the first version the owner decides: a field that is not marked as
     // required never blocks Publish.
-    if (field.optional && !previous)
+    if (field.optional && !previous && !(path.startsWith("primary.") && isOptionalInputText(spec.inputs, path.slice("primary.".length))))
       fail(`${path} must be required`)
     if (field.kind === "group") {
       for (const [key, child] of Object.entries(field.fields))
@@ -211,9 +212,11 @@ export function withUnnamedLinks(spec: BlockSpec, paths: readonly string[]): Blo
  * and the empty label of a link that had no name in the paste. */
 export function sampleFieldGaps(def: Parameters<typeof blockFieldGaps>[0] & {
   coverage?: readonly { path: string; status: string; unnamed?: readonly string[] }[]
+  inputs?: FormInputs
 }, sample: BlockStructure) {
   return blockFieldGaps(def, sample, { titles: true, optional: true }).filter((gap) => {
     if (gap.code === "placeholder_image" || gap.code === "placeholder_icon") return false
+    if (gap.path.startsWith("primary.") && isOptionalInputText(def.inputs, gap.path.slice("primary.".length))) return false
     if (gap.kind !== "link" && gap.kind !== "relation") return true
     const unnamed = gap.emptyPaths?.length === 2 && readAt(sample, gap.emptyPaths[1]!) === "" &&
       def.coverage?.some(row => row.unnamed?.includes(gap.path.replace(/\.(\d+)/g, "[$1]")))
@@ -260,6 +263,7 @@ export function emptySamplePaths(spec: BlockSpec): string[] {
   return sampleFieldGaps({
     primary: specToPrimitive(spec.primary),
     coverage: spec.coverage,
+    inputs: spec.inputs,
     items: spec.items && specToPrimitive({
       kind: "list", item: spec.items.item, config: { min: spec.items.min, max: spec.items.max },
     }),

@@ -42,6 +42,7 @@ import {
   type BlockSpec,
 } from "./scaffold"
 import { button, imagePrimitive } from "@/convex/lib/blocks/fields"
+import { inputProblems, isFormId } from "@/convex/lib/blocks/formInputs"
 import type { Primitive } from "@/convex/lib/blocks"
 import {
   canonicalizeRendererBody,
@@ -442,11 +443,14 @@ function shownWithNames(
 /** Definition facts are checked against the descriptor at registry load
  * (convex/lib/definitions/blocks.ts); here only their JSON shape. */
 function optFacts(
-  raw: JsonRecord
+  given: JsonRecord,
+  proposal: boolean
 ): Pick<
   BlockSpec,
-  "labels" | "fieldLabels" | "markdownImport" | "coverage" | "localizedSample" | "emptyLookApproved"
+  "labels" | "fieldLabels" | "markdownImport" | "formId" | "inputs" | "coverage" | "localizedSample" | "emptyLookApproved"
 > {
+  // The form of a block comes from the code that reads the paste, never from an answer of AI.
+  const raw = proposal ? { ...given, formId: undefined, inputs: undefined } : given
   const text = (value: unknown) => typeof value === "string"
   const label = (value: unknown) =>
     isRecord(value) && text(value.label) && text(value.description)
@@ -470,6 +474,11 @@ function optFacts(
     !(isRecord(raw.markdownImport) && text(raw.markdownImport.bodyField))
   )
     fail("markdownImport.bodyField must be a string")
+  if (raw.inputs !== undefined) {
+    const [problem] = inputProblems(raw.inputs)
+    if (problem) fail(problem)
+  }
+  if (raw.formId !== undefined && !isFormId(raw.formId)) fail("formId must be a short name in small letters, such as form-a1b2c3d4e5f6")
   if (
     raw.coverage !== undefined &&
     !(
@@ -501,11 +510,13 @@ function optFacts(
     labels: raw.labels,
     fieldLabels: raw.fieldLabels,
     markdownImport: raw.markdownImport,
+    formId: raw.formId,
+    inputs: raw.inputs,
     coverage: raw.coverage,
     localizedSample: raw.localizedSample,
   } as Pick<
     BlockSpec,
-    "labels" | "fieldLabels" | "markdownImport" | "coverage" | "localizedSample" | "emptyLookApproved"
+    "labels" | "fieldLabels" | "markdownImport" | "formId" | "inputs" | "coverage" | "localizedSample" | "emptyLookApproved"
   >
   return Object.fromEntries(
     Object.entries(facts).filter(([, value]) => value !== undefined)
@@ -634,6 +645,8 @@ function withStoredFacts(spec: BlockSpec, stored: BlockSpec): BlockSpec {
     // The block has one name for all languages, so a new name goes into the stored ones.
     labels: spec.label === stored.label ? labels : withOneNewBlockName({ ...spec, labels }).labels,
     ...spec, fieldLabels, localizedSample,
+    // The answers of the visitors stand under the identifier, so an update never gives another one.
+    formId: stored.formId ?? spec.formId, inputs: spec.inputs ?? stored.inputs,
     aiHint: { purpose: spec.aiHint?.purpose ?? aiHint?.purpose, fields: spec.aiHint?.fields ?? aiHint?.fields },
   }
 }
@@ -777,6 +790,7 @@ function validateFieldSpec(rawInput: unknown, path: string): FieldSpec {
       }
       config.placeholder = optString(raw.config, "placeholder")
       if (optBoolean(raw.config, "smallEditor")) config.smallEditor = true
+      if (optBoolean(raw.config, "consent")) config.consent = true
       resolveFieldContract(config)
       return { kind, ...optionalFlag(raw), config }
     }
@@ -1406,7 +1420,7 @@ function validateBlockSpec(raw: unknown, proposal = false, creation = proposal, 
             }
           : fail("preview must be an object"),
     aiHint,
-    ...optFacts(raw),
+    ...optFacts(raw, proposal),
   }
   // A new block's own rows are judged before dead rows are pruned.
   if (creation) assertNewPairedLinkCoverage(declared)
@@ -1539,6 +1553,7 @@ function assertGeneratedFieldCoverage(spec: BlockSpec, source: string, rendererP
         }
       : {}),
     ...(spec.coverage ? { coverage: spec.coverage } : {}),
+    ...(spec.inputs ? { requiresModule: "form", inputs: spec.inputs } : {}),
   }
   const normalized = normalizeRequiredFieldGuards(source, spec.type, descriptor)
   const failures = validateRendererBindings(
@@ -1577,6 +1592,10 @@ function unrenderedTopLevelFields(
   rendererSource: string
 ): string[] {
   const accesses = new Set(rendererSource.match(/(?<![\w$])(?:(?:primary|item)\.[\w$]+|block\.items(?![\w$]))/g))
+  // An input draws its placeholder itself, and a list also the words of its options.
+  for (const [, input] of rendererSource.matchAll(/<KitInput\b[^>]*\bname="(\w+)"/g)) accesses.add(`primary.${input}Placeholder`)
+  for (const [list, input] of rendererSource.matchAll(/<KitInput\b[^>]*\bname="(\w+)"[^>]*\/>/g))
+    if (!/\boption=/.test(list)) for (const { name, scope } of fields) if (scope === "primary" && name.startsWith(`${input}Option`)) accesses.add(`primary.${name}`)
   return fields
     .filter(({ name, scope }) => {
       const access =

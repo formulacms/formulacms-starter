@@ -1,17 +1,24 @@
 import { expectLegacyPanel as legacyPanel } from "@/test-utils/menu-panel"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import type { Id } from "@/convex/_generated/dataModel"
 import { localizeCanonicalNav } from "@/convex/lib/menu/canonical"
-import { mapCanonicalMenuTargets, type NavItem, type Target } from "@/convex/lib/menu"
+import { mapCanonicalMenuTargets, panelBlocks, type NavItem, type Target } from "@/convex/lib/menu"
 import { convexTest } from "@/convexTestWithExplicitAdmin"
 import schema from "@/convex/schema"
 import { api } from "@/convex/_generated/api"
+import { EMPTY_SENTENCE } from "@/convex/lib/blocks/primitives"
+import { fixtureTicksDef, sentenceOf } from "@/test-utils/fixture-blocks"
 import {
   mergeLocale,
   projectLocale,
   replaceDefaultLocale,
   withAuthoredAlt,
 } from "./locale-projection"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { fixtureTicksDef, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: { [fixtureTicksDef.type]: fixtureTicksDef } })
+})
 
 const pageId = "page_target" as Id<"pages">
 
@@ -565,4 +572,19 @@ test("D2 reorder, copy, translate and remove preserve shared fields by ID at bot
     expect(row).not.toHaveProperty("icon")
     expect(row).not.toHaveProperty("iconPlacement")
   }
+})
+
+test("a copy brings each block as it is, without the sentence of a consent, and never takes the sentence that this language has", () => {
+  const ticks = (id: string, termsLabel: string, newsLabel = "News") => ({ id, type: fixtureTicksDef.type, enabled: true, primary: { newsLabel, termsLabel, sendText: "Send" } })
+  const plain = { id: "text", type: "rich-text", enabled: true, tokenOverrides: { primary: "#123456" }, primary: { body: "" }, unknown: [1] }
+  const english = [ticks("a", sentenceOf("I agree")), plain, ticks("b", sentenceOf("I accept"))], french = sentenceOf("J’accepte"), rules = sentenceOf("J’accepte le règlement")
+  const copied = (fr?: typeof english) => {
+    const nav = [{ id: "quote", label: { en: "Quote" }, panel: { columns: 1, sections: [], blocks: { en: english, ...(fr && { fr }) } } }] as NavItem[]
+    return panelBlocks(projectLocale(nav, "fr", "en", "en")[0]!.panel)
+  }
+  expect(copied()).toEqual([ticks("a", EMPTY_SENTENCE), plain, ticks("b", EMPTY_SENTENCE)])
+  // In a menu a copy has the identifier of its block; the order here may be another one.
+  expect(copied([ticks("b", rules, "Nouvelles"), ticks("a", french)])).toEqual([ticks("a", french), plain, ticks("b", rules)])
+  // A block that was made in French is no copy, and its sentence goes with it.
+  expect(copied([ticks("own", french)])).toEqual([ticks("a", EMPTY_SENTENCE), plain, ticks("b", EMPTY_SENTENCE)])
 })

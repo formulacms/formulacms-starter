@@ -37,7 +37,7 @@ beforeEach(async () => {
   await writeFile(join(root, ".formulacms/place.json"), JSON.stringify({ format: 1, place: "mother" }))
   await symlink(join(process.cwd(), "node_modules"), join(root, "node_modules"), "dir")
   await copyLibraryPaths(root, [
-    "package.json", "tsconfig.json", "app/globals.css", "app/site.css", "app/site-styles.generated.css", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/blocks/keptFields.ts",
+    "package.json", "tsconfig.json", "app/globals.css", "app/site.css", "app/site-styles.generated.css", "convex/lib/blocks/primitives.ts", "convex/lib/blocks/fields.ts", "convex/lib/blocks/keptFields.ts", "convex/lib/blocks/formTexts.ts", "convex/lib/blocks/formInputs.ts",
     "convex/lib/blocks/listSettings.ts", "convex/lib/richtext", "convex/lib/blocks/index.ts", "lib/blocks/builder.ts",
     "lib/blocks/blocks.manifest.json", "components/blocks/block-registry.tsx", "components/blocks/block-styles.css", ...SITE_FILE_PATHS,
     ...["convex/lib/blocks/richText.ts", "components/blocks/rich-text.tsx", "components/blocks/rich-text.custom.css"].filter((path) => existsSync(path)),

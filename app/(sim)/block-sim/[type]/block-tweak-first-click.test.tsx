@@ -341,6 +341,15 @@ describe("font size and line height of one text", () => {
     expect(screen.queryByRole("region", { name: title })).toBeNull()
   })
 
+  test("a part that the browser draws itself offers only its margin", () => {
+    const view = render(tree({ ...heading, ownText: false, native: true }, "desktop"))
+    const names = () => screen.getAllByRole("region").map((region) => region.getAttribute("aria-label") ?? "")
+    expect(screen.getByRole("textbox", { name: "margin top" })).toBeTruthy()
+    expect([names().length, screen.queryByRole("textbox", { name: "padding top" })]).toEqual([1, null])
+    view.rerender(tree(heading, "desktop"))
+    expect([names().length, !!screen.queryByRole("textbox", { name: "padding top" })]).toEqual([3, true])
+  })
+
   test("a typed size is saved by the first click on Save; leaving the cell is one Undo step", async () => {
     render(tree(heading, "tablet"))
     leave("Line height", "1,43")

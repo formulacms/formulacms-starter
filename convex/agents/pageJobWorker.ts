@@ -81,7 +81,7 @@ export const runUnit = internalAction({
                 throw new Error("Missing saved section.")
               return {
                 type: readBlock(row.output).type,
-                text: flattenBlockText(currentBlocks([row.output])[0]),
+                text: flattenBlockText(currentBlocks([row.output], job.locale)[0]),
               }
             }),
         },

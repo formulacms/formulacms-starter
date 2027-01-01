@@ -9,6 +9,7 @@ import {
   assembleTranslation,
 } from "./translationWorkflow"
 import { group, image, list, table, text } from "../blocks/primitives"
+import { EMPTY_SENTENCE } from "../blocks/primitives"
 import type { Block } from "../blocks"
 import type { Id } from "../../_generated/dataModel"
 import { createSampleBlock } from "../blocks/sample"
@@ -17,7 +18,7 @@ import { validateStrict } from "../richtext/strict"
 import { writeBlockFields } from "../richtext/write"
 import {
   asFixtureCards, asFixtureForm, asFixtureHero, fixtureAsBlock, fixtureCardsType, fixtureFormType, fixtureHeroType,
-  type FixtureFormBlock, type FixtureHeroBlock,
+  type FixtureFormBlock, type FixtureHeroBlock, fixtureTicksDef, sentenceOf,
 } from "@/test-utils/fixture-blocks"
 
 // The test-only fixture block carries basic bodies in list items and an
@@ -1217,4 +1218,12 @@ describe("durable translation enumeration and assembly", () => {
       })
     ).rejects.toThrow("Too many")
   })
+})
+
+test("a translation leaves the sentence of a consent empty and translates the words around it", async () => {
+  const sent: string[] = []
+  const value = { newsLabel: "Send me the news", termsLabel: sentenceOf("I agree to the ", "terms"), sendText: "Send" }
+  const translated = await translatePrimitiveValue(fixtureTicksDef.primary, value, { translateText: async (words) => { sent.push(words); return `fr:${words}` } })
+  expect(translated).toMatchObject({ newsLabel: "fr:Send me the news", termsLabel: EMPTY_SENTENCE, sendText: "fr:Send" })
+  expect(sent.join(" ")).not.toContain("agree")
 })

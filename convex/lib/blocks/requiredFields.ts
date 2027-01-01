@@ -2,6 +2,7 @@ import type { BlockDescriptorStructure, BlockStructure } from "./identity"
 import {
   BACKGROUND_PATH,
   PLACEHOLDER_IMAGE_URL,
+  isConsentSentence,
   isEditorialTextPrimitive,
   isIconPlaceholder,
   isPlaceholderImage,
@@ -11,8 +12,9 @@ import {
 import { listGaps } from "./listPlaces"
 import { isMadeRow, withoutHandRows } from "./listSettings"
 import { walkDef, walkFieldMap } from "./walk"
+import { isOptionalInputText, type FormInputs } from "./formInputs"
 
-type Definition = Pick<BlockDescriptorStructure, "primary" | "items"> & { type?: string }
+type Definition = Pick<BlockDescriptorStructure, "primary" | "items"> & { type?: string; inputs?: FormInputs }
 
 /** The blocks whose publication checklist names an optional field that is empty (owner, 2026-12-29). */
 const WARNS_OPTIONAL_EMPTY = ["contact-form", "hero", "rich-text"]
@@ -307,6 +309,8 @@ export function blockFieldGaps(
   for (const [schema, field] of nodes) {
     // A link with a label keeps its own rule.
     if (nodes.has(pairLabel(schema, field) ?? "") || isNeverAskedFor(field)) continue
+    // A question without a help or a placeholder misses nothing.
+    if (isOptionalInputText(def.inputs, schema.replace(/^primary\./, ""))) continue
     const pair = labels.get(schema)
     for (const path of positions(schema, block)) {
       if (filled.has(path)) continue
@@ -329,6 +333,6 @@ export function blockOutputShape(def: Definition): BlockOutputField[] {
     path,
     kind: field.kind,
     required: requiredAt(nodes, path, { titles: true, optional: true }),
-    writable: isEditorialTextPrimitive(field) && field.config.ownerOnly !== true && !ownerLabels.has(path),
+    writable: isEditorialTextPrimitive(field) && field.config.ownerOnly !== true && !isConsentSentence(field) && !ownerLabels.has(path),
   }))
 }

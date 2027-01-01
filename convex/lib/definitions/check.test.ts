@@ -2,6 +2,7 @@ import { v } from "convex/values"
 import { describe, expect, test, vi } from "vitest"
 import { FIXTURE_PROSE_TYPE, fixtureProseDef } from "@/test-utils/fixture-blocks"
 import { blockDefs } from "../blocks"
+import { inputTexts } from "../blocks/formInputs"
 import { group, image, link, list, relation, richText, text, type Primitive } from "../blocks/primitives"
 import { buildPMDocForContract } from "../richtext/build"
 import { pageHeadingFields } from "../contentTypes/perLanguageFields"
@@ -727,6 +728,39 @@ describe("block definition facts", () => {
         (problem) => problem.rule === "localized-sample"
       )
     ).toEqual([])
+  })
+
+  test("form-inputs: a form has an identifier of its own, and each input has its texts", () => {
+    const inputs = { email: { kind: "email", required: true } } as const
+    const form = { primary: group({ ...inputTexts(inputs), sendText: text() }), items: undefined, requiresModule: "form", formId: "form-a1b2c3d4e5f6", inputs }
+    const said = (extra: Record<string, unknown>) => check({ ...form, ...extra }).map(({ rule, message }) => [rule, message])
+    const one = (words: string) => [["form-inputs", expect.stringContaining(words)]]
+    expect(said({})).toEqual([])
+    // A developer adds inputs by hand and has no identifier yet: the message has the line to add.
+    expect(check({ ...form, formId: undefined })[0]!.message).toMatch(/formId: "form-[a-z0-9]{12}"/)
+    expect(said({ inputs: undefined })).toEqual(one("only a block with inputs has a formId"))
+    expect(said({ requiresModule: undefined })).toEqual(one('requiresModule: "form"'))
+    // The messages of the Contact Form stand under this identifier.
+    expect(said({ formId: "contact" })).toEqual([["form-inputs", expect.stringMatching(/"contact" belongs to the Contact Form.*formId: "form-[a-z0-9]{12}"/)]])
+    expect(said({ primary: group({ emailLabel: text() }) })).toEqual(one("primary.emailHelp, primary.emailPlaceholder"))
+    expect(said({ inputs: { ...inputs, photo: { kind: "file" } } })).toEqual(one('"photo" has an unknown kind'))
+    expect(said({ inputs: { email: { kind: "email", maxLength: 9000 } } })).toEqual(one("from 1 to 254"))
+    // An option that a developer adds to the code needs its words on the page too.
+    const size = { ...inputs, size: { kind: "choice", options: ["small", "large"] } } as const
+    expect(said({ inputs: { ...size, size: { kind: "choice", options: ["small"] } } })).toEqual(one('"size" needs 2 to 100 options'))
+    expect(said({ inputs: size, primary: group({ ...inputTexts(size), sendText: text() }) })).toEqual([])
+    expect(said({ inputs: { ...size, size: { kind: "choice", options: ["small", "large", "other"] } }, primary: group({ ...inputTexts(size), sendText: text() }) })).toEqual(one("the page has no text for primary.sizeOptionOther"))
+    // The sentence of a consent is its own kind of text, so that AI leaves it alone and its links stay.
+    const terms = { ...inputs, terms: { kind: "consent" } } as const
+    expect(said({ inputs: terms, primary: group({ ...inputTexts(terms), sendText: text() }) })).toEqual([])
+    expect(said({ inputs: terms, primary: group({ ...inputTexts(terms), termsLabel: text(), sendText: text() }) })).toEqual(one("the page has no text for primary.termsLabel"))
+    // A developer adds a long questionnaire by hand.
+    const many = Object.fromEntries(Array.from({ length: 51 }, (_, at) => [`question${at + 1}`, { kind: "text" }]))
+    expect(said({ inputs: many })).toEqual(one("a form has 1 to 50 inputs, and this one has 51."))
+    // A block whose folder was copied by hand: the answers of both would stand together.
+    const other = { ...facts, ...form, type: "other", validator: v.object({ type: v.literal("other") }) }
+    const both = blockDefinitionProblems({ definitions: { facts: { ...facts, ...form }, other } })
+    expect(both.map(({ message }) => message)).toEqual([expect.stringMatching(/"facts" and "other" have the same formId.*formId: "form-[a-z0-9]{12}"/)])
   })
 
   test("shown-with: every name is another field of the same group", () => {

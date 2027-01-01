@@ -62,7 +62,7 @@ export function currentPage(page: { content?: Record<string, object> }) {
     ? {
         ...page,
         content: Object.fromEntries(
-          Object.entries(page.content).map(([locale, content]) => [locale, currentContent(content)])
+          Object.entries(page.content).map(([locale, content]) => [locale, currentContent(content, locale)])
         ),
       }
     : page

@@ -17,8 +17,8 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   return withFixtureBlocks(await importOriginal(), { definitions: { [FIXTURE_CONTACT_TYPE]: fixtureContactDef } })
 })
 
-// Every block that shows the form: one of the test's own, and the shipped one while the site has it.
-const FORM_TYPES = [FIXTURE_CONTACT_TYPE, "contact-form"]
+// A site keeps its file of the Contact Form of before release 0.7: this block of the test has that form.
+const FORM_TYPES = [FIXTURE_CONTACT_TYPE]
 type FormBlock = Block & ContactBlock
 const drawForm = (type: string) => Reflect.get(BLOCK_COMPONENTS, type) as (block: FormBlock, ctx: BlockRenderContext) => ReactNode
 const formSample = (type: string, options?: { locale?: string }) =>

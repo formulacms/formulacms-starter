@@ -1,4 +1,5 @@
 import ts from "typescript"
+import { optionText } from "../../../convex/lib/blocks/formInputs"
 import type { RichTextContractConfig } from "../../../convex/lib/richtext/contracts"
 import type { AllowedCodeResult } from "./code/check-types"
 import { drawingAttribute, shapes } from "./code/drawing"
@@ -151,6 +152,14 @@ export function partForm(name: string, value: ts.Expression | undefined): { inde
     id.expression.text === "block" && id.name.text === "id" ? { group: value.head.text, block: id.expression } : undefined
 }
 
+/** The input that an identifier names, in its only form: {`${block.id}-email`}, and {`${block.id}-email-help`} for its help. */
+export function inputIdForm(value: ts.Expression | undefined, help = false): string | undefined {
+  if (!value || !ts.isTemplateExpression(value) || value.head.text !== "" || value.templateSpans.length !== 1) return
+  const { expression: id, literal } = value.templateSpans[0]!
+  if (!ts.isPropertyAccessExpression(id) || id.questionDotToken || !ts.isIdentifier(id.expression) || id.expression.text !== "block" || id.name.text !== "id") return
+  return (help ? /^-([A-Za-z0-9]+)-help$/ : /^-([A-Za-z0-9]+)(?:-option-\w+)?$/).exec(literal.rawText ?? "")?.[1]
+}
+
 const bracketVariant = /^((?:[^:[\]]+:)*)(@?[\w-]*)\[([\w&>*.:=()-]+)\](?:\/[\w-]+)?:(.+)$/
 
 /** The classes a block of an AI may carry: plain ones, a name in round brackets, and both behind one variant in square brackets. */
@@ -225,10 +234,14 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
     const props = jsxProps(node)
     if (!props) return refuse(node, "unsupported props")
     const allowed = new Set(["fields", "fieldPath", "ctx", "className",
-      ...(tag === "Text" || tag === "RichText" ? ["as"] : []), ...(tag === "KitIcon" ? ["place", "placeholderClassName", "ratio"] : []),
+      ...(tag === "Text" || tag === "RichText" ? ["as"] : []), ...(tag === "Text" && !row ? ["id"] : []), ...(tag === "KitIcon" ? ["place", "placeholderClassName", "ratio"] : []),
       ...(tag === "KitImage" ? [...imageSizes, "placeholderNaturalSize", "frame", "sizes"] : [])])
     for (const [name, value] of props) {
-      if (!allowed.has(name) || (name !== "fields" && name !== "ctx" && !(row && name === "fieldPath") &&
+      if (tag === "Text" && name === "id" && allowed.has(name)) {
+        // The help of an input, which its input names.
+        const input = inputIdForm(expression(value), true)
+        if (!input || literal(props.get("fieldPath")) !== `primary.${input}Help`) return refuse(value, "unsupported prop id")
+      } else if (!allowed.has(name) || (name !== "fields" && name !== "ctx" && !(row && name === "fieldPath") &&
         literal(value) === undefined))
         return refuse(value, `unsupported prop ${name}`)
     }
@@ -455,6 +468,7 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
     if (ts.isJsxSelfClosingElement(child)) {
       const tag = tagName(child)
       if (tag && Object.hasOwn(kinds, tag)) return kit(child, tag, row)
+      if (tag === "KitInput") return formPart(child, tag, row)
       if (tag === "br" || tag === "hr") return strings(child, name => name === "className")
     } else if (ts.isJsxElement(child)) {
       const opening = child.openingElement
@@ -462,6 +476,7 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
       if (tag === "svg") return drawing(child, true)
       if (tag === "a") return anchor(child, true, row) !== undefined
       if (tag === "details") return openPart(child, row)
+      if (tag === "KitForm" || tag === "KitInput" || tag === "label" || (tag === "button" && formAround(child))) return formPart(child, tag, row)
       // An editable list holds exactly its map.
       const [only] = child.children
       if ((tag === "ul" || tag === "ol") && child.children.length === 1 && ts.isJsxExpression(only!) &&
@@ -474,6 +489,37 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
         () => each(child.children, next => flow(next, row))], judge => judge())
     }
     return refuse(child, ts.isJsxText(child) ? "visible text" : "unsupported child")
+  }
+
+  const isText = (value: Value | undefined) => value === undefined || literal(value) !== undefined
+  const formAround = (node: ts.Node): boolean => !!node.parent &&
+    ((ts.isJsxElement(node.parent) && tagName(node.parent.openingElement) === "KitForm") || formAround(node.parent))
+
+  // The parts of a form: the form itself, one input by its name, one button of a choice and the box round all of them, a label and the button that sends.
+  function formPart(node: ts.JsxElement | ts.JsxSelfClosingElement, tag: string, row?: Row): boolean {
+    if (row) return refuse(node, "a part of a form in a list")
+    const props = jsxProps(ts.isJsxElement(node) ? node.openingElement : node)
+    const own = { KitForm: ["fields", "ctx", "aria-label"], KitInput: ["fields", "ctx", "name", "option", "rows"], label: ["htmlFor"], button: ["type"] }[tag]!
+    const odd = props ? [...props.keys()].find(name => name !== "className" && !own.includes(name)) : ""
+    if (!props || odd !== undefined || !isText(props.get("className")) || !isText(props.get("aria-label"))) return refuse(node, `unsupported props of <${tag}>${odd ? `: ${odd}` : ""}`)
+    if (tag === "KitForm") {
+      if (!ts.isJsxElement(node) || !named(props.get("fields"), "fields") || !named(props.get("ctx"), "ctx")) return refuse(node, "unbound KitForm")
+      if (formAround(node)) return refuse(node, "a form in a form")
+      return each(node.children, next => flow(next))
+    }
+    if (!formAround(node)) return refuse(node, `a <${tag}> outside <KitForm>`)
+    if (tag === "KitInput") {
+      const rows = literal(props.get("rows")), option = literal(props.get("option")), name = literal(props.get("name")) ?? ""
+      if (!named(props.get("fields"), "fields") || !named(props.get("ctx"), "ctx") ||
+          !["text", "richText"].some(kind => declared(`${name}Label`, kind))) return refuse(node, "unbound KitInput: name is one of the inputs of the form")
+      if (props.has("option") && !(option && !ts.isJsxElement(node) && declared(optionText(name, option), "text"))) return refuse(node, "unbound option of KitInput: it is one of the options of the input")
+      if (ts.isJsxElement(node)) return props.has("rows") ? refuse(node, "unsupported rows of KitInput") : each(node.children, next => flow(next))
+      return !props.has("rows") || (!!rows && dimension.test(rows)) || refuse(node, "unsupported rows of KitInput")
+    }
+    if (!ts.isJsxElement(node)) return refuse(node, `an empty <${tag}>`)
+    if (tag === "button") return literal(props.get("type")) === "submit" ? linkContent(node.children) : refuse(node, 'the button of a form has type="submit"')
+    if (props.has("htmlFor") && !inputIdForm(expression(props.get("htmlFor")))) return refuse(node, "unsupported htmlFor of <label>")
+    return each(node.children, next => flow(next))
   }
 
   // Each class outside the rule, on any tag of a part.

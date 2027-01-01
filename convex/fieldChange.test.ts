@@ -185,7 +185,7 @@ describe("one reading everywhere", () => {
     const { extractBlockText } = await import("./lib/publishing/search")
     const { flattenBlockText } = await import("./lib/agents/pageContext")
     const { currentBlocks } = await import("./lib/blocks/current")
-    const blocks = currentBlocks((await draftRow(f)).content.blocks)
+    const blocks = currentBlocks((await draftRow(f)).content.blocks, "en")
     expect(extractBlockText(blocks)).toContain("Monday")
     expect(extractBlockText(blocks) + flattenBlockText(blocks[0]!)).not.toMatch(/Three hours|coat/)
   })

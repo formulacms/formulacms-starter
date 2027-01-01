@@ -1,6 +1,8 @@
 import { compareValues, v, type GenericValidator, type Validator, type Value } from "convex/values"
 import { validate } from "convex-helpers/validators"
 import type { BlockStructure } from "./identity"
+import { withFormTexts } from "./formTexts"
+import type { FormInputs } from "./formInputs"
 import { isMadeRow, listSettingsValidator, type ListSetting } from "./listSettings"
 import type { Primitive } from "./primitives"
 
@@ -28,7 +30,7 @@ export type StoredBlock<T extends string = string> = {
 
 type Row = Record<string, unknown>
 type Fields = Record<string, Primitive>
-export type Definition = { primary: Primitive; items?: Primitive }
+export type Definition = { primary: Primitive; items?: Primitive; inputs?: FormInputs; localizedSample?: Readonly<Record<string, Readonly<Record<string, string>>>> }
 export type ReadDefinition = (type: string) => Definition | undefined
 
 export const isRow = (value: unknown): value is Row =>
@@ -117,12 +119,13 @@ export function currentValue(def: Primitive, value: unknown, withGone = false): 
   })
 }
 
-/** A block of an unknown type has no definition: it is given back as it is. */
-export function currentBlock(block: StoredBlock | BlockStructure, read: ReadDefinition, withGone = false): BlockStructure {
+/** A block of an unknown type has no definition: it is given back as it is. `locale`: the language of its page. `withGone`: as a public page gets it. */
+export function currentBlock(block: StoredBlock | BlockStructure, read: ReadDefinition, locale: string, withGone = false): BlockStructure {
   const def = read(block.type)
   if (!def) return block as BlockStructure
   const { items, ...rest } = block
-  return { ...rest, primary: currentValue(def.primary, block.primary, withGone) as Row,
+  const primary = currentValue(def.primary, block.primary, withGone) as Row
+  return { ...rest, primary: def.inputs ? withFormTexts(def, primary, block.primary as Row, locale, withGone) : primary,
     ...(def.items ? { items: currentValue(def.items, items, withGone) as unknown[] } : withGone && items && { items }) }
 }
 

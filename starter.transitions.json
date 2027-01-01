@@ -749,6 +749,37 @@
         "block-registration",
         "tokens"
       ]
+    },
+    {
+      "id": "v0.6.8-to-v0.7.0",
+      "source": {
+        "tag": "v0.6.8",
+        "tagObjectOid": "7c1ed4549b3859189ad9288171a34ba671a132c0",
+        "starterCommitOid": "20ea3492a03060365ed7bab27b6c061e0507ec2d",
+        "engineCommitOid": "6840e12085f42369464f1089dc537a3841f9df0d",
+        "generatedTreeDigest": "e956809816e747de44632f5b9539dd760e20fa29245a35ce1c1bb18512923dd7"
+      },
+      "targetTag": "v0.7.0",
+      "class": "update",
+      "composable": false,
+      "rollback": {
+        "codeArtifact": "supported",
+        "boundary": "Restore the saved v0.6.8 code of the site; this hop changes no data, required configuration, or administrator state. You lose the messages of the new forms, because 0.6.8 cannot store them. Messages of the Contact form that you kept from before this release stay, also the ones that came in after the update. Before you remove anything, read Go back to 0.6.8 in section 0.7.0 of CHANGELOG.md, and do its steps in their order while your site still has 0.7.0. They say what to copy first, how to remove the new blocks and messages, and which step shows a page to visitors. Then run pnpm site:rollback with the number of the version that had 0.6.8. When such a block or message is still there, the command stops and the live site stays as it is."
+      },
+      "migrationIds": [],
+      "configurationChanges": [],
+      "manualActionIds": [],
+      "requirements": {
+        "membershipReconciliation": false
+      },
+      "checks": [
+        "frozen-install",
+        "typecheck",
+        "lint",
+        "tests",
+        "block-registration",
+        "tokens"
+      ]
     }
   ]
 }

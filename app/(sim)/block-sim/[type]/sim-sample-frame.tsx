@@ -341,8 +341,8 @@ export function SimSampleFrame({
     active ? { [active.field.path]: active.value } : {}
   )
   function intercept(path: string, rendered: ReactNode, kind?: string) {
-    // Images are selectable parts, but never editable sample text.
-    if (kind === "image" && isValidElement<Record<string, unknown>>(rendered))
+    // Images and inputs are selectable parts, but never editable sample text. An input can hold nothing: its words are its placeholder.
+    if (isValidElement<Record<string, unknown>>(rendered) && (kind === "image" || ["input", "textarea", "select"].includes(String(rendered.type))))
       return cloneElement(rendered, { "data-sim-field": canonicalSamplePath(path) })
     const field = fields.find(
       (field) => field.path === canonicalSamplePath(path)

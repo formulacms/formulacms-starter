@@ -329,6 +329,7 @@ test("inline preview accessible field labels use admin French while keeping owne
           type: formType,
           enabled: true,
           primary: {
+            nameLabel: "Name", emailLabel: "Email", messageLabel: "Message",
 
             heading: JSON.stringify({
               type: "doc",

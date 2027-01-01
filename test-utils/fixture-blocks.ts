@@ -4,6 +4,7 @@ import { v, type GenericValidator, type Infer } from "convex/values"
 import { group, image, link, list, richText, text } from "@/convex/lib/blocks/primitives"
 import { LayoutGrid } from "lucide-react"
 import { button } from "@/convex/lib/blocks/fields"
+import { inputTexts } from "@/convex/lib/blocks/formInputs"
 import { withBlockOccurrencePresentation } from "@/convex/lib/blocks/occurrencePresentation"
 import type * as BlockRegistry from "@/convex/lib/blocks"
 import type * as BlockBuilder from "@/lib/blocks/builder"
@@ -175,6 +176,66 @@ export const fixtureContactDef = {
   validator: v.object({ id: v.string(), type: v.literal(FIXTURE_CONTACT_TYPE), enabled: v.boolean(), primary: contactPrimary.validator }),
   aiHint: { purpose: "Test-only form section.", fields: "[heading]\nHeading.\n[/heading]" },
 } satisfies BlockDescriptorStructure
+
+/** A pasted section with a form of its own, as the code of a site owner has it. Not in any list: a test registers it by name. */
+export const FIXTURE_INPUTS_TYPE = "fixture-inputs" as const
+export const fixtureInputs = {
+  name: { kind: "text", required: true },
+  email: { kind: "email", required: true },
+  message: { kind: "longText", minLength: 5, maxLength: 40 },
+} as const
+const inputsPrimary = group({ ...inputTexts(fixtureInputs), sendText: text() })
+export const fixtureInputsDef = {
+  type: FIXTURE_INPUTS_TYPE,
+  requiresModule: "form",
+  formId: "form-a1b2c3d4e5f6",
+  inputs: fixtureInputs,
+  primary: inputsPrimary,
+  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_INPUTS_TYPE), enabled: v.boolean(), primary: inputsPrimary.validator }),
+  aiHint: { purpose: "Test-only form with its own inputs.", fields: "[sendText]\nButton text.\n[/sendText]" },
+} satisfies BlockDescriptorStructure
+
+/** The same with an input of each other kind. */
+export const FIXTURE_KINDS_TYPE = "fixture-kinds" as const
+export const fixtureKinds = {
+  phone: { kind: "phone" },
+  guests: { kind: "number", required: true, whole: true, min: 1, max: 20 },
+  day: { kind: "date", earliest: "today" },
+  ticket: { kind: "choice", required: true, empty: true, options: ["standard", "vip"] },
+  diet: { kind: "choice", options: ["none", "vegan"] },
+} as const
+const kindsPrimary = group({ ...inputTexts(fixtureKinds), sendText: text() })
+export const fixtureKindsDef = {
+  type: FIXTURE_KINDS_TYPE,
+  requiresModule: "form",
+  formId: "form-f6e5d4c3b2a1",
+  inputs: fixtureKinds,
+  primary: kindsPrimary,
+  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_KINDS_TYPE), enabled: v.boolean(), primary: kindsPrimary.validator }),
+  aiHint: { purpose: "Test-only form with a phone, a number, a date and choices.", fields: "[sendText]\nButton text.\n[/sendText]" },
+} satisfies BlockDescriptorStructure
+
+/** The same with boxes to tick. */
+export const FIXTURE_TICKS_TYPE = "fixture-ticks" as const
+export const fixtureTicks = {
+  news: { kind: "checkbox" },
+  adult: { kind: "checkbox", required: true },
+  workshops: { kind: "multipleChoice", required: true, options: ["forms", "exports", "a11y"], most: 2 },
+  terms: { kind: "consent", required: true },
+} as const
+const ticksPrimary = group({ ...inputTexts(fixtureTicks), sendText: text() })
+export const fixtureTicksDef = {
+  type: FIXTURE_TICKS_TYPE,
+  requiresModule: "form",
+  formId: "form-1a2b3c4d5e6f",
+  inputs: fixtureTicks,
+  primary: ticksPrimary,
+  validator: v.object({ id: v.string(), type: v.literal(FIXTURE_TICKS_TYPE), enabled: v.boolean(), primary: ticksPrimary.validator }),
+  aiHint: { purpose: "Test-only form with tick boxes, a multiple choice and a consent.", fields: "[sendText]\nButton text.\n[/sendText]" },
+} satisfies BlockDescriptorStructure
+/** A sentence with a link, as it is stored. */
+export const sentenceOf = (text: string, link = "", href = "https://example.test/terms") => JSON.stringify({ type: "doc", content: [{ type: "paragraph",
+  content: [{ type: "text", text }, ...(link ? [{ type: "text", text: link, marks: [{ type: "link", attrs: { href, target: null, rel: null, class: null, title: null } }] }] : [])] }] })
 
 /** A section of long text with its own headings, lists and links. Not in the list below: a test registers it by name. */
 export const FIXTURE_PROSE_TYPE = "fixture-prose" as const

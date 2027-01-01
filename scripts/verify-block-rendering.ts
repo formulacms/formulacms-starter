@@ -23,13 +23,14 @@ import {
   fieldWordFailures,
   installFieldBox,
   selfTestFieldBox,
+  showFirstLine,
   type FieldBoxWindow,
   type BlockSample,
   type FieldBox,
 } from "./lib/block-sim-measure"
 import { checkOpenParts, selfTestOpenParts } from "./lib/verify-block-parts"
 import { registerBlockStubs } from "./verify-block-stubs"
-import { absentSampleTextPaths, classifyMissingTextFields, describeTextFields, emptySampleTextPaths, sampleTextPaths } from "./lib/block-text-fields"
+import { absentSampleTextPaths, classifyMissingTextFields, describeTextFields, drawnOptionPaths, drawnTextHosts, emptySampleTextPaths, sampleOptions, sampleTextPaths } from "./lib/block-text-fields"
 
 type AxeViolation = {
   id: string
@@ -209,7 +210,8 @@ async function checkBlockSmoke(page: Page, label: string, hasText: boolean) {
       bodyTextLength: bodyText.length,
       fallbackVisible: bodyText.includes("Unstyled block:"),
       headingCount: document.querySelectorAll("h1, h2, h3, h4, h5, h6").length,
-      proseBlockCount: document.querySelectorAll("p, ul, ol, blockquote, table")
+      // The words of a plain form are its labels.
+      proseBlockCount: document.querySelectorAll("p, ul, ol, blockquote, table, label")
         .length,
       sectionCount: document.querySelectorAll("section").length,
       horizontalOverflow: Math.max(0, root.scrollWidth - root.clientWidth),
@@ -258,7 +260,14 @@ async function checkBlockSmoke(page: Page, label: string, hasText: boolean) {
         return { ok: false, detail: "focus remained on body" }
       }
       const styles = getComputedStyle(active)
+      // An input often shows its focus by the colour of its line only.
+      active.style.transition = "none"
+      const focusedLine = styles.borderColor
+      active.blur()
+      const lineChanges = active.matches("input,select,textarea") && styles.borderColor !== focusedLine
+      active.focus()
       const hasFocusIndicator =
+        lineChanges ||
         styles.outlineStyle !== "none" ||
         styles.boxShadow !== "none" ||
         styles.textDecorationLine.includes("underline")
@@ -318,11 +327,10 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
     failures.push(`${label}: the block was still moving before the click.`)
     return
   }
-  const paths = await page.evaluate(() =>
-    Array.from(document.querySelectorAll<HTMLElement>("[data-sim-field]"))
-      .filter((host) => /\S/.test(host.textContent ?? ""))
-      .map((host) => host.dataset.simField!)
-  )
+  // A text opens an editor. An input does not: one click selects it.
+  const hosts = await page.evaluate(drawnTextHosts)
+  const paths = hosts.map((host) => host.path)
+  const inputs = new Set(hosts.filter((host) => host.input).map((host) => host.path))
   if (!paths.length) failures.push(`${label}: no text field to click.`)
   const samples = sampleFields(createSampleBlock(type)).filter((field) => proofs.some((proof) => proof.path === field.path))
   const plainSamples = samples.filter((field) => field.contract === "plain" && field.value.trim())
@@ -332,7 +340,8 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
   // Some renderers (e.g. the contact form) substitute default copy for an
   // empty sample, so this exception does not prove their default text absent.
   absent.push(...emptySampleTextPaths(samples))
-  const missing = classifyMissingTextFields(proofLabel, expectedPaths, paths, proofs, absent)
+  const inLists = await page.evaluate(drawnOptionPaths, { rootSelector, options: sampleOptions(type) })
+  const missing = classifyMissingTextFields(proofLabel, expectedPaths, [...paths, ...inLists], proofs, absent)
   for (const note of missing.notes) if (!notes.includes(note)) notes.push(note)
   failures.push(...missing.failures.map((failure) => `${label}: ${failure}`))
   const at = (path: string) => `[data-sim-field="${path}"]`
@@ -350,8 +359,9 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
         }
       if (!node) return null
       // The second letter of the field's first word, left quarter: the
-      // caret lands before it.
-      const index = node.data.search(/\S/) + 1
+      // caret lands before it. A text of one letter ("S") has only the first.
+      const first = node.data.search(/\S/)
+      const index = first + 1 < node.data.trimEnd().length ? first + 1 : first
       const letter = document.createRange()
       letter.setStart(node, index)
       letter.setEnd(node, index + 1)
@@ -502,6 +512,12 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
       (selector) => (window as unknown as FieldBoxWindow).__fcgShows(document.querySelector(selector)!),
       at(path)
     )
+  // For screen readers only: nobody can click it, and opening a part does not show it.
+  const isClipped = (path: string) =>
+    page.evaluate(
+      (selector) => (window as unknown as FieldBoxWindow).__fcgClipped(document.querySelector(selector)!),
+      at(path)
+    )
   // A field on or inside a closed part of the block (a closed FAQ answer) is
   // opened first: with the control that it stands on or that says it shows the
   // field, or for a hidden field the nearest closed one around it.
@@ -528,16 +544,19 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
     const where = `${label} ${path}`
     try {
       const shown = await isShown(path)
-      if (await openPart(path, shown)) {
+      let hidden = await isClipped(path)
+      if (!hidden && (await openPart(path, shown))) {
         await page.waitForFunction((selector) => {
-          const host = document.querySelector(selector)
-          return Boolean(host) && (window as unknown as FieldBoxWindow).__fcgShows(host!)
+          const host = document.querySelector(selector), api = window as unknown as FieldBoxWindow
+          return Boolean(host) && (api.__fcgShows(host!) || api.__fcgClipped(host!))
         }, at(path)).catch(() => {
           throw new Error("the field stayed hidden after its section opened.")
         })
         // The other parts of its group can still be closing.
         await blockIsStill(page, rootSelector)
-      } else if (!shown) {
+        hidden = await isClipped(path)
+      } else hidden ||= !shown
+      if (hidden) {
         notes.push(`${where}: hidden, not clickable.`)
         continue
       }
@@ -553,6 +572,16 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
     await page.evaluate((selector) => {
       document.querySelector(selector)!.scrollIntoView({ block: "center" })
     }, at(path))
+    if (inputs.has(path)) {
+      const box = (await page.locator(at(path)).boundingBox())!
+      const selected = page.evaluate((path) => new Promise<boolean>((resolve) => {
+        setTimeout(resolve, 5_000, false)
+        window.addEventListener("message", ({ data }) => { if (data?.type === "target-select") resolve(data.field === path) })
+      }), path)
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+      if (!(await selected)) failures.push(`${where}: a click does not select the input (does something cover it?).`)
+      return
+    }
     const probe = await readProbe(path)
     if (!probe) return
 
@@ -603,24 +632,7 @@ async function checkClickEditing(page: Page, label: string, proofLabel: string, 
 
   // A wrapped field whose first line only is on screen: opening it must
   // neither scroll the frame nor move the field.
-  const wrapped = await page.evaluate(
-    ([selectors, closed]) => {
-      for (const [path, selector] of selectors) {
-        const host = document.querySelector<HTMLElement>(selector)!
-        if (host.closest(closed) || !(window as unknown as FieldBoxWindow).__fcgShows(host)) continue
-        const line = parseFloat(getComputedStyle(host).lineHeight) || 24
-        const box = host.getBoundingClientRect()
-        if (box.height < line * 1.6) continue
-        window.scrollTo(
-          0,
-          window.scrollY + box.top - (window.innerHeight - line * 1.5)
-        )
-        return path
-      }
-      return null
-    },
-    [paths.map((path) => [path, at(path)] as const), CLOSED_PART] as const
-  )
+  const wrapped = await page.evaluate(showFirstLine, { paths, closed: CLOSED_PART })
   if (wrapped) {
     try {
       const probe = await readProbe(wrapped)
@@ -674,7 +686,9 @@ async function checkBlock(
     await checkA11y(page, axePath, label)
     const hasParts = (await page.locator("[data-block-preview-root] details").count()) > 0
     // The badge of the development server covers the last line of a tall block.
-    await page.addStyleTag({ content: "nextjs-portal{display:none!important}" })
+    // The text editor turns ligatures off, or the arrow keys stick in Chrome (github.com/ProseMirror/prosemirror/issues/700).
+    // A font can draw "ZIP*" wider with them, so the published words are measured without them too.
+    await page.addStyleTag({ content: "nextjs-portal{display:none!important}[data-sim-field]{font-variant-ligatures:none}" })
     // It opens and closes editors.
     if (hasText) await checkClickEditing(page, label, `${type}/default`, expectedPaths, proofs, type)
     // Last: it leaves the editor for the public drawing of the block.

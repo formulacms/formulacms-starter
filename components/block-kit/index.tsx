@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from "react"
+import type { ComponentProps, ReactElement, ReactNode } from "react"
 import { cloneElement, createElement, isValidElement } from "react"
 import type { GenericValidator, Infer } from "convex/values"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
@@ -30,6 +30,7 @@ import {
 import { cn } from "@/lib/utils"
 import { parseFieldPath } from "./field-path"
 import type { BlockRenderContext } from "@/lib/blocks/links"
+import { deriveOutlineDescriptor } from "@/lib/blocks/outline-descriptor"
 import {
   fieldHeadingLevel,
   isOutlineFieldVisible,
@@ -38,6 +39,10 @@ import {
   type OutlineField,
 } from "@/lib/blocks/page-outline"
 import { inMadeRow, isOptionalField, isRequiredField } from "@/convex/lib/blocks/requiredFields"
+import { isTick, maxLengthOf, optionsOf, optionText, questionsOf, type FormInputs, type INPUT_TEXTS } from "@/convex/lib/blocks/formInputs"
+import { drawInput } from "@/lib/forms/form-input"
+import { FormField, FormOption, FormOptions, FormProblem, FormSender } from "@/lib/forms/form-sender"
+import { formPlace, sendsForms } from "@/lib/forms/form-place"
 import { isSystemIconName } from "@/convex/lib/blocks/iconNames"
 import { pastedIconFile } from "@/convex/lib/blocks/pastedIcon"
 import { HeadingSlot, TITLE_STYLE } from "./heading-slot"
@@ -59,6 +64,8 @@ export type BlockDescriptor = {
     { fields: Record<string, Primitive> }
   >
   items?: Primitive
+  formId?: string
+  inputs?: FormInputs
 }
 
 type ConfigOf<P> =
@@ -508,6 +515,12 @@ export function PageHeading({
     : rendered
 }
 
+/** The identifier of the title of a form block, by which its form is named. */
+function formTitle<D extends BlockDescriptor>(fields: BoundBlockFields<D, unknown>) {
+  const path = fields.descriptor.inputs && deriveOutlineDescriptor(fields.descriptor)?.blockTitle as BlockFieldPath<D> | undefined
+  return path && { path, id: `${(fields.block as { id?: string }).id}-heading` }
+}
+
 export function RichText<D extends BlockDescriptor>({
   fields,
   fieldPath,
@@ -583,7 +596,8 @@ export function RichText<D extends BlockDescriptor>({
           previewRichText: undefined,
         }
       : undefined
-  const inner = emptyRequired ? null : (
+  const title = formTitle(fields), formName = title?.path === path ? title.id : undefined
+  const words = emptyRequired ? null : (
     <RichTextContent
       value={kitDisplayValue(
         field.value as string,
@@ -597,9 +611,11 @@ export function RichText<D extends BlockDescriptor>({
       fieldPath={field.fieldPath}
     />
   )
+  // With an id of its own, for a link to this place, the words inside carry the name of the form.
+  const inner = words && formName && id && id !== formName ? <span id={formName}>{words}</span> : words
   const rendered = createElement(
     semanticHost,
-    { className: host === "control" ? cn("[:where(&)]:block", className) : className, id, ...stampProps, ...(resolved.contract === "title" && TITLE_STYLE) },
+    { className: host === "control" ? cn("[:where(&)]:block", className) : className, id: id ?? formName, ...stampProps, ...(resolved.contract === "title" && TITLE_STYLE) },
     inner
   )
   if (ctx?.previewRichText) {
@@ -629,6 +645,7 @@ export function Text<D extends BlockDescriptor>({
   as?: NonHeadingSemanticHost
   ctx?: BlockRenderContext
   className?: string
+  id?: string
 } & StampProps): ReactElement | null {
   const path = fieldPath as BlockFieldPath<D>
   const field = fields.resolve(path)
@@ -636,13 +653,96 @@ export function Text<D extends BlockDescriptor>({
   const emptyRequired =
     fields.isEmpty(path) &&
     keepsEmptyRequiredHost(fields, field, Boolean(ctx?.previewField), ctx)
-  if (fields.isEmpty(path) && !emptyRequired) return null
+  // What is wrong with a tick box stands with its help: only there it is below the words beside the box.
+  const { inputs = {} } = fields.descriptor, box = ctx && sendsForms(ctx) ? Object.keys(inputs).find((name) => path === `primary.${name}Help` && isTick(inputs[name]!.kind)) : undefined
+  const problem = box && <FormProblem id={`${(fields.block as { id?: string }).id}-${box}`} name={box} />
+  if (fields.isEmpty(path) && !emptyRequired) return problem ? <>{problem}</> : null
   const rendered = createElement(
     as,
     { className, ...stampProps },
     emptyRequired ? "" : String(field.value ?? "")
   )
-  return previewField(ctx, field, rendered, emptyRequired) as ReactElement
+  const drawn = previewField(ctx, field, rendered, emptyRequired) as ReactElement
+  return problem ? <>{drawn}{problem}</> : drawn
+}
+
+/** The form of a block, named by the title of the block, or by a name of its own. It carries no look. Only a public page sends it. In a preview the browser checks the inputs and then does
+ * nothing: a form with this method does nothing outside a dialog. */
+export function KitForm<D extends BlockDescriptor>({ fields, ctx, sentPath, className, children, "aria-label": label, "aria-labelledby": labelledBy, ...stampProps }: {
+  fields: BoundBlockFields<D, unknown>
+  ctx: BlockRenderContext
+  /** The text of the block that a visitor reads after sending. Without one, the words of the site stand there. */
+  sentPath?: NoInfer<BlockFieldPath<D>>
+  className?: string
+  children?: ReactNode
+} & StampProps & Pick<ComponentProps<"form">, "aria-label" | "aria-labelledby">): ReactElement {
+  const { formId, inputs } = fields.descriptor, title = formTitle(fields)
+  const ownSent = sentPath && !fields.isEmpty(sentPath) ? String(fields.resolve(sentPath)?.value) : undefined
+  if (sentPath) ctx.previewSentText?.(sentPath, ownSent)
+  const name = label || labelledBy ? { "aria-label": label, "aria-labelledby": labelledBy } : title && !fields.isEmpty(title.path) ? { "aria-labelledby": title.id } : undefined
+  if (!sendsForms(ctx) || !formId || !inputs)
+    return <form method="dialog" data-form-id={formId} className={className} {...stampProps} {...name}>{children}</form>
+  const { id, primary } = fields.block as { id: string; primary: Record<string, unknown> }
+  const place = formPlace(id, ctx)
+  return <FormSender {...stampProps} {...place} name={name} words={{ ...place.words, sent: ownSent ?? place.words.sent }} formId={formId} className={className}
+    questions={questionsOf(inputs, primary)}>{children}</FormSender>
+}
+
+/** One input of the form around it, by its name in `inputs`. Its kind and its rules come from there, and it carries no look.
+ * Its id is `<id of the block>-<name>`, for the `htmlFor` of a label beside it. A choice is a list, or buttons: then the input
+ * goes round all of them, and each has its `option`, with the id
+ * `<id of the block>-<name>-option-<option>`. The boxes of a multiple choice stand in the same way. */
+export function KitInput<D extends BlockDescriptor>({ fields, ctx, name, option, className, rows, children, ...stampProps }: {
+  fields: BoundBlockFields<D, unknown>
+  ctx?: BlockRenderContext
+  name: D extends { inputs: infer I } ? keyof I & string : never
+  /** One button of a choice, or one box of a multiple choice. */
+  option?: string
+  className?: string
+  /** The height of a long text, in lines. */
+  rows?: string
+  /** The buttons or the boxes of a choice, with their words. */
+  children?: ReactNode
+} & StampProps): ReactElement | null {
+  const input = fields.descriptor.inputs?.[name]
+  const path = (end: (typeof INPUT_TEXTS)[number]) => `primary.${name}${end}` as BlockFieldPath<D>
+  // Until its label is written in this language, no visitor sees the input. The same for the words of one option.
+  const unseen = (one: BlockFieldPath<D>) => fields.isEmpty(one) && !ctx?.previewField
+  if (!input || unseen(path("Label"))) return null
+  const { id: block, primary } = fields.block as { id?: string; primary: Record<string, unknown> }
+  const id = `${block}-${name}`, sends = ctx && sendsForms(ctx)
+  const own = {
+    id, name, className, ...stampProps, required: input.required, autoComplete: input.autocomplete,
+    "aria-describedby": fields.isEmpty(path("Help")) ? undefined : `${id}-help`,
+  }
+  // A browser cannot ask for one box out of several, so the server does it: https://www.w3.org/WAI/tutorials/forms/grouping/
+  const several = input.kind === "multipleChoice", type = several ? "checkbox" : "radio"
+  if ((several || input.kind === "choice") && option !== undefined) {
+    if (!optionsOf(input).includes(option) || unseen(`primary.${optionText(name, option)}` as BlockFieldPath<D>)) return null
+    const button = { id: `${id}-option-${option}`, name, value: option, className, ...stampProps, type, required: !several && input.required }
+    return sends ? <FormOption {...button} /> : <input {...button} />
+  }
+  if ((several || input.kind === "choice") && children !== undefined) {
+    const group = { id, className, ...stampProps, role: several ? "group" : "radiogroup", "aria-label": String(primary[`${name}Label`] ?? ""), ...(!several && { "aria-required": input.required }), "aria-describedby": own["aria-describedby"], children }
+    return sends ? <FormOptions {...group} name={name} /> : <div {...group} />
+  }
+  // Only a box for each option can draw it.
+  if (several) return null
+  const placeholder = fields.resolve(path("Placeholder"))
+  const drawn = {
+    ...own, kind: input.kind, rows: rows ? Number(rows) : undefined,
+    placeholder: !placeholder || fields.isEmpty(path("Placeholder")) ? undefined : String(placeholder.value),
+    // A browser counts the whole numbers from the lowest one.
+    ...(input.kind === "number" ? { min: input.whole && input.min !== undefined ? Math.ceil(input.min) : input.min, max: input.max, step: input.whole ? undefined : "any" }
+      // The browser cannot know the day on the clock of the site: the server says it.
+      : input.kind === "date" ? { min: input.earliest === "today" ? undefined : input.earliest, max: input.latest }
+      : input.kind === "choice" ? { empty: input.empty, choices: questionsOf({ [name]: input }, { ...primary, [`${name}Label`]: name })[0]!.choices }
+      : isTick(input.kind) ? {}
+      : { minLength: "minLength" in input ? input.minLength : undefined, maxLength: maxLengthOf(input) }),
+  }
+  if (sends) return <FormField {...drawn} />
+  const rendered = drawInput(drawn)
+  return placeholder ? previewField(ctx, placeholder, rendered) as ReactElement : rendered
 }
 
 export function Buttons<D extends BlockDescriptor>({

@@ -358,7 +358,7 @@ function parseRecoveryDraft(raw: string, locale: Locale): StoredRecoveryDraft | 
         )
         // The fields of today, so that Restore and Save work after an update.
         // An unchanged block keeps its bytes: an offer is found by them.
-        const current = currentBlock(converted.value, readBlockDefinition) as Block
+        const current = currentBlock(converted.value, readBlockDefinition, locale) as Block
         return same(current, block) ? converted.value : current
       })
       adopted = { value, reports }
