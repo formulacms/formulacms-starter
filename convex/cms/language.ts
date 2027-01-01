@@ -25,9 +25,10 @@ import { SUPPORTED_LOCALES } from "../../lib/i18n/config"
 import { transitionSiteDescriptionFields } from "../../lib/i18n/site-description"
 import { requireInstallationOwner } from "../lib/access/policy"
 import { assertNoPagePurgeInProgress } from "../lib/publishing/pagePurge"
-import { walkCanonicalMenuTargets, type NavItem } from "../lib/menu"
+import { isColumnPanel, type NavItem } from "../lib/menu"
 import { validateCanonicalWrite } from "../lib/menu/canonicalWrite"
-import { refreshMenuReferences } from "../lib/menu/references"
+import { itemsMissingBlocks } from "../lib/menu/canonical"
+import { menuPageReferences, referenceLocale, refreshMenuReferences } from "../lib/menu/references"
 import { validateCanonicalMenuForLocale } from "../lib/menu/validate"
 import {
   canonicalJson,
@@ -2592,6 +2593,16 @@ function copyLocaleText(
   )
 }
 
+/** The blocks of a panel go to the target whole, as the body of a page does. Their own fields are no text bags. */
+const copyPanelBlocks = (nav: readonly NavItem[], source: string, target: string) =>
+  nav.map((item): unknown => {
+    if (!item.panel || isColumnPanel(item.panel) || !item.panel.blocks) return copyLocaleText(item, source, target)
+    const { blocks, ...panel } = item.panel
+    const next = copyLocaleText({ ...item, panel }, source, target) as NavItem
+    const own = blocks[source]
+    return { ...next, panel: { ...next.panel, blocks: own ? { ...blocks, [target]: own } : blocks } }
+  })
+
 /**
  * Correction only: copy every source-locale text value to the target key on
  * the same node, leaving structure and other locales unchanged. The existing
@@ -2605,7 +2616,7 @@ export async function copyMenuTextToTarget(
   if (transition.mode !== "correct_label")
     fail("LANGUAGE_TRANSITION_MODE_INVALID")
   if (menu.deletedAt !== undefined) return
-  const next = copyLocaleText(
+  const next = copyPanelBlocks(
     menu.nav,
     transition.sourceLocale,
     transition.targetLocale
@@ -2661,7 +2672,10 @@ async function assertMenusReady(
     } catch {
       fail("LANGUAGE_TRANSITION_MENU_TEXT_MISSING")
     }
-    for (const target of walkCanonicalMenuTargets(menu.nav)) {
+    if (itemsMissingBlocks(menu.nav, transition.targetLocale, transition.sourceLocale).length)
+      fail("LANGUAGE_TRANSITION_MENU_TEXT_MISSING")
+    for (const target of menuPageReferences(ctx, menu.nav)) {
+      if ((referenceLocale(target.path) ?? transition.targetLocale) !== transition.targetLocale) continue
       const row = await readTransitionPage(
         ctx,
         transition._id,

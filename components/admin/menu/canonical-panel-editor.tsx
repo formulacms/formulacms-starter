@@ -12,6 +12,7 @@ import {
 } from "@/convex/lib/menu"
 import { Button } from "@/components/ui/button"
 import { CanonicalSectionEditor } from "./canonical-section-editor"
+import { PanelBlocksEditor } from "./panel-blocks-editor"
 import { moveItem } from "@/lib/use-drag-reorder"
 import { Columns3, Plus } from "lucide-react"
 import { useTranslations } from "next-intl"
@@ -23,6 +24,8 @@ interface CanonicalPanelEditorProps {
   locale: string
   onChange: (panel: LocalePanel) => void
   canEditStructure?: boolean
+  /** Only a menu with panels that open takes blocks. */
+  withBlocks?: boolean
 }
 
 function EmptyTarget() {
@@ -163,6 +166,7 @@ export function CanonicalPanelEditor({
   locale,
   onChange,
   canEditStructure = true,
+  withBlocks = false,
 }: CanonicalPanelEditorProps) {
   const t = useTranslations("menus.panel")
   const columnsId = useId()
@@ -232,6 +236,14 @@ export function CanonicalPanelEditor({
         canEditStructure={canEditStructure}
         columns={panel.columns}
       />
+
+      {withBlocks && (
+        <PanelBlocksEditor
+          blocks={panel.blocks}
+          locale={locale}
+          onChange={(blocks) => onChange({ ...panel, blocks })}
+        />
+      )}
     </div>
   )
 }

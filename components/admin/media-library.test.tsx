@@ -246,13 +246,13 @@ describe("MediaLibrary admin i18n", () => {
       locale: "en" as const,
       trash: "Trash",
       expected:
-        "This image is still in use. Remove it from Pages or site settings, then try again.",
+        "This image is still in use. Remove it from Pages, menus or site settings, then try again.",
     },
     {
       locale: "fr" as const,
       trash: "Corbeille",
       expected:
-        "Cette image est encore utilisée. Retirez-la des Pages ou des paramètres du site, puis réessayez.",
+        "Cette image est encore utilisée. Retirez-la des Pages, des menus ou des paramètres du site, puis réessayez.",
     },
   ])("maps a media refusal to $locale plain copy", async (fixture) => {
     mocks.query.mockResolvedValue({ settings: [], pages: [] })
@@ -316,7 +316,7 @@ describe("MediaLibrary admin i18n", () => {
 
     await waitFor(() =>
       expect(mocks.toastError).toHaveBeenCalledWith(
-        "This image is still in use. Remove it from Pages or site settings, then try again."
+        "This image is still in use. Remove it from Pages, menus or site settings, then try again."
       )
     )
     expect(mocks.confirm).not.toHaveBeenCalled()

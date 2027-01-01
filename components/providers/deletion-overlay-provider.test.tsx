@@ -61,6 +61,7 @@ const usage = {
   hasHistory: false,
   pageCount: 1,
   deletedPageCount: 0,
+  menus: [],
   usageCount: 2,
   pages: [
     {
@@ -115,6 +116,14 @@ describe("DeletionOverlayProvider", () => {
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.queryByText(/^raw /)).toBeNull()
     expect(screen.queryByText("About us")).toBeNull()
+  })
+
+  it("names the menu when the server finds the block in a menu only", async () => {
+    mocks.use = { ...usage, pageCount: 0, pages: [], menus: [{ menuId: "m1" as Id<"menus">, slug: "primary", itemId: "news", item: "News", uses: [{ locale: "en", status: "published" as const, count: 1 }] }] }
+    mocks.deleteBlockAction.mockResolvedValue({ status: "blocked", reason: "referenced", message: "raw" })
+    renderOverlay()
+    expect(await screen.findByText("Please remove the existing instances of this block from these menus.")).toBeVisible()
+    expect(screen.getByRole("link", { name: /Main navigation, News, English/ })).toHaveAttribute("href", "/admin/menus/primary")
   })
 
   // Walk of pull request 396: English titles, buttons and reasons in the French admin.

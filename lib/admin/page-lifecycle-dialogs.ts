@@ -153,7 +153,7 @@ export function usePageLifecycleDialogs() {
       const returnFocusTo = returnFocusTarget()
       if (languages.length < 2)
         return { ...unpublishRequest(t, { path }), returnFocusTo }
-      const { slugs } = await convex.query(pageLiveMenus, { pageId })
+      const { slugs } = await convex.query(pageLiveMenus, { pageId, locale })
       const others = languages.filter(
         (other) =>
           other !== locale &&

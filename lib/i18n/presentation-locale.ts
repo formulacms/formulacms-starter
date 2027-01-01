@@ -40,3 +40,17 @@ export function resolveNavigationPathname(
     ? routePathname.slice(prefix.length)
     : routePathname
 }
+
+/**
+ * The address of the page that the visitor sees, with its language always in it
+ * ("/en/products"). The form of a page sends this same form, and the Inbox and
+ * the email read it (`publicPathForSubmission`).
+ */
+export function pagePathWithLocale(
+  routePathname: string,
+  presentation: { locale: string; defaultLocale: string }
+): string {
+  const { locale, defaultLocale } = presentation
+  const path = resolveNavigationPathname(routePathname, { locale, defaultLocale })
+  return locale === defaultLocale ? `/${locale}${path === "/" ? "" : path}` : path
+}

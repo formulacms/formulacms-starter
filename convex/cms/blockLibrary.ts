@@ -8,6 +8,7 @@ import { pageJobOutputContractSupported } from "../lib/ai/pageJobEligibility"
 import { ARCHIVED_BLOCK_TYPES, INSTALLED_BLOCK_TYPES, REGISTERED_BLOCK_TYPES, readBlockDefinition } from "../lib/blocks"
 import { isPlaceholderImage } from "../lib/blocks/primitives"
 import { requireBlockTypeRetirementPermission } from "../lib/blocks/permissions"
+import { itemsWithBlocks } from "../lib/menu/references"
 import { BLOCK_BACKGROUND_PROOF, BLOCK_DELETE_PROOF, verifyLocalAiAuditProof } from "../lib/localAiAuditProof"
 import { readPagePurgeMarker } from "../lib/publishing/pagePurge"
 import {
@@ -93,7 +94,8 @@ export const getBlockPresentationUsageSummary = occurrenceOwnerQuery({
 //   - the draft base of a language with no current version (a withdrawn
 //     language: its base is the working copy);
 //   - AI jobs that wait for review: their copies (typed `aiJobs` / `aiJobUnits`
-//     fields) and the sections that they still have to write.
+//     fields) and the sections that they still have to write;
+//   - the menus, in every language, also a menu in Trash: it can come back.
 // Superseded publishes are stored as JSON text and never block a schema push, so
 // they do not count for Delete (ADR-0045 amendment, 2026-11-22). Pages in Trash
 // and pages queued for permanent delete still count until the purge removes them.
@@ -107,6 +109,7 @@ export const BLOCK_USAGE_SCAN_CAP = 1000
 const AI_JOB_SCAN_CAP = 200
 const AI_UNIT_SCAN_CAP = 200
 const CANDIDATE_REFERENCE_CAP = 256
+const MENU_SCAN_CAP = 64
 // Cap on how many page rows we return for display; the totals below always
 // reflect the FULL scan, so the gate never undercounts.
 const BLOCK_USAGE_DETAIL_LIMIT = 100
@@ -142,7 +145,18 @@ type LiveUse = {
   kind: LiveUseKind
   count: number
 }
-type LiveScan = { uses: LiveUse[]; complete: boolean }
+type PageScan = { uses: LiveUse[]; complete: boolean }
+/** One item of a menu that holds the block. */
+type MenuUse = {
+  menuId: Id<"menus">
+  itemId: string
+  slug: string
+  label: Record<string, string>
+  trashed: boolean
+  counts: Array<{ locale: string; count: number }>
+}
+type LiveScan = PageScan & { menus: MenuUse[] }
+const isUsed = ({ uses, menus }: LiveScan) => uses.length + menus.length > 0
 
 function safeCount(count: number): number {
   if (!Number.isSafeInteger(count) || count <= 0)
@@ -241,18 +255,46 @@ async function scanAiCopies(
   return complete
 }
 
+async function scanMenus(ctx: QueryCtx, type: string): Promise<{ menus: MenuUse[]; complete: boolean }> {
+  const rows = await ctx.db.query("menus").take(MENU_SCAN_CAP + 1)
+  const menus = rows.slice(0, MENU_SCAN_CAP).flatMap(({ _id, slug, nav, deletedAt }) =>
+    itemsWithBlocks(nav).flatMap(({ item, blocks }) => {
+      const counts = Object.entries(blocks)
+        .map(([locale, list]) => ({ locale, count: blocksOfType({ blocks: list }, type) }))
+        .filter(({ count }) => count > 0)
+        .sort((a, b) => a.locale.localeCompare(b.locale))
+      return counts.length
+        ? [{ menuId: _id, itemId: item.id, slug, label: item.label, trashed: deletedAt !== undefined, counts }]
+        : []
+    })
+  )
+  return { menus, complete: rows.length <= MENU_SCAN_CAP }
+}
+
+/** The one scan: the pages with their AI jobs, and the menus. */
+async function scanLiveBlockUsage(
+  ctx: QueryCtx,
+  type: string,
+  options: { stopAtFirst: boolean }
+): Promise<LiveScan> {
+  const pages = await scanPages(ctx, type, options)
+  if (options.stopAtFirst && pages.uses.length > 0) return { ...pages, menus: [] }
+  const { menus, complete } = await scanMenus(ctx, type)
+  return { uses: pages.uses, menus, complete: pages.complete && complete }
+}
+
 /**
- * The one scan. With `stopAtFirst` it returns as soon as one live use is found
+ * The scan of the pages. With `stopAtFirst` it returns as soon as one live use is found
  * (the Delete check); otherwise it returns every use (the summary). Counting
  * never depends on a status lookup: a row whose page or language cannot be
  * read still counts. It does not filter on enabled languages, so a hidden
  * language's version stays counted.
  */
-async function scanLiveBlockUsage(
+async function scanPages(
   ctx: QueryCtx,
   type: string,
   { stopAtFirst }: { stopAtFirst: boolean }
-): Promise<LiveScan> {
+): Promise<PageScan> {
   const uses = new Map<string, LiveUse>()
   let complete = true
   const add = (key: string, use: LiveUse): boolean => {
@@ -367,7 +409,7 @@ async function assertRetirementAllowed(
 ): Promise<LiveScan> {
   await requireBlockTypeRetirementPermission(ctx, type)
   const scan = await scanLiveBlockUsage(ctx, type, { stopAtFirst: true })
-  if (scan.uses.length > 0) {
+  if (isUsed(scan)) {
     throw new ConvexError("BLOCK_TYPE_REFERENCED_BY_PUBLICATION")
   }
   if (!scan.complete) throw new ConvexError("BLOCK_USAGE_CHECK_INCOMPLETE")
@@ -410,7 +452,7 @@ export const readBlockDeleteState = mutation({
     const scan = await scanLiveBlockUsage(ctx, right.type, { stopAtFirst: true })
     return {
       complete: scan.complete,
-      used: scan.uses.length > 0,
+      used: isUsed(scan),
       installed: (INSTALLED_BLOCK_TYPES as readonly string[]).includes(right.type),
     }
   },
@@ -419,11 +461,11 @@ export const readBlockDeleteState = mutation({
 /** Below the read limit of one transaction, with room for the scan itself. */
 const PHOTO_SCAN_TEXT_CAP = 6_000_000
 
-/** Whether a page has a photo of the site owner in the background field of this block: in a draft, the published
+/** Whether a page or a menu has a photo of the site owner in the background field of this block: in a draft, the published
  * version or a withdrawn one, of every language, also in Trash. Yes also when not every page or version could be read. An AI job
  * copies the page, so it needs no look. */
 async function mayHaveBackgroundPhotos(ctx: QueryCtx, type: string): Promise<boolean> {
-  const { uses, complete } = await scanLiveBlockUsage(ctx, type, { stopAtFirst: false })
+  const { uses, menus, complete } = await scanLiveBlockUsage(ctx, type, { stopAtFirst: false })
   if (!complete) return true
   let left = PHOTO_SCAN_TEXT_CAP
   const hasPhoto = (value: unknown): boolean => {
@@ -435,6 +477,10 @@ async function mayHaveBackgroundPhotos(ctx: QueryCtx, type: string): Promise<boo
   const read = (text: string) => {
     left -= text.length
     return hasPhoto(JSON.parse(text))
+  }
+  for (const id of new Set(menus.map(({ menuId }) => menuId))) {
+    const menu = await ctx.db.get("menus", id)
+    if (!menu || read(JSON.stringify(menu.nav))) return true
   }
   const places = new Map(uses.filter(({ kind }) => !kind.startsWith("ai_")).map((use) => [`${use.pageId}|${use.locale}`, use]))
   for (const { pageId, locale } of places.values()) {
@@ -504,6 +550,13 @@ type BlockUsageSummary = {
     locales: string[]
     count: number
     deleted: boolean
+    uses: Array<{ locale: string; status: BlockUseStatus; count: number }>
+  }>
+  menus: Array<{
+    menuId: Id<"menus">
+    itemId: string
+    slug: string
+    item: string
     uses: Array<{ locale: string; status: BlockUseStatus; count: number }>
   }>
 }
@@ -679,6 +732,23 @@ export const getBlockUsageSummary = query({
         ),
       })
     ),
+    // One entry per menu item, with its name in the main language. A menu is
+    // live at Save, so its blocks are "published".
+    menus: v.array(
+      v.object({
+        menuId: v.id("menus"),
+        itemId: v.string(),
+        slug: v.string(),
+        item: v.string(),
+        uses: v.array(
+          v.object({
+            locale: v.string(),
+            status: blockUseStatusValidator,
+            count: v.number(),
+          })
+        ),
+      })
+    ),
   }),
   handler: async (ctx, { type, forRetirement }): Promise<BlockUsageSummary> => {
     // Block-usage report is an owner-only settings surface.
@@ -706,7 +776,7 @@ export const getBlockUsageSummary = query({
       byPage.set(use.pageId, [...(byPage.get(use.pageId) ?? []), use])
     }
     let usageCount = 0
-    for (const use of scan.uses) usageCount += use.count
+    for (const use of [...scan.uses, ...scan.menus.flatMap(({ counts }) => counts)]) usageCount += use.count
     if (!Number.isSafeInteger(usageCount))
       throw new ConvexError("INVALID_BLOCK_PUBLICATION_USAGE")
     let deletedPageCount = 0
@@ -751,6 +821,17 @@ export const getBlockUsageSummary = query({
       // An unfinished scan never reports 0.
       usageCount: scan.complete ? usageCount : Math.max(usageCount, 1),
       pages,
+      menus: scan.menus.map(({ menuId, itemId, slug, label, trashed, counts }) => ({
+        menuId,
+        itemId,
+        slug,
+        item: label[settings?.defaultLocale ?? ""] || Object.values(label).find(Boolean) || "",
+        uses: counts.map(({ locale, count }) => ({
+          locale,
+          status: trashed ? "in_trash" as const : enabledLocales.has(locale) ? "published" as const : "language_off" as const,
+          count,
+        })),
+      })),
     }
   },
 })

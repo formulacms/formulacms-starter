@@ -10,6 +10,7 @@ import type { NavItem } from "@/convex/lib/menu"
 import { NextIntlClientProvider } from "next-intl"
 import en from "@/messages/admin/en.json"
 import { LeaveGuardProvider, useLeaveGuard } from "@/components/admin/leave-guard"
+import { MENU_BLOCKS_FRAME, MenuBlocksPreview } from "./menu-blocks-preview"
 import { MenuEditor } from "./menu-editor"
 import MenusPage from "@/app/(core)/admin/(authenticated)/menus/page"
 import { toast } from "@/lib/toast"
@@ -17,6 +18,7 @@ import { toast } from "@/lib/toast"
 const site = vi.hoisted(() => ({ modes: "both" }))
 vi.mock("@/config/site-modes", () => ({ get SITE_MODES() { return site.modes } }))
 const mocks = vi.hoisted(() => ({
+  blockTypes: { status: "success", data: [] },
   nav: [] as NavItem[],
   file: { _id: "file", kind: "icon", filename: "leaf.png" },
   siteConfig: { enabledLocales: ["en", "fr"], defaultLocale: "en" } as { enabledLocales: string[]; defaultLocale: string } | undefined,
@@ -35,6 +37,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/components/providers/confirm-provider", () => ({
   useConfirm: () => mocks.confirm,
+  usePrompt: () => vi.fn(async () => null),
 }))
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.navigate }),
@@ -46,6 +49,9 @@ vi.mock("convex/react", () => ({
   useQueries: (requests: import("convex/react").RequestForQueries) =>
     Object.fromEntries(Object.entries(requests).map(([key, { query, args }]) =>
       [key, mocks.useQuery(query, args)])),
+  useQuery_experimental: () => mocks.blockTypes,
+  useAction: () => vi.fn(),
+  useConvex: () => ({ query: vi.fn() }),
   usePaginatedQuery: () => ({ results: [{ _id: "file", storageId: "leaf", filename: "leaf.png", url: "/old.png", kind: "icon", mimeType: "image/png" }], status: "Exhausted", loadMore: vi.fn() }),
   useMutation: vi.fn((reference) => {
     expect(getFunctionName(reference)).toBe("cms/menus:saveCanonical")
@@ -86,7 +92,7 @@ beforeEach(() => {
     if (args !== "skip" && name === "cms/media:iconFileByStorageId") return args.storageId === "leaf" ? mocks.file : null
     if (args !== "skip" && name === "cms/media:getStorageUrls") return { leaf: "https://test.convex.cloud/api/storage/leaf" }
     if (args !== "skip" && name === "cms/media:getById") return { iconColour: { one: true, light: "#eeeeee" } }
-    if (name === "cms/menus:getWithResolvedLinks" && args !== "skip") {
+    if (name === "cms/menus:getResolvedForEditor" && args !== "skip") {
       expect(args).toMatchObject({ slug: "primary", languageVersion: 7 })
       return { nav: localizeCanonicalNav(mocks.nav, args.locale) }
     }
@@ -894,6 +900,46 @@ test("copy overwrite confirm cancels without changing any localized text", async
   ).toHaveValue("")
 })
 
+const BOTH = "Replace existing {to} text and blocks with {from} text and blocks?"
+test.each([
+  ["FR", "EN", ["en", "fr"], BOTH],
+  ["EN", "FR", ["en", "fr"], BOTH],
+  // No blocks to bring: the own ones stay, so only words are replaced.
+  ["FR", "EN", ["fr"], "Replace existing {to} text with {from} text?"],
+  ["EN", "FR", ["en"], null],
+  ["EN", "FR", ["fr"], null],
+])("the question on %s before a copy from %s names all that is lost: blocks in %j", async (to, from, withBlocks, question) => {
+  const body = (locale: string) => ({ id: `b-${locale}`, type: "rich-text", enabled: true, primary: { body: "" } })
+  mocks.nav = [{
+    id: "news", label: { en: "News", fr: "Nouvelles" },
+    panel: { columns: 1, sections: [], blocks: Object.fromEntries(withBlocks.map((locale) => [locale, [body(locale)]])) },
+  }] as unknown as NavItem[]
+  renderEditor()
+  if (to === "FR") fireEvent.click(screen.getByRole("tab", { name: "FR — Edit Français" }))
+  const copy = () => {
+    fireEvent.keyDown(screen.getByRole("button", { name: "Copy from…" }), { key: "ArrowDown" })
+    fireEvent.click(screen.getByRole("menuitem", { name: `Copy from ${from}` }))
+  }
+  const label = () => screen.getByRole("textbox", { name: "Navigation item label" })
+  const [own, other] = to === "EN" ? ["News", "Nouvelles"] : ["Nouvelles", "News"]
+  if (question) {
+    mocks.confirm.mockResolvedValue(false)
+    copy()
+    await waitFor(() => expect(mocks.confirm).toHaveBeenCalledWith({ title: question.replace("{to}", to).replace("{from}", from) }))
+    expect(label()).toHaveValue(own)
+    expect(screen.queryByText("Unsaved changes")).toBeNull()
+    mocks.confirm.mockResolvedValue(true)
+  }
+  copy()
+  await waitFor(() => expect(label()).toHaveValue(other))
+  if (!question) expect(mocks.confirm).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
+  await waitFor(() => expect(mocks.save).toHaveBeenCalled())
+  const [lang, source] = [to.toLowerCase(), from.toLowerCase()]
+  const kept = withBlocks.includes(source) ? source : lang
+  expect(mocks.save.mock.lastCall![0].nav[0].panel.blocks[lang]).toEqual([body(kept)])
+})
+
 test.each([false, true])("Copy from EN then Save retains French addresses (unsaved override: %s)", async (unsaved) => {
   mocks.siteConfig = { enabledLocales: ["en", "fr", "nl"], defaultLocale: "en" }
   mocks.nav = [{ id: "partner", label: { en: "Partner", fr: "Partenaire" }, target: {
@@ -1557,6 +1603,26 @@ test.each(["MEDIA_TRASHED", "MENU_TARGET_UNAVAILABLE"] as const)(
   }
 )
 
+test.each([
+  ["en", "EN — Edit English", "MENU_TARGET_UNAVAILABLE", "News › Rich text: A linked page is no longer available. Choose another page."],
+  ["en", "FR — Edit Français", "MEDIA_TRASHED", "Nouvelles › Rich text: This image is in the Trash. Restore it from the Trash, or choose another image. (MEDIA_TRASHED)"],
+  ["fr", "EN", "MENU_IMAGE_UNAVAILABLE", "News › Texte enrichi : Cette image a été supprimée de la médiathèque. Choisissez une autre image."],
+] as const)("a refused block is named with its panel, and the typed words stay: admin in %s, %s, %s", async (admin, tab, code, message) => {
+  const block = (id: string) => ({ id, type: "rich-text", enabled: true, primary: { body: "" } })
+  mocks.nav = [{ id: "news", label: { en: "News", fr: "Nouvelles" }, panel: { columns: 1, sections: [], blocks: { en: [block("b")], fr: [block("c")] } } }] as unknown as NavItem[]
+  mocks.save.mockRejectedValueOnce(new ConvexError({ code, itemId: "news", blockId: "b", blockType: "rich-text" }))
+  renderEditor(admin)
+  if (tab.startsWith("FR")) fireEvent.click(screen.getByRole("tab", { name: tab }))
+  const messages = admin === "fr" ? fr : en
+  fireEvent.click(screen.getByRole("button", { name: messages.menus.navigationItem.expand }))
+  const hide = () => screen.getByRole("button", { name: admin === "fr" ? /^Désactiver Texte enrichi/ : /^Disable Rich text/ })
+  fireEvent.click(hide())
+  fireEvent.click(screen.getByRole("button", { name: messages.menus.editor.save }))
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message))
+  expect(hide()).toHaveAttribute("aria-pressed", "true")
+  expect(screen.getByText(messages.menus.editor.unsavedChanges)).toBeVisible()
+})
+
 // Both the migrated wrapper and deferred Sonner consumers share this test double.
 vi.mock("@/lib/toast", async () => ({
   toast: (await import("sonner")).toast,
@@ -1745,7 +1811,7 @@ test.each([false, true])("D2 dynamic panel follows published cards in both previ
 test("D2 both previews collapse a group only in the language without a published destination", () => {
   const base = mocks.useQuery.getMockImplementation()!
   mocks.useQuery.mockImplementation((query, args) => {
-    if (getFunctionName(query) !== "cms/menus:getWithResolvedLinks" || args === "skip") return base(query, args)
+    if (getFunctionName(query) !== "cms/menus:getResolvedForEditor" || args === "skip") return base(query, args)
     const result = base(query, args)
     const child = result.nav[0].panel.sections[0].links[0]
     child.target = { type: "internal", url: args.locale === "en" ? "/child" : undefined }
@@ -1770,7 +1836,7 @@ test("D2 both previews place resolved panel child icons beside their labels", ()
   const base = mocks.useQuery.getMockImplementation()!
   mocks.useQuery.mockImplementation((query, args) => {
     const result = base(query, args)
-    if (getFunctionName(query) === "cms/menus:getWithResolvedLinks" && args !== "skip") {
+    if (getFunctionName(query) === "cms/menus:getResolvedForEditor" && args !== "skip") {
       result.nav[0].panel.sections[0].links[1].icon = { url }
     }
     return result
@@ -1792,11 +1858,119 @@ test("D2 both previews place resolved panel child icons beside their labels", ()
   }
 })
 
+test("a block of a panel stands below the links in both previews, and a menu without blocks gets no frame", () => {
+  const panel = (blocks?: object) => ({
+    panel: { columns: 2, sections: [{
+      id: "group", kind: "linkGroup" as const,
+      links: [{ id: "mail", label: { en: "Email" }, target: { type: "external" as const, url: "/email" } }],
+    }], ...blocks },
+  }) as Parameters<typeof openContact>[0]
+  const plain = openContact(panel())
+  expect(plain.container.querySelector("iframe")).toBeNull()
+  plain.unmount()
+  const { container } = openContact(panel({ blocks: { en: [{ id: "b", type: "rich-text", enabled: true, primary: { body: "" } }] } }))
+  const frames = [...container.querySelectorAll("header")].map((header) => ({
+    link: within(header).getByText("Email"),
+    frame: header.querySelector("iframe")!,
+  }))
+  expect(frames).toHaveLength(2)
+  for (const { link, frame } of frames) {
+    expect(frame).toHaveAttribute("src", "/admin/menus/live-frame/en")
+    expect(link.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+})
+
+// The News panel of the test site: blocks in English and French, and no address of its own.
+const textBlock = (id: string, enabled = true) => ({ id, type: "rich-text", enabled, primary: { body: "" } })
+const newsPanel = (fields: object = {}) => ({
+  target: undefined,
+  panel: { columns: 1, sections: [], blocks: { en: [textBlock("b")], fr: [textBlock("c")] } },
+  ...fields,
+}) as Parameters<typeof openContact>[0]
+const inPreviews = (container: HTMLElement, label: string) =>
+  [...container.querySelectorAll("header")].map((header) => within(header).queryAllByText(label).length)
+
+test.each([["hides", /^Disable Rich text/], ["removes", /^Remove Rich text/]])("an owner %s the only block of an item without an address: both previews leave the item out, as the public menu after Save", async (_, button) => {
+  const { container } = openContact(newsPanel())
+  expect(inPreviews(container, "Contact")).toEqual([1, 1])
+  fireEvent.click(screen.getByRole("button", { name: button }))
+  await waitFor(() => expect(inPreviews(container, "Contact")).toEqual([0, 0]))
+  // The other language has its own block.
+  fireEvent.click(screen.getByRole("tab", { name: "FR — Edit Français" }))
+  await waitFor(() => expect(inPreviews(container, "Écrire")).toEqual([1, 1]))
+})
+
+test("an item with an address or a link stays in both previews when its only block is hidden", () => {
+  const address = openContact(newsPanel({ target: { type: "external", url: "/news" } }))
+  fireEvent.click(screen.getByRole("button", { name: /^Disable Rich text/ }))
+  expect(inPreviews(address.container, "Contact")).toEqual([1, 1])
+  expect(address.container.querySelector("iframe")).toBeNull()
+  address.unmount()
+  const { container } = openContact(newsPanel({ panel: {
+    columns: 1, blocks: { en: [textBlock("b")] },
+    sections: [{ id: "group", kind: "linkGroup", links: [{ id: "mail", label: { en: "Email" }, target: { type: "external", url: "/email" } }] }],
+  } }))
+  fireEvent.click(screen.getByRole("button", { name: /^Disable Rich text/ }))
+  expect(inPreviews(container, "Email")).toEqual([1, 1])
+})
+
+test("an owner puts links in the place of the only block: both previews show them before Save", () => {
+  const { container } = openContact(newsPanel())
+  fireEvent.click(screen.getByRole("button", { name: /^Disable Rich text/ }))
+  fireEvent.click(screen.getByRole("button", { name: "Add link group — Panel sections" }))
+  fireEvent.click(screen.getByRole("button", { name: "Add link" }))
+  fireEvent.change(screen.getByPlaceholderText(en.menus.items.buttonLabelPlaceholder), { target: { value: "All news" } })
+  // Visitors do not get a link without an address.
+  expect(inPreviews(container, "Contact")).toEqual([0, 0])
+  fireEvent.mouseDown(screen.getAllByRole("tab", { name: "External link" }).at(-1)!)
+  fireEvent.change(screen.getByPlaceholderText(en.menus.link.externalUrlPlaceholder), { target: { value: "/news" } })
+  expect(inPreviews(container, "Contact")).toEqual([1, 1])
+  expect(inPreviews(container, "All news")).toEqual([1, 1])
+})
+
+test("an item that is switched on again shows its block in both previews before Save", () => {
+  const { container } = openContact(newsPanel({ isDisabled: true }))
+  expect(inPreviews(container, "Contact")).toEqual([0, 0])
+  fireEvent.click(screen.getByRole("button", { name: "Disable item" }))
+  expect(inPreviews(container, "Contact")).toEqual([1, 1])
+  expect(container.querySelectorAll("header iframe")).toHaveLength(2)
+})
+
+test("the crossed eye of a block means the same as that of its menu item: pressed is hidden", () => {
+  openContact({ panel: { columns: 1, sections: [], blocks: { en: [
+    { id: "b", type: "rich-text", enabled: true, primary: { body: "" } },
+  ] } } } as Parameters<typeof openContact>[0])
+  const ofItem = screen.getAllByRole("button", { name: "Disable item" })[0]!
+  const ofBlock = screen.getByRole("button", { name: /^Disable Rich text/ })
+  const sign = (button: HTMLElement) => button.querySelector("svg")!.getAttribute("class")
+  for (const pressed of ["false", "true", "false"]) {
+    expect(ofBlock).toHaveAttribute("aria-pressed", pressed)
+    expect(sign(ofBlock)).toBe(sign(ofItem))
+    fireEvent.click(ofBlock)
+  }
+})
+
+test("each document that the preview loads gets the blocks, also the one of another language", async () => {
+  const { container } = render(
+    <NextIntlClientProvider locale="en" messages={en}>
+      <MenuBlocksPreview blocks={[]} locale="en" mode="light" columns={2} />
+    </NextIntlClientProvider>
+  )
+  const inside = container.querySelector("iframe")!.contentWindow!
+  const send = vi.spyOn(inside, "postMessage")
+  for (const times of [1, 2]) {
+    fireEvent(window, new MessageEvent("message", {
+      source: inside, origin: window.location.origin, data: { source: MENU_BLOCKS_FRAME, ready: true },
+    }))
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(times))
+  }
+})
+
 test.each([true, false])("D2 hides unpublished French destinations in both previews, panel=%s", (panel) => {
   const base = mocks.useQuery.getMockImplementation()!
   mocks.useQuery.mockImplementation((query, args) => {
     const result = base(query, args)
-    if (getFunctionName(query) === "cms/menus:getWithResolvedLinks" && args !== "skip") {
+    if (getFunctionName(query) === "cms/menus:getResolvedForEditor" && args !== "skip") {
       const parent = result.nav[0]
       parent.target = { type: "internal", url: args.locale === "en" ? "/contact" : undefined }
       if (panel) parent.panel.sections[0].links[0].target = { type: "internal", url: "/child" }

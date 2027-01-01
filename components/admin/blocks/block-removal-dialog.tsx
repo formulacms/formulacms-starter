@@ -3,7 +3,7 @@
 import { useId } from "react"
 import { useTranslations } from "next-intl"
 import { Loader2 } from "lucide-react"
-import { BlockUsePages, useBlockUse } from "@/components/admin/blocks/block-use-pages"
+import { BlockUsePages, useBlockUse, whereUsed } from "@/components/admin/blocks/block-use-pages"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -22,8 +22,8 @@ export function focusBlockActions(event: Event, type: string) {
   target.focus()
 }
 
-/** The one question before Archive or Delete. While a page uses the block it shows
- * the pages and refuses; the server checks the same again. */
+/** The one question before Archive or Delete. While a page or a menu uses the block it shows
+ * them and refuses; the server checks the same again. */
 export function BlockRemovalDialog({
   action,
   type,
@@ -44,13 +44,13 @@ export function BlockRemovalDialog({
   const id = useId()
   const use = useBlockUse(type)
   const summary = use instanceof Error ? undefined : use
-  const pages = summary?.pages.length ? summary : null
+  const pages = summary && summary.pages.length + summary.menus.length > 0 ? summary : null
   const unused = !!summary?.complete && summary.usageCount === 0
   const refusal =
     use instanceof Error
       ? t("unavailable")
       : pages
-        ? t("removeFirst")
+        ? t("removeFirst", { where: whereUsed(pages) })
         : summary && !unused
           ? t("usageCheckUnfinished")
           : null

@@ -1,7 +1,10 @@
 import { ConvexError } from "convex/values"
 import type { QueryCtx, MutationCtx } from "../../_generated/server"
 import type { Doc } from "../../_generated/dataModel"
+import { collectMediaReferences } from "../mediaReferences"
+import { itemsWithBlocks, panelPage } from "../menu/references"
 import { getStagingByPageId } from "../publishing/staging"
+import { collectRichTextImages } from "./richTextImages"
 
 // Keep usage reads bounded. The deletion guard only needs to know whether a
 // reference exists, while the editor-facing error/list only needs a useful
@@ -133,6 +136,15 @@ export async function loadMenuImageIndex(
   for await (const menu of ctx.db.query("menus")) {
     const found = new Set<string>()
     collectMenuImages(menu.nav, found)
+    // A block names its images as on a page: any field, and the pictures in a text.
+    for (const { blocks } of itemsWithBlocks(menu.nav)) {
+      const page = panelPage(blocks)
+      for (const { mediaId, storageId } of collectMediaReferences(page)) {
+        if (mediaId) found.add(`media:${mediaId}`)
+        if (storageId) found.add(`storage:${storageId}`)
+      }
+      for (const { src } of collectRichTextImages(page)) found.add(`url:${src}`)
+    }
     for (const key of found) {
       const list = index.get(key) ?? []
       list.push({ slug: menu.slug, trashed: menu.deletedAt !== undefined })
@@ -141,6 +153,10 @@ export async function loadMenuImageIndex(
   }
   return index
 }
+
+/** The names under which a menu can hold one media row. */
+export const menuImageKeys = (media: Doc<"media">) =>
+  [`media:${media._id}`, `storage:${media.storageId}`, `url:${media.url}`]
 
 // ─── One answer to "what still shows this image?" ───────────────────────────
 
@@ -230,7 +246,7 @@ export async function findMediaUses(
   }))
   const menuSeen = new Set<string>()
   const menus: Array<{ slug: string; trashed: boolean }> = []
-  for (const key of [`storage:${media.storageId}`, `url:${media.url}`]) {
+  for (const key of menuImageKeys(media)) {
     for (const hit of menuImages.get(key) ?? []) {
       if (menuSeen.has(hit.slug)) continue
       menuSeen.add(hit.slug)

@@ -167,6 +167,7 @@ import type * as lib_media_richTextImages from "../lib/media/richTextImages.js";
 import type * as lib_media_usage from "../lib/media/usage.js";
 import type * as lib_mediaReferences from "../lib/mediaReferences.js";
 import type * as lib_menu from "../lib/menu.js";
+import type * as lib_menu_blocks from "../lib/menu/blocks.js";
 import type * as lib_menu_canonical from "../lib/menu/canonical.js";
 import type * as lib_menu_canonicalWrite from "../lib/menu/canonicalWrite.js";
 import type * as lib_menu_key from "../lib/menu/key.js";
@@ -393,6 +394,7 @@ declare const fullApi: ApiFromModules<{
   "lib/media/usage": typeof lib_media_usage;
   "lib/mediaReferences": typeof lib_mediaReferences;
   "lib/menu": typeof lib_menu;
+  "lib/menu/blocks": typeof lib_menu_blocks;
   "lib/menu/canonical": typeof lib_menu_canonical;
   "lib/menu/canonicalWrite": typeof lib_menu_canonicalWrite;
   "lib/menu/key": typeof lib_menu_key;

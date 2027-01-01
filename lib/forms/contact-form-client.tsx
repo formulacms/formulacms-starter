@@ -1,6 +1,7 @@
 "use client"
 
-import { useActionState, useEffect, useId, useRef, useState, type ReactNode, type FormEvent } from "react"
+import { useActionState, useContext, useEffect, useId, useRef, useState, type ReactNode, type FormEvent } from "react"
+import { VisitorPageContext } from "@/components/public/presentation-locale"
 import { buttonVariants, Card, CardContent, CardHeader } from "@/lib/site/parts.generated"
 import { cn } from "@/lib/utils"
 import { submitContactAction, type ContactFormState } from "@/app/(public)/[locale]/_actions/contact"
@@ -32,6 +33,7 @@ export function ContactFormClient({ locale, copy, slots, thankYouMessage, headin
    * The visitor-facing address of this page, computed on the server from the
    * route ("/contact", "/fr/contact"). Never usePathname(): a build-time
    * prerender has the internal /en/contact route (vercel/next.js#52700).
+   * In the menu, which has no page of its own, VisitorPageContext names the page.
    */
   publicPath: string
   /** Persisted block occurrence ID, independent of locale defaults and render order. */
@@ -45,6 +47,7 @@ export function ContactFormClient({ locale, copy, slots, thankYouMessage, headin
   labelledBy?: string
 }) {
   const id = useId()
+  const visitorPage = useContext(VisitorPageContext)
   const statusRef = useRef<HTMLDivElement>(null)
   // The permalink is React's documented no-JavaScript target: the server
   // renders action="<this page>" instead of an empty, invalid action="", and
@@ -120,7 +123,7 @@ export function ContactFormClient({ locale, copy, slots, thankYouMessage, headin
             if (invalid.length > 0) event.preventDefault()
           }}>
           <input type="hidden" name="form" value="contact" />
-          <input type="hidden" name="sourcePath" value={publicPath} />
+          <input type="hidden" name="sourcePath" value={visitorPage ?? publicPath} />
           <input type="hidden" name="sourceLocale" value={locale ?? ""} />
           <input type="text" name="x_f7k2" maxLength={CONTACT_LIMITS.honeypotMax} tabIndex={-1} autoComplete="off" className="sr-only" aria-hidden="true" />
           <div className="grid grid-cols-1 gap-6">

@@ -718,6 +718,37 @@
         "block-registration",
         "tokens"
       ]
+    },
+    {
+      "id": "v0.6.7-to-v0.6.8",
+      "source": {
+        "tag": "v0.6.7",
+        "tagObjectOid": "429741cd5ea202861086a0460493131a47fc70c5",
+        "starterCommitOid": "146bbdd972b75a16dfc1dcfbebe730a9f90ff5b2",
+        "engineCommitOid": "586fb16ab95c4c1760fd0dc2334d77cd4271197d",
+        "generatedTreeDigest": "9bcfd2d14a46de39a93a04b7c74b49ae76bd290a545de5e4cb5e472c1506ba7e"
+      },
+      "targetTag": "v0.6.8",
+      "class": "update",
+      "composable": false,
+      "rollback": {
+        "codeArtifact": "supported",
+        "boundary": "Restore the saved v0.6.7 code of the site; this hop changes no data, required configuration, or administrator state. Once a panel of the menu has blocks, Convex refuses the v0.6.7 code and pnpm site:rollback stops with the live site unchanged, so first remove the blocks from each panel in every language and select Save menu."
+      },
+      "migrationIds": [],
+      "configurationChanges": [],
+      "manualActionIds": [],
+      "requirements": {
+        "membershipReconciliation": false
+      },
+      "checks": [
+        "frozen-install",
+        "typecheck",
+        "lint",
+        "tests",
+        "block-registration",
+        "tokens"
+      ]
     }
   ]
 }

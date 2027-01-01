@@ -1,12 +1,13 @@
 "use client"
 
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import Link from "next/link"
 import { ExternalLink } from "lucide-react"
 import { useQueries } from "convex/react"
 import type { FunctionReturnType } from "convex/server"
 import { api } from "@/convex/_generated/api"
 import { Badge } from "@/components/ui/badge"
+import { cn } from "@/lib/utils"
 
 /** The live usage summary, exactly as the backend returns it. */
 export type BlockLifecycleSummary = FunctionReturnType<
@@ -42,7 +43,11 @@ export function useBlockUse(type: string) {
   return use
 }
 
-/** The pages that use a block. `showStatus`: what holds the block on each page. */
+/** What the sentence above the list names: pages, menus or both. */
+export const whereUsed = (summary: BlockLifecycleSummary) =>
+  !summary.menus.length ? "pages" : summary.pages.length ? "both" : "menus"
+
+/** The pages and the menu items that use a block. `showStatus`: what holds the block on each page. */
 export function BlockUsePages({
   id,
   summary,
@@ -56,6 +61,8 @@ export function BlockUsePages({
 }) {
   const t = useTranslations("blocks")
   const tRow = useTranslations("pages.list.rowStatus")
+  const tMenus = useTranslations("menus.list")
+  const languages = new Intl.DisplayNames([useLocale()], { type: "language" })
   const statusLabel: Record<BlockUseStatus, (locale: string) => string> = {
     draft: () => tRow("draft"),
     published: () => tRow("published"),
@@ -71,24 +78,52 @@ export function BlockUsePages({
     ai_section_open: () => t("lifecycle.useStatus.aiSectionOpen"),
   }
 
+  const rows = [
+    ...summary.pages.map((page) => ({
+      key: page.pageId as string,
+      href: `/admin/pages/${page.pageId}`,
+      title: page.title,
+      detail: page.slug || t("lifecycle.noSlug"),
+      uses: page.uses,
+      count: page.count,
+      locales: page.locales,
+    })),
+    ...summary.menus.map(({ menuId, itemId, slug, item, uses }) => ({
+      key: `${menuId}:${itemId}`,
+      href: `/admin/menus/${slug}`,
+      title: [
+        slug === "primary" || slug === "footer" ? tMenus(`defaults.${slug}.name`) : slug,
+        item,
+        ...uses.map(({ locale }) => languages.of(locale) ?? locale),
+      ].filter(Boolean).join(", "),
+      detail: null,
+      // A menu is live at Save: only Trash and a switched-off language need a word.
+      uses: uses.filter(({ status }) => status !== "published"),
+      count: uses.reduce((sum, { count }) => sum + count, 0),
+      locales: uses.map(({ locale }) => locale),
+    })),
+  ]
+
   return (
     <>
       <ul id={id} className="space-y-2">
-        {summary.pages.map((page) => (
-          <li key={page.pageId}>
+        {rows.map((row) => (
+          <li key={row.key}>
             <Link
-              href={`/admin/pages/${page.pageId}`}
+              href={row.href}
               onClick={onOpenPage}
               className="block rounded-lg border p-3 transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">
-                    {page.title}
+                  <p className={cn("text-sm font-medium", row.detail ? "truncate" : "wrap-anywhere")}>
+                    {row.title}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {page.slug || t("lifecycle.noSlug")}
-                  </p>
+                  {row.detail && (
+                    <p className="truncate text-xs text-muted-foreground">
+                      {row.detail}
+                    </p>
+                  )}
                 </div>
                 <ExternalLink className="size-3.5 shrink-0 text-muted-foreground" />
               </div>
@@ -97,7 +132,7 @@ export function BlockUsePages({
                     block is never deleted, so its rows carry none
                     (picture 7). */}
                 {showStatus &&
-                  statusGroups(page.uses).map(
+                  statusGroups(row.uses).map(
                     ({ status, locale }) => (
                       <Badge
                         key={`${status}:${locale}`}
@@ -113,8 +148,8 @@ export function BlockUsePages({
                     )
                   )}
                 <span>
-                  {t("lifecycle.uses", { count: page.count })} ·{" "}
-                  {page.locales
+                  {t("lifecycle.uses", { count: row.count })} ·{" "}
+                  {row.locales
                     .map((locale) => locale.toUpperCase())
                     .join(", ")}
                 </span>

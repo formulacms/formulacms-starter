@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import {
   Check,
   FileText,
@@ -10,6 +10,8 @@ import {
   type LucideIcon,
 } from "lucide-react"
 import { getLocaleDisplayName } from "@/lib/i18n/config"
+import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
+import { menuNodeBlockType } from "@/convex/lib/menu"
 import { toPublicPath } from "@/lib/pages/url"
 import type { Translate } from "./errors"
 import type { DisclosureItem, ImpactPreview, LanguagesQueries } from "./types"
@@ -339,6 +341,8 @@ export function DisclosureItems({
 }) {
   const t = useTranslations("settings.multilingualLanguages")
   const tMenus = useTranslations("menus.list")
+  const adminLocale = useLocale()
+  const blockName = (type: string) => adminBlockMetadata(type, adminLocale)?.label ?? type
   // Match the names in the Menus screen, including its admin-language names.
   const menuDisplayName = (slug: string) =>
     slug === "primary" || slug === "footer"
@@ -351,7 +355,7 @@ export function DisclosureItems({
           key={`${item.kind}:${index}`}
           className="min-w-0 rounded-md border bg-background px-3 py-2 text-sm [overflow-wrap:anywhere]"
         >
-          {disclosureItemText(t, item, menuDisplayName, addressContext)}
+          {disclosureItemText(t, item, menuDisplayName, blockName, addressContext)}
           {item.truncated && (
             <span className="ml-1 text-xs text-muted-foreground">
               {t("disclosure.shortened")}
@@ -367,6 +371,7 @@ function disclosureItemText(
   t: Translate,
   item: DisclosureItem,
   menuDisplayName: (slug: string) => string,
+  blockName: (type: string) => string,
   context?: AddressContext
 ): string {
   // An address in its own language context: prefixed unless it is the
@@ -400,12 +405,15 @@ function disclosureItemText(
           })
         : t("disclosure.rule", { from: address(item.fromPath), destination })
     }
-    case "menu_node":
+    case "menu_node": {
+      const blockType = menuNodeBlockType(item.nodePath)
       // New previews contain a reviewed breadcrumb; old stored previews may
       // lack it. Never expose the internal node identity as a visible label.
       return [menuDisplayName(item.menuName), ...(item.label?.slice(1) ?? [null])]
         .map((part) => part?.trim() || t("disclosure.untitledItem"))
+        .concat(blockType ? blockName(blockType) : [])
         .join(" › ")
+    }
     case "menu_blocker":
       return t("disclosure.menuBlocker", {
         menu: menuDisplayName(item.menuName),

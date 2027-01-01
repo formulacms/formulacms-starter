@@ -599,6 +599,18 @@ describe("the words of a removed field are deleted", () => {
     expect(await storedPrimary(f)).toMatchObject({ title: "Boat trips", subtitle: "New words" })
   })
 
+  test("in a menu, in every language; the other words and the look of the menu stay", async () => {
+    const f = await fixture()
+    const block = (id: string, primary: StoredFields) => ({ id, type: "event", enabled: true, primary })
+    const nav = (primary: StoredFields) => [{ id: "trips", label: { en: "Trips" }, panel: { columns: 2, sections: [], blocks: { en: [block("a", primary)], fr: [block("b", primary)] } } }]
+    const menuId = await f.t.run((ctx) => ctx.db.insert("menus", { slug: "primary", nav: nav(OLD) as never, updatedAt: 7 }))
+    await run(f, subtitle, note)
+    expect(await holding(f, /Three hours|coat|No dogs/)).toEqual([])
+    expect(await f.t.run((ctx) => ctx.db.get("menus", menuId))).toMatchObject({
+      updatedAt: 7, nav: nav({ title: OLD.title!, when: OLD.when!, days: [{ itemId: "mo", day: "Monday" }, { itemId: "tu", day: "Tuesday" }] }),
+    })
+  })
+
   test("a Save during the job does not take the words from the published copy", async () => {
     const f = await fixture()
     await publish(f)

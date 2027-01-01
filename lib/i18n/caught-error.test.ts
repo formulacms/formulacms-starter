@@ -64,6 +64,7 @@ const codeKeys = {
   REDIRECT_SOURCE_RESERVED: "redirectSourceReserved",
   REDIRECT_SOURCE_INVALID: "redirectSourceInvalid",
   MENU_TARGET_UNAVAILABLE: "menuTargetUnavailable",
+  MENU_IMAGE_UNAVAILABLE: "menuImageUnavailable",
   MENU_CHANGED: "menuChanged",
   REDIRECT_CHAIN_TOO_LONG: "redirectChainTooLong",
   PILOT_PAGE_LIMIT: "pilotPageLimit",

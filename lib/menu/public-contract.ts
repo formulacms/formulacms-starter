@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import type { FunctionReturnType } from "convex/server"
 import type { api } from "@/convex/_generated/api"
 import type { decideMenu, ShownNavItem, ShownPanelSection, ShownTarget } from "@/lib/admin/menu/public-visibility"
@@ -15,9 +16,10 @@ export type PublicMenuDecision = ReturnType<typeof decideMenu>
 /** The published cards of the dynamic lists. The caller supplies them to `decideMenu`, which does not return them. */
 export type PublicMenuCards = Parameters<typeof decideMenu>[1]
 /** What a header or footer needs to draw a menu: the items that `decideMenu` returns and the cards that its caller supplied. */
-export type PublicMenu = Pick<PublicMenuDecision, "items"> & { cardsBySource: PublicMenuCards }
-export type PublicMenuItem = PublicMenuDecision["items"][number]
-export type PublicMenuPanel = NonNullable<ShownNavItem["panel"]>
+export type PublicMenu = { items: PublicMenuItem[]; cardsBySource: PublicMenuCards }
+/** In a panel, `blocks` is ready to draw: put it last, below the links. */
+export type PublicMenuItem = ShownNavItem<ReactNode>
+export type PublicMenuPanel = NonNullable<PublicMenuItem["panel"]>
 export type PublicMenuSection = ShownPanelSection
 /** A link of a group in a panel. */
 export type PublicMenuLink = Extract<ShownPanelSection, { kind: "linkGroup" }>["links"][number]

@@ -51,13 +51,16 @@ const listsOf = (fields: Validator<StoredFields, "required", string>[]) =>
   [v.array(v.string()), v.array(v.number()), v.array(v.boolean()), v.array(v.array(v.string())), ...fields.map((row) => v.array(row))]
 
 /** What the database checks for a block. */
-export function storedBlocks<T extends string>(
-  types: readonly T[]
+export const storedBlocks = <T extends string>(types: readonly T[]) =>
+  storedBlockOf(v.union(...types.map((type) => v.literal(type))) as Validator<T, "required", never>)
+
+function storedBlockOf<T extends string>(
+  type: Validator<T, "required", never>
 ): Validator<StoredBlock<T>, "required", string> {
   const fields = openFields(5)
   return v.object({
     id: v.string(),
-    type: v.union(...types.map((type) => v.literal(type))),
+    type,
     enabled: v.boolean(),
     presentationIdV1: v.optional(v.string()),
     lists: v.optional(listSettingsValidator),
@@ -65,6 +68,9 @@ export function storedBlocks<T extends string>(
     items: v.optional(v.union(...listsOf([fields]))),
   })
 }
+
+/** A block in a menu. Any type name: the code of a block can go while a menu still holds it, and that must never stop a push. */
+export const menuBlockValidator = storedBlockOf(v.string())
 
 const isPlainText = (value: unknown) => typeof value === "string" && !value.startsWith('{"type":"doc"')
 

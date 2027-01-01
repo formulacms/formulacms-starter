@@ -146,7 +146,7 @@ export function BlockLifecyclePanel({
                 </p>
               )}
 
-              {summary.pages.length > 0 && (
+              {summary.pages.length + summary.menus.length > 0 && (
                 <div className="space-y-2">
                   <h2 className="text-sm font-medium">
                     {t("lifecycle.usage")}

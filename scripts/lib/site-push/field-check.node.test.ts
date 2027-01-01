@@ -95,6 +95,19 @@ test("an update or a wrong merge that loses a field deletes nothing: the push na
   expect((await push()).steps).toMatchObject({ words: "passed" })
 })
 
+test("words and choices in a menu count as those of a page", async () => {
+  const menu = (en: unknown[], fr: unknown[] = []) => ({ menus: [{ slug: "primary", nav: [{ id: "news", label: { en: "News" }, panel: { blocks: { en, fr } } }] }] })
+  const event = { id: "e", type: "event", enabled: true, primary: { day: "Tuesday" } }
+  await remove(removal)
+  tables = backupOf(menu([block({ subtitle: "Three hours" })], [block({ subtitle: "Trois heures" })]))
+  await push()
+  expect(lines).toContain(`The field "Subtitle" of the block "Rich Text" was removed. Its words will be deleted on 2 menus: Main navigation, News (English), Main navigation, News (French).`)
+  tables = backupOf(menu([event]))
+  await expect(push()).rejects.toThrow('has no choice "Tuesday" now, but 1 menu uses it: Main navigation, News (English). Put the choice back, or pick another one on this menu first.')
+  tables = backupOf(menu([event]), ...events(["Home", { day: "Tuesday" }]))
+  await expect(push()).rejects.toThrow('but 2 places use it: Home (English), Main navigation, News (English). Put the choice back, or pick another one on these places first.')
+})
+
 test("a line that this backend did already deletes nothing again", async () => {
   await remove(removal)
   tables = backupOf({ pageLocaleDrafts: draft("home", "en", { subtitle: "Back again" }).pageLocaleDrafts, cmsRemovedFields: [{ ...removal, done: true }] })

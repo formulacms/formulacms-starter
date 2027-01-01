@@ -28,11 +28,12 @@ const mocks = vi.hoisted(() => ({
 vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-experimental")).withQueryExperimental({
   useAction: () => vi.fn(),
   useConvex: () => ({
-    query: vi.fn(async (reference: unknown) =>
+    query: vi.fn(async (reference: unknown, args?: { locale?: string }) =>
       (mocks.queried.push(getFunctionName(reference as never)), getFunctionName(reference as never)) === "cms/menuMembership:isPageInLiveMenu"
         ? false
         : getFunctionName(reference as never) === "cms/menuMembership:listPageLiveMenus"
-        ? { slugs: mocks.liveMenus, truncated: false }
+        // Asked for one language: a block of another language does not count.
+        ? { slugs: args?.locale ? mocks.liveMenus : [], truncated: false }
         : (getFunctionName(reference as never) === "cms/publication:listPublishedPageReferrers" ||
           getFunctionName(reference as never) === "cms/publication:listPublishedPageDescendants")
         ? { pages: [], more: 0 }

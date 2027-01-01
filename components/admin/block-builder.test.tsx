@@ -1220,6 +1220,22 @@ describe("BlockBuilder block list editing", () => {
     }
   )
 
+  it.each(["on", "off"] as const)("the picker of a menu panel offers what the picker of a page offers, in the same groups (Form %s)", blockProfile([]), (gate) => {
+    mocks.formGate = gate
+    mocks.installedTypes = [articleType, bannerType, formType]
+    mocks.archivedTypesQuery.current = { status: "success", data: [bannerType] }
+    const offered = (inMenu: boolean) => {
+      const view = render(<BlockBuilder inMenu={inMenu} blocks={[]} onChange={vi.fn()} currentLocale="en" pickerOpen onPickerOpenChange={vi.fn()} />)
+      const names = screen.getAllByRole("button", { name: /^Add example — / }).map((button) => button.getAttribute("aria-label") ?? button.textContent)
+      // The groups and the words in their order. An empty page has no Cancel.
+      const words = view.container.textContent?.replace("Cancel", "")
+      view.unmount()
+      return { names, words }
+    }
+    expect(offered(true)).toEqual(offered(false))
+    expect(offered(true).names).toHaveLength(gate === "on" ? 2 : 1)
+  })
+
   it.each(["en", "fr"] as const)(
     "shows only the title and approved sentence when all installed types are archived in %s", blockProfile([]),
     (locale) => {

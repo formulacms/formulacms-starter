@@ -232,12 +232,13 @@ export function isBlockModuleAvailable(
   return !descriptor?.requiresModule || availability[descriptor.requiresModule] === true
 }
 
-/** Render-time module gate. The editor form, which passes no availability map, renders every block. */
+/** Render-time module gate, for pages and menus. The editor form, which passes no availability map, renders every block. */
 export function isBlockModuleRendered(
-  descriptor: Pick<BlockDescriptorStructure, "requiresModule"> | undefined,
+  descriptor: Pick<BlockDescriptorStructure, "requiresModule" | "renderWithoutModule"> | undefined,
   ctx: { moduleAvailability?: Readonly<Record<string, boolean>>; publicLinksOnly?: boolean }
 ): boolean {
-  return !(ctx.moduleAvailability || ctx.publicLinksOnly) ||
+  return descriptor?.renderWithoutModule === true ||
+    !(ctx.moduleAvailability || ctx.publicLinksOnly) ||
     isBlockModuleAvailable(descriptor, ctx.moduleAvailability ?? {})
 }
 

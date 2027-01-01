@@ -31,6 +31,7 @@ interface CanonicalNavItemEditorProps {
   isFirst: boolean
   isLast: boolean
   canEditStructure?: boolean
+  withBlocks?: boolean
   dragHandle?: ReactNode
 }
 
@@ -44,6 +45,7 @@ export function CanonicalNavItemEditor({
   isFirst,
   isLast,
   canEditStructure = true,
+  withBlocks,
   dragHandle,
 }: CanonicalNavItemEditorProps) {
   const t = useTranslations("menus.navigationItem")
@@ -213,6 +215,7 @@ export function CanonicalNavItemEditor({
                     locale={locale}
                     onChange={(panel) => onChange({ ...item, panel })}
                     canEditStructure={canEditStructure}
+                    withBlocks={withBlocks}
                   />
                 </>
               )

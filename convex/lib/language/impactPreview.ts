@@ -1,4 +1,4 @@
-import { isColumnPanel, panelSections } from "../menu"
+import { isColumnPanel, menuBlockNodePath, panelBlocks, panelSections } from "../menu"
 import { ConvexError } from "convex/values"
 import type {
   PaginationOptions,
@@ -309,8 +309,9 @@ function ownText(locale: string, ...bags: (L10n | undefined)[]): boolean {
 
 /**
  * Menu nodes whose own text bag has a key for the locale, in a deterministic
- * walk: item, then each panel and footer section, then that section's links
- * (ledger C2b.1d). A node path is its id chain.
+ * walk: item, then each panel and footer section, then that section's links,
+ * then the item's blocks of that language. A node path is its
+ * id chain.
  */
 export function menuNodePathsWithLocaleText(
   nav: readonly NavItem[],
@@ -348,6 +349,7 @@ export function menuNodePathsWithLocaleText(
         }
       }
     }
+    for (const block of panelBlocks(item.panel)?.[locale] ?? []) paths.push(menuBlockNodePath(item.id, block.type, block.id))
   }
   return paths
 }
@@ -1101,12 +1103,16 @@ function menuItems(
   defaultLocale: string
 ): DisclosureItem[] {
   const labels = menuNodeLabels(menu.nav, menu.slug, locale, defaultLocale)
+  // A block has the label of its item. The admin reads its type from the path.
+  const itemOfBlock = new Map(menu.nav.flatMap((item) =>
+    (panelBlocks(item.panel)?.[locale] ?? []).map((block) => [menuBlockNodePath(item.id, block.type, block.id), item.id] as const)
+  ))
   return paths.map((nodePath) => ({
     kind: "menu_node",
     menuId: menu._id,
     menuName: menu.slug,
     nodePath,
-    label: labels.get(nodePath) ?? [menu.slug, null],
+    label: labels.get(itemOfBlock.get(nodePath) ?? nodePath) ?? [menu.slug, null],
   }))
 }
 

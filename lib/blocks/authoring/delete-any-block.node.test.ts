@@ -43,7 +43,7 @@ function files(root: string, directory = ""): Record<string, string> {
 
 const remove = (type: string, root: string) => deleteBlockModelForCurrentRequest({ type }, {
   assertRetirementAllowed: async () => null,
-  readRetirementUsage: async () => ({ usageCount: 0, archived: true, complete: true, hasHistory: false, pageCount: 0, deletedPageCount: 0, pages: [] }),
+  readRetirementUsage: async () => ({ usageCount: 0, archived: true, complete: true, hasHistory: false, pageCount: 0, deletedPageCount: 0, menus: [], pages: [] }),
   runDeletionGate: (selected) => runDeletionGate(type, selected),
   backendAddress: undefined,
   readBackendTypes: async () => (await readManifest(root)).map((entry) => entry.type),

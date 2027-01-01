@@ -362,6 +362,47 @@ test.each(["archive", "withdraw", "trash"] as const)("transition strict default 
   await expect(prepare(f, transitionId)).rejects.toThrow("PUBLICATION_REFERENCE_TARGET_LOCALE_UNAVAILABLE")
 })
 
+describe("the blocks of a menu when the one language of a site changes", () => {
+  const own = (en: string, fr: string) => ({ ...article("own"), type: "site-own-block", primary: { en, fr } })
+  const menu = async (f: Fixture, blocks: Record<string, unknown[]>) =>
+    f.t.run((ctx) => ctx.db.insert("menus", {
+      slug: "primary", updatedAt: 1,
+      nav: [{ id: "news", label: { en: "News", fr: "Nouvelles" }, panel: { columns: 1, sections: [], blocks } }] as never,
+    }))
+  const stored = async (f: Fixture) => (await f.t.run((ctx) => ctx.db.query("menus").first()))!.nav[0]!.panel
+  const check = async (f: Fixture, transitionId: Id<"siteLanguageTransitions">) => {
+    const row = async () => (await f.t.run((ctx) => ctx.db.get("siteLanguageTransitions", transitionId)))!
+    const before = await row()
+    await f.owner.mutation(api.cms.language.confirmTransitionPreview, {
+      transitionId, expectedPreparedSetVersion: before.preparedSetVersion, expectedCarryDecisionDigest: before.carryDecisionDigest,
+    })
+    return f.owner.mutation(api.cms.language.validateLanguageTransition, { transitionId, expectedGeneration: (await row()).generation })
+  }
+
+  test("the texts were French under the name English: the blocks go to French whole, and no field of a block changes", async () => {
+    const f = await fixture()
+    await seed(f, [article()])
+    const block = own("A field with the name en", "A field with the name fr")
+    await menu(f, { en: [block], de: [article("german")] })
+    await start(f, "correct_label")
+    expect(await stored(f)).toMatchObject({ blocks: { en: [block], fr: [block], de: [article("german")] } })
+  })
+
+  test("new texts in French: the change waits until the panel has French blocks too, and then keeps both", async () => {
+    const f = await fixture()
+    const transitionId = await toPrepare(f, [article()], async () => void (await menu(f, { en: [article("english")] })))
+    await prepare(f, transitionId)
+    await expect(check(f, transitionId)).rejects.toThrow("LANGUAGE_TRANSITION_MENU_TEXT_MISSING")
+    await f.t.run(async (ctx) => {
+      const row = (await ctx.db.query("menus").first())!
+      const panel = { ...row.nav[0]!.panel!, blocks: { en: [article("english")], fr: [article("french")] } }
+      await ctx.db.patch("menus", row._id, { nav: [{ ...row.nav[0]!, panel: panel as never }] })
+    })
+    await expect(check(f, transitionId)).resolves.toBeDefined()
+    expect(await stored(f)).toMatchObject({ blocks: { en: [{ id: "english" }], fr: [{ id: "french" }] } })
+  })
+})
+
 describe("a language change on a page with several block types", () => {
   test("prepares the target page and clears the target draft block references", async () => {
     const f = await fixture()

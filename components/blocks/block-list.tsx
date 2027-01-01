@@ -46,8 +46,7 @@ function FallbackBlock({ block }: { block: Block }) {
 }
 
 function isModuleVisible(block: BlockStructure, ctx: BlockRenderContext): boolean {
-  const descriptor = readBlockDefinition(block.type)
-  return descriptor?.renderWithoutModule === true || isBlockModuleRendered(descriptor, ctx)
+  return isBlockModuleRendered(readBlockDefinition(block.type), ctx)
 }
 
 /** The occurrences this registry can render on the public page. */

@@ -43,6 +43,8 @@ export type BlockRetirementUsage = {
   pageCount: number
   deletedPageCount: number
   pages: BlockDependencyDetail[]
+  /** One entry per menu item that holds the block, with its languages. */
+  menus: { slug: string; item: string; uses: BlockDependencyDetail["uses"] }[]
 }
 
 export type DeleteBlockResult =
@@ -283,6 +285,7 @@ export async function deleteBlockModelForCurrentRequest(
         pageCount: usage.pageCount,
         deletedPageCount: usage.deletedPageCount,
         pages: usage.pages,
+        menus: usage.menus,
       }
       if (!usage.complete)
         return {
@@ -297,11 +300,14 @@ export async function deleteBlockModelForCurrentRequest(
           usage.deletedPageCount > 0
             ? ` (${usage.deletedPageCount} in Trash or being erased)`
             : ""
+        const inMenus = usage.menus.length
+          ? ` and in ${usage.menus.map(({ slug, item }) => `the menu ${slug}, ${item}`).join("; ")}`
+          : ""
         return {
           ...blockerBase,
           status: "blocked",
           reason: "in_use",
-          message: `This Block Type is still used ${usage.usageCount} time${usage.usageCount === 1 ? "" : "s"} on ${usage.pageCount} Page${usage.pageCount === 1 ? "" : "s"}${trashedNote}: in drafts, published versions, withdrawn versions, Trash or unreviewed AI suggestions. Remove each use before deleting the type.`,
+          message: `This Block Type is still used ${usage.usageCount} time${usage.usageCount === 1 ? "" : "s"} on ${usage.pageCount} Page${usage.pageCount === 1 ? "" : "s"}${trashedNote}${inMenus}: in drafts, published versions, withdrawn versions, Trash or unreviewed AI suggestions. Remove each use before deleting the type.`,
         }
       }
       // Local preflights stay before the first write and after the final backend

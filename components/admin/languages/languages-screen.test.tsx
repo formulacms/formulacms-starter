@@ -1,3 +1,5 @@
+import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
+import { menuBlockNodePath } from "@/convex/lib/menu"
 import type { ModuleGateState } from "../module-gate"
 const moduleTestGate = vi.hoisted(() => ({ state: "on" as ModuleGateState, redirects: "on" as ModuleGateState, forced: null as ModuleGateState | null }))
 vi.mock("../admin-module-state-provider", () => ({ useModuleGate: (id: string) => ({ state: id === "redirects" ? moduleTestGate.redirects : moduleTestGate.state }) }))
@@ -1616,6 +1618,7 @@ test("French removal shows French labels and preserves a default-language fallba
     items: [
       { kind: "menu_node", menuId: "menu-primary" as Id<"menus">, menuName: "primary", nodePath: "private-node", label: ["primary", "Nos services", "Brunch du week-end"] },
       { kind: "menu_node", menuId: "menu-primary" as Id<"menus">, menuName: "primary", nodePath: "fallback-node", label: ["primary", "Nos services", "Dinner"] },
+      { kind: "menu_node", menuId: "menu-primary" as Id<"menus">, menuName: "primary", nodePath: menuBlockNodePath("private-item", "rich-text", "private-block"), label: ["primary", "Nos services"] },
       { kind: "selection", pageId: "about" as Id<"pages">, title: "À propos", path: "/a-propos" },
     ],
   } })
@@ -1626,6 +1629,7 @@ test("French removal shows French labels and preserves a default-language fallba
   await flush()
   expect(within(dialog).getByText("Navigation principale › Nos services › Brunch du week-end")).toBeInTheDocument()
   expect(within(dialog).getByText("Navigation principale › Nos services › Dinner")).toBeInTheDocument()
+  expect(within(dialog).getByText(`Navigation principale › Nos services › ${adminBlockMetadata("rich-text", "fr")!.label}`)).toBeInTheDocument()
   expect(dialog).not.toHaveTextContent(/Weekend brunch|Panel heading/)
   expect(within(dialog).getByText("La page « À propos » utilise /fr/a-propos.")).toBeInTheDocument()
 })

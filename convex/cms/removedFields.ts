@@ -3,6 +3,7 @@ import { internal } from "../_generated/api"
 import type { Doc, Id } from "../_generated/dataModel"
 import { internalAction, internalQuery, type MutationCtx } from "../_generated/server"
 import { isAbsent, knownRemovals, openRemovals, withoutFields, type Removal } from "../lib/blocks/removedFields"
+import { refreshMenuReferences } from "../lib/menu/references"
 import {
   digestLocalePublicationCandidate,
   reconstructLocalePublicationCandidate,
@@ -12,7 +13,7 @@ import { occurrenceUsageInternalMutation, occurrenceUsageWrites } from "../lib/p
 
 /**
  * The words of a field that the site owner removed go from every page, in each
- * language and in every version. Each line of `site/removed-fields.json` runs
+ * language and in every version, and from the menus. Each line of `site/removed-fields.json` runs
  * once on a backend. `site:prod` and `pnpm dev` make a backup first.
  */
 const args = {
@@ -20,7 +21,7 @@ const args = {
 }
 
 /** Drafts first: a page that is published during the job is then met among the published versions. */
-const TABLES = ["pageLocaleDrafts", "pageLocalePublicationCandidates"] as const
+const TABLES = ["pageLocaleDrafts", "pageLocalePublicationCandidates", "menus"] as const
 
 /** Whether a line would delete words now. Read before the backup. */
 export const pending = internalQuery({
@@ -73,6 +74,14 @@ async function clean(ctx: MutationCtx, table: (typeof TABLES)[number], row: Doc<
     if (next === content) return
     await occurrenceUsageWrites(ctx).patch(table, _id, { content: next } as never)
     return dropUses(ctx, "locale_draft", _id, content, removals)
+  }
+  if (table === "menus") {
+    const { _id } = row as Doc<"menus">
+    const nav = withoutFields((row as Doc<"menus">).nav, removals)
+    if (nav === (row as Doc<"menus">).nav) return
+    await ctx.db.patch("menus", _id, { nav })
+    await refreshMenuReferences(ctx, { ...(row as Doc<"menus">), nav })
+    return
   }
   // A sealed version: its text, its digest and every row that names the digest, together (ADR-0053).
   const candidate = row as Doc<"pageLocalePublicationCandidates">

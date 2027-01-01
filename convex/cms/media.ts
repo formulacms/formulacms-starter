@@ -35,11 +35,11 @@ import {
   purgeOneMedia,
 } from "../lib/media/purge"
 
-import { loadMenuImageIndex } from "../lib/media/usage"
+import { loadMenuImageIndex, menuImageKeys } from "../lib/media/usage"
 
 async function revalidateMediaMenus(ctx: MutationCtx, media: Doc<"media">) {
   const index = await loadMenuImageIndex(ctx)
-  if (index.has(`storage:${media.storageId}`) || index.has(`url:${media.url}`))
+  if (menuImageKeys(media).some((key) => index.has(key)))
     await ctx.scheduler.runAfter(0, internal.cms.revalidate.revalidateMenus, {})
 }
 

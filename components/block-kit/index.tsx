@@ -370,9 +370,10 @@ export function bindBlockFields<D extends BlockDescriptor, S>(
 }
 
 /** The page editor and the page preview mark empty places. The Block editor
- * (`previewLinklessButtons`) draws a block as its sample gives it. */
+ * (`previewLinklessButtons`) draws a block as its sample gives it. A block of the
+ * menu in the page preview (`publicLinksOnly`) is what visitors get. */
 const marksEmptyPlaces = (ctx: BlockRenderContext | undefined) =>
-  Boolean(ctx?.isPreview || (ctx?.previewKitBlock && !ctx.previewLinklessButtons))
+  Boolean((ctx?.isPreview && !ctx.publicLinksOnly) || (ctx?.previewKitBlock && !ctx.previewLinklessButtons))
 
 /**
  * An empty required text, rich-text or icon field keeps its host in the editor

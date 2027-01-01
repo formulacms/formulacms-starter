@@ -10,7 +10,7 @@ import {
   type DeleteBlockResult,
 } from "@/app/(core)/admin/(authenticated)/blocks/actions"
 import { focusBlockActions } from "@/components/admin/blocks/block-removal-dialog"
-import { BlockUsePages, useBlockUse } from "@/components/admin/blocks/block-use-pages"
+import { BlockUsePages, useBlockUse, whereUsed } from "@/components/admin/blocks/block-use-pages"
 import {
   Dialog,
   DialogContent,
@@ -201,7 +201,7 @@ function BlockedContent({
     : blocker.reason === "system"
       ? t("deleteBlocked.system")
       : blocker.reason === "referenced" || blocker.reason === "in_use"
-        ? t("removeFirst")
+        ? <RemoveFirst type={type} />
         : blocker.reason === "code"
           ? t(`deleteBlocked.${blocker.files.length > 1 ? "inFiles" : blocker.files.length === 1 ? "inFile" : "otherError"}`,
               { file: blocker.files[0] ?? "", others: blocker.files.length - 1 })
@@ -226,10 +226,16 @@ function BlockedContent({
   )
 }
 
-/** The pages as they are now: the block can be on a page since the first look. */
+function RemoveFirst({ type }: { type: string }) {
+  const t = useTranslations("blocks.lifecycle")
+  const use = useBlockUse(type)
+  return t("removeFirst", { where: use && !(use instanceof Error) ? whereUsed(use) : "pages" })
+}
+
+/** The pages and menus as they are now: the block can be on a page since the first look. */
 function LiveBlockUse({ type, onOpenPage }: { type: string; onOpenPage: () => void }) {
   const use = useBlockUse(type)
-  if (!use || use instanceof Error || !use.pages.length) return null
+  if (!use || use instanceof Error || use.pages.length + use.menus.length === 0) return null
   return (
     <div className="-m-1 max-h-[50dvh] min-w-0 space-y-2 overflow-y-auto p-1">
       <BlockUsePages summary={use} onOpenPage={onOpenPage} />

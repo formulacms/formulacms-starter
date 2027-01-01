@@ -519,6 +519,24 @@ block and the field. GitHub CI runs this check on every pull request. To run
 it locally, start `pnpm dev`, then run `pnpm check:blocks:render` in a second
 terminal.
 
+## Show a block in the main menu
+
+An item of the main menu can open a panel with blocks, for example your latest posts or a
+card with a picture. Every block that a page can have works there, also one of your own.
+
+1. In the admin, open **Menus**, then **Main navigation**.
+2. Open an item and select **Panel**.
+3. At the end of the panel, select **Add block**, choose a block and fill in the texts.
+4. Look at the preview, then select **Save menu**. The menu of the public site changes at once.
+
+Each language has its own blocks: choose the language above the menu first, or take them
+over with **Copy from…**. The blocks stand below the links of the panel, and a block is as
+wide as the panel. The footer has no blocks.
+
+The public menu is drawn by `site/header/main-menu.tsx` and `site/header/phone-menu.tsx`. A
+site that began before 0.6.8 needs a few lines in these two files before visitors see the
+blocks: the section 0.6.8 in `CHANGELOG.md` shows them.
+
 ## Change a block
 
 Open **Settings**, **Blocks** and select a block. The Block editor opens at
@@ -559,6 +577,7 @@ button, a link, the rows of a list, or in a block that was pasted with CSS of it
 own. A rule that you add to the `custom.css` of the block closes the parts that it
 reaches, and a rule that FormulaCMS cannot read safely closes the block. While no
 page has a photo in it, **Undo saved appearance changes** takes the picture back.
+This button is only in the browser tab where you saved, until you close that tab.
 Undo does not look at the live site. When a page there has a photo in it,
 `pnpm site:prod` prints `The block "…" has no field "Background" now` with the
 names of the pages, before it builds them. To keep the photos on the live site,

@@ -6,6 +6,13 @@ export const NOT_ONLINE = "Your site was not put online."
 export const NOT_BACK = "The earlier code was not put online."
 export const STAY_OR_CHOOSE = "The live site was not changed. Go back to another version with its number, or correct the code in your folder and run pnpm site:prod."
 
+/** Where the block is: a page, a menu, or places when it is in both. */
+export type Kind = "page" | "menu" | "place"
+export const kindOf = (uses: Iterable<{ from: BlockPlace["from"] }>): Kind => {
+  const menus = [...uses].map(({ from }) => from === "menu")
+  return menus.every(Boolean) ? "menu" : menus.some(Boolean) ? "place" : "page"
+}
+
 /** Every word of the stop, in one place. */
 const PLACES = {
   erasing: "being erased",
@@ -16,26 +23,26 @@ const PLACES = {
 const WORDS = {
   push: {
     start: NOT_ONLINE,
-    uses: (count: number, block: string, pages: string) => count === 1
-      ? `1 page uses this block: ${block}. Remove it from this page on the live site, then run pnpm site:prod again: ${pages}.`
-      : `${count} pages use this block: ${block}. Remove it from these pages on the live site, then run pnpm site:prod again: ${pages}.`,
+    uses: (count: number, block: string, pages: string, kind: Kind) => count === 1
+      ? `1 ${kind} uses this block: ${block}. Remove it from this ${kind} on the live site, then run pnpm site:prod again: ${pages}.`
+      : `${count} ${kind}s use this block: ${block}. Remove it from these ${kind}s on the live site, then run pnpm site:prod again: ${pages}.`,
     unreadable: "A published page on the live site cannot be read:",
     unchanged: ["The live site was not changed."],
     end: [],
   },
   restore: {
     start: "Restore stopped.",
-    uses: (count: number, block: string) => count === 1
-      ? `1 page in this backup uses a block that its code does not have: ${block}.`
-      : `${count} pages in this backup use a block that its code does not have: ${block}.`,
+    uses: (count: number, block: string, _pages: string, kind: Kind) => count === 1
+      ? `1 ${kind} in this backup uses a block that its code does not have: ${block}.`
+      : `${count} ${kind}s in this backup use a block that its code does not have: ${block}.`,
     unreadable: "A published page in this backup cannot be read:",
     unchanged: ["The site was not changed."],
     end: ["Choose another version."],
   },
   rollback: {
     start: NOT_BACK,
-    uses: (count: number, block: string, pages: string) =>
-      `That code has no block "${block}", but ${count === 1 ? "1 page uses" : `${count} pages use`} this block: ${pages}.`,
+    uses: (count: number, block: string, pages: string, kind: Kind) =>
+      `That code has no block "${block}", but ${count === 1 ? `1 ${kind} uses` : `${count} ${kind}s use`} this block: ${pages}.`,
     unreadable: "A published page on the live site cannot be read:",
     unchanged: [],
     end: [STAY_OR_CHOOSE],
@@ -53,7 +60,7 @@ export function failureLine(command: "Push" | "Restore" | "Rollback", error: unk
 /** `selected` is what the schema accepts for the output of an AI job; every other place accepts `installed`. */
 export type CodeBlocks = { installed: ReadonlySet<string>; selected: ReadonlySet<string> }
 /** `type: null` is a published version that is missing or cannot be read. */
-export type BlockUse = { type: string | null; page: string; language: string; place?: string }
+export type BlockUse = { type: string | null; from: BlockPlace["from"]; page: string; language: string; place?: string }
 
 export function codeBlocks(entries: unknown): CodeBlocks {
   if (!Array.isArray(entries) || !entries.every((entry) => typeof fields(entry).type === "string")) {
@@ -90,10 +97,10 @@ function publishedBlocks(candidate: BackupRow | undefined): unknown[] | undefine
   } catch { return undefined }
 }
 
-/** One stored block and its page. `block: null` is a published version that is missing or cannot be read. */
-export type BlockPlace = { block: Record<string, unknown> | null; from: "page" | "ai" | "unit"; pageId: unknown; page: string; language: string; place?: string }
+/** One stored block and its page, or its menu item. `block: null` is a published version that is missing or cannot be read. */
+export type BlockPlace = { block: Record<string, unknown> | null; from: "page" | "menu" | "ai" | "unit"; pageId: unknown; page: string; language: string; place?: string }
 
-/** Every block in a backup, of drafts, live versions and open AI work. Old versions in history do not count. */
+/** Every block in a backup, of drafts, live versions, menus and open AI work. Old versions in history do not count. */
 export function* blockPlaces(tables: BackupTables): Generator<BlockPlace> {
   const rows = (table: string) => [...(tables.get(table)?.values() ?? [])]
   const row = (table: string, id: unknown) => tables.get(table)?.get(String(id))
@@ -101,7 +108,7 @@ export function* blockPlaces(tables: BackupTables): Generator<BlockPlace> {
   const purges = new Map(rows("pagePurges").map((purge) => [purge.pageId, purge]))
   const trashed = new Set(rows("pagePublicationPageStates")
     .filter((state) => state.lifecycleState === "trashed").map((state) => state.pageId))
-  const enabled = rows("siteSettings")[0]?.enabledLocales
+  const { enabledLocales: enabled, defaultLocale: main } = rows("siteSettings")[0] ?? {}
 
   const pageName = (pageId: unknown, locale: string, fallback: unknown): string => {
     const own = states.filter((state) => state.pageId === pageId)
@@ -143,6 +150,18 @@ export function* blockPlaces(tables: BackupTables): Generator<BlockPlace> {
     // The permanent delete of a page removes its versions before this row.
     if (blocks || !purges.has(state.pageId)) yield* scan(blocks ?? [null], "page", state.pageId, String(state.locale))
   }
+  for (const menu of rows("menus")) {
+    const place = menu.deletedAt === undefined ? undefined : PLACES.trash
+    for (const item of Array.isArray(menu.nav) ? menu.nav.map(fields) : []) {
+      const label = Object.values({ [String(main)]: fields(item.label)[String(main)], ...fields(item.label) }).find(Boolean)
+      const page = [menu.slug === "primary" ? "Main navigation" : menu.slug, label].filter(Boolean).join(", ")
+      for (const [locale, blocks] of Object.entries(fields(fields(item.panel).blocks))) {
+        const off = Array.isArray(enabled) && !enabled.includes(locale) ? PLACES.off : undefined
+        for (const block of Array.isArray(blocks) ? blocks : [])
+          yield { block: fields(block), from: "menu", pageId: `${menu._id} ${item.id}`, page, language: languageName(locale), ...(place ?? off ? { place: place ?? off } : {}) }
+      }
+    }
+  }
   // Accept, Dismiss and expiry clear these copies, so each one here is open.
   for (const job of rows("aiJobs")) {
     for (const copy of [fields(job.sourcePage), fields(job.suggestion)]) {
@@ -162,7 +181,7 @@ export function unknownBlockUses(tables: BackupTables, code: CodeBlocks): BlockU
     const type = block ? block.type : null
     if (type !== null && (typeof type !== "string" || (from === "unit" ? code.selected : code.installed).has(type))) continue
     const key = JSON.stringify([type, pageId, language, place])
-    if (!found.has(key)) found.set(key, { type, page, language, ...(place ? { place } : {}) })
+    if (!found.has(key)) found.set(key, { type, from, page, language, ...(place ? { place } : {}) })
   }
   return [...found.values()]
 }
@@ -184,7 +203,7 @@ export function assertBlocksInstalled(command: keyof typeof WORDS, tables: Backu
     // A page in two languages stands in the list twice, so it counts twice.
     ...types.map((type) => {
       const own = uses.filter((use) => use.type === type)
-      return words.uses(own.length, humanize(type), pageNames(own))
+      return words.uses(own.length, humanize(type), pageNames(own), kindOf(own))
     }),
     ...(unreadable.length ? [`${words.unreadable} ${pageNames(unreadable)}.`, ...words.unchanged] : []),
     ...words.end,

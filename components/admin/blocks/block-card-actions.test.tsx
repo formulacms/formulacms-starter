@@ -38,6 +38,7 @@ const unused: BlockLifecycleSummary = {
   hasHistory: false,
   pageCount: 0,
   deletedPageCount: 0,
+  menus: [],
   usageCount: 0,
   pages: [],
 }
@@ -146,6 +147,27 @@ describe("archive and delete", () => {
     const [, last] = screen.getAllByRole("button")
     expect(last).toBeDisabled()
     if (confirm) expect(last).toHaveTextContent(confirm)
+  })
+
+  it.each([
+    ["en", "Delete", "menu", "Please remove the existing instances of this block from these menus.", "Main navigation, News, French"],
+    ["en", "Archive", "page and menu", "Please remove the existing instances of this block from these pages and menus.", "Main navigation, News, French"],
+    ["fr", "Supprimer", "menu", "Veuillez retirer ce bloc de ces menus.", "Navigation principale, News, français"],
+    ["fr", "Archiver", "page and menu", "Veuillez retirer ce bloc de ces pages et de ces menus.", "Navigation principale, News, français"],
+  ] as const)("%s: %s of a block that a %s uses names the menu and the item, and refuses", async (locale, item, where, sentence, title) => {
+    mocks.use = {
+      ...(where === "menu" ? unused : used),
+      usageCount: 1,
+      menus: [{ menuId: "m1" as Id<"menus">, slug: "primary", itemId: "news", item: "News", uses: [{ locale: "fr", status: "published", count: 1 }] }],
+    }
+    show({}, locale)
+    await choose(item)
+    expect(await screen.findByRole("dialog")).toHaveAccessibleDescription(sentence)
+    const rows = screen.getAllByRole("link")
+    expect(rows).toHaveLength(where === "menu" ? 1 : 2)
+    expect(rows.at(-1)).toHaveAttribute("href", "/admin/menus/primary")
+    expect(rows.at(-1)).toHaveTextContent(title)
+    expect(screen.getAllByRole("button").at(-1)).toBeDisabled()
   })
 
   it("an unused block: Delete asks once, says one sentence and needs no archive step", async () => {

@@ -65,6 +65,32 @@ describe("where a backup uses a block that the code does not have", () => {
   })
 })
 
+/** The item News of a menu, with the blocks of its panel for each language. */
+const newsMenu = (blocks: Record<string, string[]>, menu: object = {}) => ({ menus: [{ slug: "primary", ...menu, nav: [
+  { id: "about", label: { en: "About" } },
+  { id: "news", label: { fr: "Actualités", en: "News" }, panel: { sections: [], blocks: Object.fromEntries(Object.entries(blocks).map(([locale, types]) => [locale, blocksOf(...types)])) } },
+] }] })
+
+describe("the blocks in a menu", () => {
+  const english = { siteSettings: [{ _id: "siteSettings-0", enabledLocales: ["en", "fr"], defaultLocale: "en" }] }
+
+  test("a use in any language counts, with the item, the language and what stands in the way", () => {
+    expect(uses(english, newsMenu({ en: ["rich-text", "hero"], fr: ["hero", "hero"] }))).toEqual([
+      ["hero", "Main navigation, News", "English", undefined], ["hero", "Main navigation, News", "French", undefined],
+    ])
+    expect(uses({ siteSettings: [{ _id: "siteSettings-0", enabledLocales: ["en"], defaultLocale: "en" }] }, newsMenu({ fr: ["hero"] }))[0][3]).toBe("language is off")
+    expect(uses(english, newsMenu({ en: ["hero"] }, { deletedAt: 1 }))[0][3]).toBe("in Trash")
+    expect(uses({ menus: [{ slug: "footer", nav: [{ id: "a", label: {} }] }] })).toEqual([])
+  })
+
+  test("the stop names the menu; with a page beside it, it counts places", () => {
+    const live = [english, newsMenu({ en: ["team"] })]
+    expect(stop("push", backupOf(...live))).toBe("Your site was not put online. 1 menu uses this block: Team. Remove it from this menu on the live site, then run pnpm site:prod again: Main navigation, News (English).")
+    expect(stop("push", backupOf(...live, livePage("home", "fr", "Home", ["team"])))).toBe("Your site was not put online. 2 places use this block: Team. Remove it from these places on the live site, then run pnpm site:prod again: Home (French), Main navigation, News (English).")
+    expect(stop("restore", backupOf(...live))).toBe("Restore stopped. 1 menu in this backup uses a block that its code does not have: Team. Choose another version.")
+  })
+})
+
 describe("the words of the stop", () => {
   const damaged = { pageLocalePublicationCandidates: [{ _id: "text-about-fr-0" }] }
 

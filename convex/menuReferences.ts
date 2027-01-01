@@ -1,7 +1,7 @@
 import { v } from "convex/values"
 import { internalQuery } from "./_generated/server"
 import type { Id } from "./_generated/dataModel"
-import { walkCanonicalMenuTargets } from "./lib/menu"
+import { menuPageReferences } from "./lib/menu/references"
 
 const SAMPLE_LIMIT = 20
 
@@ -49,7 +49,7 @@ export const verifyExact = internalQuery({
     const expected = new Map<string, MismatchSample>()
     for await (const menu of ctx.db.query("menus")) {
       if (menu.deletedAt !== undefined) continue
-      for (const target of walkCanonicalMenuTargets(menu.nav)) {
+      for (const target of menuPageReferences(ctx, menu.nav)) {
         const sample = {
           menuId: menu._id,
           targetId: target.targetId,

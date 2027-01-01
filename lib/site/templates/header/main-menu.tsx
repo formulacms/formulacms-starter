@@ -14,6 +14,7 @@ import Link from "next/link"
 import {
   isColumnPanel,
   listCards,
+  panelSections,
   type PublicMenu,
   type PublicMenuCards,
   type PublicMenuSection,
@@ -334,6 +335,11 @@ export function MainNav({
                     className="mt-4 border-t pt-4"
                     cardsBySource={cardsBySource}
                   />
+                )}
+                {"blocks" in item.panel && item.panel.blocks && (
+                  <div className={cn(panelSections(item.panel).length > 0 && "mt-6")}>
+                    {item.panel.blocks}
+                  </div>
                 )}
               </NavigationMenuContent>
             </NavigationMenuItem>

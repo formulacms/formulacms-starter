@@ -70,7 +70,7 @@ export const MEDIA_KEYED_TABLES: Record<string, MediaKeyedRole> = {
   menus: {
     role: "blocks",
     reason:
-      "Navigation item images, live and in Trash (a trashed menu can be restored). No index: menus are few and are scanned once per request.",
+      "Navigation item images and the images of blocks in panels, live and in Trash (a trashed menu can be restored). No index: menus are few and are scanned once per request.",
   },
   pages: {
     role: "tracked",

@@ -2227,6 +2227,17 @@ export const contentRows: AuthorizationRow[] = [
     { value: { slug: "main", nav: [], updatedAt: 1 } }
   ),
   ownerOnly(
+    "cms/menus:getResolvedForEditor",
+    "query",
+    (actor, fixture) =>
+      actor.query(api.cms.menus.getResolvedForEditor, {
+        slug: "main",
+        locale: "en",
+        languageVersion: fixture.languageVersion,
+      }),
+    { value: { slug: "main", nav: [] } }
+  ),
+  ownerOnly(
     "cms/menus:countMenuTextMissing",
     "query",
     (actor) =>

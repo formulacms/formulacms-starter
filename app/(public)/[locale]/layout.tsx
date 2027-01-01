@@ -88,7 +88,7 @@ export default async function PublicLayout({
       // Degrade gracefully if Convex is briefly unreachable — render the shell
       // without nav rather than 500-ing. All language-sensitive reads below
       // share the exact configuration version used for this render attempt.
-      const chrome = await renderPublicSiteChrome(locale, config)
+      const chrome = await renderPublicSiteChrome(locale, config, isPreview)
 
       // One mode: the server prints it, and no theme provider or script runs.
       const mode = fixedSiteMode()

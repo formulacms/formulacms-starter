@@ -9,7 +9,9 @@ import {
   DEFAULT_MENU_SLUGS,
   mapPanelSections,
   mapCanonicalMenuTargets,
+  switchedOn,
   walkCanonicalMenuTargets,
+  panelBlocks,
   panelSections,
   type LocalePanelSection,
   type ResolvedPanelSection,
@@ -37,6 +39,7 @@ import { isUploadedIconValue } from "../lib/blocks/primitives"
 import { iconMediaByStorageId, publicMediaUrl } from "../lib/mediaReferences"
 import { assertNewMenuImagesAvailable, assertNewMenuTargetsAvailable } from "../lib/menu/targetCheck"
 import { validateCanonicalMenu } from "../lib/menu/validate"
+import { editorMenuBlocks, readPublicMenuBlocks, saveMenuBlocks } from "../lib/menu/blocks"
 import { getMenuBySlug } from "../lib/menu/key"
 import { buildLocaleRelativePath } from "../lib/contentTypes/routing"
 import {
@@ -138,7 +141,7 @@ export const getCanonical = query({
     await requireOperationAccess(ctx)
     const menu = await getMenuBySlug(ctx, slug)
     if (!menu || menu.deletedAt !== undefined) return null
-    return { slug: menu.slug, nav: menu.nav, updatedAt: menu.updatedAt }
+    return { slug: menu.slug, nav: editorMenuBlocks(menu.nav), updatedAt: menu.updatedAt }
   },
 })
 
@@ -192,6 +195,12 @@ export const saveCanonical = mutation({
       defaultLocale,
     })
     nav = normalizeMenuTargetUrls(nav)
+    nav = await saveMenuBlocks(
+      ctx,
+      { slug, nav: menu?.nav ?? [], id: menu?._id, updatedAt: menu?.updatedAt },
+      nav,
+      locale
+    )
     validateCanonicalMenu(nav, siteUrl)
     // A Page being permanently deleted must not gain a new menu link.
     await assertNavNotLinkingPurgingPage(ctx, nav)
@@ -279,16 +288,16 @@ export const countMenuTextMissing = query({
   returns: v.record(v.string(), v.number()),
   handler: async (ctx, args) => {
     await requireOperationAccess(ctx)
-    const menus = await ctx.db
-      .query("menus")
-      .withIndex("by_slug")
-      .take(MENU_TEXT_STATUS_LIMIT)
+    const [menus, settings] = await Promise.all([
+      ctx.db.query("menus").withIndex("by_slug").take(MENU_TEXT_STATUS_LIMIT),
+      ctx.db.query("siteSettings").first(),
+    ])
     const counts: Record<string, number> = {}
     for (const locale of new Set(args.locales)) {
       counts[locale] = 0
       for (const menu of menus) {
         if (menu.deletedAt !== undefined) continue
-        counts[locale] += countMenuNodesMissingText(menu.nav, locale)
+        counts[locale] += countMenuNodesMissingText(menu.nav, locale, settings?.defaultLocale)
       }
     }
     return counts
@@ -586,40 +595,72 @@ async function resolveCanonicalNav(
       }
     })
 
+  const publicMenuBlocks = await readPublicMenuBlocks(ctx, localized.map((item) => panelBlocks(item.panel) ?? []))
   return localized.map((item) => ({
     ...item,
     icon: icon(item.icon),
     target: item.target ? target(item.target) : undefined,
-    panel: item.panel ? mapPanelSections(item.panel, sections) : undefined,
+    panel: item.panel
+      ? {
+          ...mapPanelSections(item.panel, sections),
+          ...(panelBlocks(item.panel)?.length
+            ? { blocks: publicMenuBlocks(panelBlocks(item.panel)!) }
+            : {}),
+        }
+      : undefined,
   }))
 }
 
+const resolvedMenu = v.union(
+  v.object({
+    slug: v.string(),
+    nav: v.array(canonicalResolvedNavItemValidator),
+  }),
+  v.null()
+)
+
+async function readResolvedMenu(
+  ctx: QueryCtx,
+  { slug, locale }: { slug: string; locale: string },
+  state: Awaited<ReturnType<typeof assertPublicLanguageVersion>>,
+  parts: (nav: NavItem[]) => NavItem[] = (nav) => nav
+) {
+  if ((await readPublicationAuthority(ctx)) === "invalid") return null
+  const menu = await getMenuBySlug(ctx, slug)
+  if (!menu || menu.deletedAt !== undefined) return null
+  const language = publicLocaleEligibility(state)
+  return {
+    slug,
+    nav: await resolveCanonicalNav(ctx, parts(menu.nav), locale, {
+      ...language,
+      // Preserve the legacy "en" fallback before language configuration.
+      defaultLocale: language.defaultLocale ?? "en",
+    }),
+  }
+}
+
+/** The menu of the public site. Everyone can read it, so it holds nothing that is switched off. */
 export const getWithResolvedLinks = query({
   args: {
     slug: v.string(),
     locale: v.string(),
     languageVersion: v.number(),
   },
-  returns: v.union(
-    v.object({
-      slug: v.string(),
-      nav: v.array(canonicalResolvedNavItemValidator),
-    }),
-    v.null()
-  ),
-  handler: async (ctx, { slug, locale, languageVersion }) => {
-    const state = await assertPublicLanguageVersion(ctx, languageVersion)
-    if ((await readPublicationAuthority(ctx)) === "invalid") return null
-    const menu = await getMenuBySlug(ctx, slug)
-    if (!menu || menu.deletedAt !== undefined) return null
-    const language = publicLocaleEligibility(state)
-    return {
-      slug,
-      nav: await resolveCanonicalNav(ctx, menu.nav, locale, {
-        ...language,
-        // Preserve the legacy "en" fallback before language configuration.
-        defaultLocale: language.defaultLocale ?? "en",
-      }),
-    }
+  returns: resolvedMenu,
+  handler: async (ctx, { languageVersion, ...menu }) =>
+    readResolvedMenu(ctx, menu, await assertPublicLanguageVersion(ctx, languageVersion), switchedOn),
+})
+
+/** The same menu for the preview of the menu editor, with the parts that are switched off. */
+export const getResolvedForEditor = query({
+  args: {
+    slug: v.string(),
+    locale: v.string(),
+    languageVersion: v.number(),
+  },
+  returns: resolvedMenu,
+  handler: async (ctx, { languageVersion, ...menu }) => {
+    await requireOperationAccess(ctx)
+    return readResolvedMenu(ctx, menu, await assertPublicLanguageVersion(ctx, languageVersion))
   },
 })

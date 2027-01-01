@@ -107,7 +107,7 @@ export function publishBlockerMessage(
     typeof data !== "object" ||
     Array.isArray(data) ||
     !("code" in data) ||
-    data.code !== "PAGE_PUBLISH_BLOCKED" ||
+    (data.code !== "PAGE_PUBLISH_BLOCKED" && data.code !== "MENU_BLOCK_INCOMPLETE") ||
     typeof data.locale !== "string" ||
     !Array.isArray(data.blockers)
   ) return

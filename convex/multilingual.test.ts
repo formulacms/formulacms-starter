@@ -82,7 +82,7 @@ import {
   menuNodePathsMissingRequiredText,
 } from "./lib/language/defaultMigration"
 import { requireInstallationOwner } from "./lib/access/policy"
-import type { NavItem } from "./lib/menu"
+import { menuNodeBlockType, type NavItem } from "./lib/menu"
 import schema from "./schema"
 import { readBlockPresentationCatalog } from "./lib/blocks/presentations"
 import { SUPPORTED_LOCALES } from "../lib/i18n/config"
@@ -1623,8 +1623,9 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/cms/language.ts#setPageDisposition#assertNoLanguageTransitionConflicts": 1,
   // Version-pin consumers; menus also consumes Language-owned public facts.
   "convex/cms/listRows.ts#postsForList#assertPublicLanguageVersion": 1,
+  "convex/cms/menus.ts#getResolvedForEditor#assertPublicLanguageVersion": 1,
   "convex/cms/menus.ts#getWithResolvedLinks#assertPublicLanguageVersion": 1,
-  "convex/cms/menus.ts#getWithResolvedLinks#publicLocaleEligibility": 1,
+  "convex/cms/menus.ts#readResolvedMenu#publicLocaleEligibility": 1,
   // M05 C6: menu text only for an enabled locale or the F09 target (P14).
   "convex/cms/menus.ts#saveCanonical#resolveDraftLocaleEligibility": 1,
   "convex/cms/pages.ts#getAllLocalizedPageUrls#assertPublicLanguageVersion": 1,
@@ -3635,6 +3636,8 @@ const FRESHNESS_WRITER_INVENTORY: Record<string, string> = {
     PURGE_EXEMPT,
   "convex/lib/publishing/pagePurge.ts#runPhase#delete#pageLocalePublicationStates":
     PURGE_EXEMPT,
+  "convex/cms/removedFields.ts#clean#patch#menus":
+    "deletes only words of a field that the block no longer has, so no visitor saw them",
   "convex/lib/publishing/pagePurge.ts#runPhase#patch#menus":
     "rewrites only soft-deleted menus (never public)",
   "convex/cms/language.ts#copyMenuTextToTarget#patch#menus": F09_ONLY,
@@ -4389,6 +4392,51 @@ describe("M05 P17 sealed preview mechanics", () => {
     const resumedNodes = (await previewPages(site.t, second)).flatMap((page) => page.items).filter((item) => item.kind === "menu_node")
     expect(resumedNodes).toEqual(nodes)
   })
+  test("blocks in a menu: the question before French goes names them, and no language or main language that changes loses one", async () => {
+    const site = await previewSite()
+    const { t, owner } = site
+    const block = (id: string) => ({ id, type: "rich-text", enabled: true, primary: { body: `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"${id}"}]}]}` } })
+    const nav: NavItem[] = [
+      { id: "news", label: { en: "News", fr: "Nouvelles" }, panel: { columns: 1, sections: [], blocks: { en: [block("english")], fr: [block("french"), block("second")] } } },
+    ]
+    const menuId = await seedMenu(site, "primary", nav)
+    const stored = async () => (await t.run((ctx) => ctx.db.get("menus", menuId)))!.nav
+    const shown = async (locale: string) =>
+      (await readMenu(t, locale, "primary"))!.nav.flatMap(({ panel }) => (panel && "blocks" in panel ? panel.blocks : [])?.map(({ id }) => id))
+    expect([await shown("en"), await shown("fr")]).toEqual([["english"], ["french", "second"]])
+
+    // The main language changes: each language keeps its own blocks.
+    const change = async (toLocale: string) => owner.mutation(api.cms.multilingual.setDefaultLanguage, {
+      toLocale, expectedAuthorityVersion: await authorityVersion(t), expectedModuleConfigurationVersion: await moduleConfigurationVersion(t),
+    })
+    expect(await change("fr")).toMatchObject({ ok: true })
+    expect([await shown("en"), await shown("fr")]).toEqual([["english"], ["french", "second"]])
+    await change("en")
+    await drain(t)
+
+    const previewId = await startPreview(site)
+    const { preview } = await runPreview(t, previewId)
+    expect(preview).toMatchObject({ phase: "complete", count: { menus: 1 } })
+    const nodes = (await previewPages(t, previewId)).flatMap((page) => page.items).filter((item) => item.kind === "menu_node")
+    expect(nodes.map(({ label, nodePath }) => [label, menuNodeBlockType(nodePath)])).toEqual([
+      [["primary", "Nouvelles"], undefined],
+      [["primary", "Nouvelles"], "rich-text"],
+      [["primary", "Nouvelles"], "rich-text"],
+    ])
+    // The list stays stored, and the database of 0.6.7 refuses any other field: a new one closes the way back (pnpm site:rollback).
+    const fieldsOf067 = ["kind", "menuId", "menuName", "nodePath", "label", "truncated"]
+    expect(nodes.flatMap(Object.keys).filter((field) => !fieldsOf067.includes(field))).toEqual([])
+    await reviewEveryPage(site, previewId)
+    await removeLanguage(owner, await previewClaim(t, previewId))
+    expect([await shown("en"), await shown("fr")]).toEqual([["english"], []])
+    expect(await stored()).toEqual(nav)
+
+    // One language is left: a Save of its menu keeps the French blocks for a later return.
+    const { nav: editor } = (await owner.query(api.cms.menus.getCanonical, { slug: "primary" }))!
+    await owner.mutation(api.cms.menus.saveCanonical, { slug: "primary", nav: editor, locale: "en" })
+    expect((await stored())[0]!.panel).toMatchObject({ blocks: { en: [{ id: "english" }], fr: [{ id: "french" }, { id: "second" }] } })
+  }, 120_000)
+
   test("C4 state summary exposes the current review and exact module version", async () => {
     const site = await previewSite()
     const previewId = await startPreview(site)

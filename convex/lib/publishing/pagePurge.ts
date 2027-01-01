@@ -18,7 +18,8 @@ import { ConvexError } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
 import { releaseBoundedPilotPageSlot } from "../pilotEnvelope"
-import { walkCanonicalMenuTargets } from "../menu"
+import type { NavItem } from "../menu"
+import { menuPageReferences } from "../menu/references"
 import { nextUpdatedAt } from "../versions"
 import { recordPublicChange } from "../language/freshness"
 import {
@@ -177,7 +178,7 @@ export const PAGE_KEYED_TABLES: Record<string, PageKeyedRole> = {
   menuReferences: {
     role: "blocks",
     reason:
-      "A live menu that links the Page blocks (menus). Soft-deleted menus hold no rows.",
+      "A live menu that links the Page blocks (menus), also from a block in a panel. Soft-deleted menus hold no rows.",
   },
   mediaReferences: {
     role: "owned",
@@ -590,11 +591,11 @@ export async function activeQueuedPageIds(
 /** A menu write must not link a Page that is being purged. */
 export async function assertNavNotLinkingPurgingPage(
   ctx: ReadCtx,
-  nav: Parameters<typeof walkCanonicalMenuTargets>[0]
+  nav: readonly NavItem[]
 ): Promise<void> {
   if (!(await ctx.db.query("pagePurges").first())) return
   for (const target of new Set(
-    walkCanonicalMenuTargets(nav).map((entry) => entry.targetId)
+    menuPageReferences(ctx, nav).map((entry) => entry.targetId)
   ))
     await assertNoPagePurge(ctx, target)
 }

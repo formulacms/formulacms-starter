@@ -36,7 +36,7 @@ export default async function LiveFramePage({
       if (!config.enabledLocales.includes(locale)) notFound()
       // This read stays anonymous: a private draft path is not a public Page path.
       const [chrome, publicPaths] = await Promise.all([
-        renderPublicSiteChrome(locale, config),
+        renderPublicSiteChrome(locale, config, true),
         fetchQuery(api.cms.pages.getLocalizedPathsByIds, {
           ids: [id as Id<"pages">],
           locale,

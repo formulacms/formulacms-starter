@@ -2,6 +2,7 @@ import {
   dynamicListSourceKey,
   isColumnPanel,
   mapPanelSections,
+  panelBlocks,
   panelSections,
   type ResolvedPanelSection,
   type CanonicalResolvedNavItem,
@@ -38,11 +39,19 @@ export type ShownPanelSection =
   | (Omit<DynamicList, "seeAll"> & {
       seeAll?: ShownLink<NonNullable<DynamicList["seeAll"]>>
     })
-export type ShownNavItem = Omit<CanonicalResolvedNavItem, "target" | "panel"> &
+/** The decision leaves out the blocks of a panel: the header gets them drawn (`publicMenu`). */
+export type ShownNavItem<Blocks = undefined> = Omit<CanonicalResolvedNavItem, "target" | "panel"> &
   (
     | { target: ShownTarget; panel?: undefined }
-    | { target?: ShownTarget; panel: PanelTree<ShownPanelSection, string> }
+    | { target?: ShownTarget; panel: PanelTree<ShownPanelSection, string, Blocks> }
   )
+
+function withoutBlocks(panel: ResolvedPanel): PanelTree<ResolvedPanelSection, string, undefined> {
+  if (isColumnPanel(panel)) return panel
+  const { blocks: _blocks, ...rest } = panel
+  void _blocks
+  return rest
+}
 
 /**
  * Public visibility owns no language/publication reads: it consumes the resolved
@@ -135,8 +144,9 @@ export function decideMenu(
     value: ResolvedPanel,
     id: string,
     dead: boolean
-  ): PanelTree<ShownPanelSection, string> | undefined => {
-    let result = mapPanelSections(value, (sections) =>
+  ): PanelTree<ShownPanelSection, string, undefined> | undefined => {
+    const blocks = panelBlocks(value)
+    let result: PanelTree<ShownPanelSection, string, undefined> = mapPanelSections(withoutBlocks(value), (sections) =>
       sections.flatMap((entry) => {
         const shown = section(entry, dead)
         return shown ? [shown] : []
@@ -154,7 +164,7 @@ export function decideMenu(
     return put(
       id,
       "panel",
-      gate(dead, panelSections(result).length ? null : "Empty")
+      gate(dead, panelSections(result).length || blocks?.length ? null : "Empty")
     )
       ? result
       : undefined

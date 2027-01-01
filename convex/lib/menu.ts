@@ -3,6 +3,7 @@ import type { GenericValidator } from "convex/values"
 import type { Id } from "../_generated/dataModel"
 import type { PublicRelationCard } from "./contentTypes/publicProjection"
 import { imageField } from "./blocks/fields"
+import { menuBlockValidator } from "./blocks/keptFields"
 import { icon } from "./blocks/primitives"
 
 export const DEFAULT_MENU_SLUGS = ["primary", "footer", "mobile"] as const
@@ -109,7 +110,8 @@ export function buildNavTree<
   T extends GenericValidator,
   I extends GenericValidator,
   C extends GenericValidator,
->(label: L, target: T, image: I, iconValue: C) {
+  B extends GenericValidator,
+>(label: L, target: T, image: I, iconValue: C, blocks: B) {
   const link = v.object({
     id: v.string(),
     label,
@@ -168,6 +170,7 @@ export function buildNavTree<
           columns: sectionSpanValidator,
           sections: v.array(section),
           footer: v.optional(sectionRegion),
+          blocks: v.optional(blocks),
         }),
         v.object({
           layout: v.literal("columns"),
@@ -191,7 +194,9 @@ export const navItemValidator = buildNavTree(
   l10nValidator,
   targetValidator,
   menuImageValidator,
-  menuIconValidator
+  menuIconValidator,
+  // Each language has its own blocks, as on a page.
+  v.record(v.string(), v.array(menuBlockValidator))
 )
 export type NavItem = Infer<typeof navItemValidator>
 export type Panel = NonNullable<NavItem["panel"]>
@@ -211,7 +216,8 @@ export const localeNavItemValidator = buildNavTree(
   v.string(),
   targetValidator,
   localeMenuImageValidator,
-  menuIconValidator
+  menuIconValidator,
+  v.array(menuBlockValidator)
 )
 export type LocaleNavItem = Infer<typeof localeNavItemValidator>
 export type LocalePanelSection = Extract<
@@ -240,7 +246,8 @@ export const canonicalResolvedNavItemValidator = buildNavTree(
   v.string(),
   canonicalResolvedTargetValidator,
   canonicalResolvedImageValidator,
-  resolvedMenuIconValidator
+  resolvedMenuIconValidator,
+  v.array(menuBlockValidator)
 )
 export type CanonicalResolvedNavItem = Infer<
   typeof canonicalResolvedNavItemValidator
@@ -277,8 +284,22 @@ export type MenuReferenceTarget = {
   path: string
 }
 
-function menuNodeSegment(id: string): string {
+export function menuNodeSegment(id: string): string {
   return `id:${encodeURIComponent(id)}`
+}
+
+/**
+ * The place of a block in a panel, for the stored list of what a language change
+ * touches. The type stands in the path, not in a field of its own: the database of
+ * an older version refuses a new field, and the list stays after the blocks are gone.
+ */
+export const menuBlockNodePath = (itemId: string, type: string, blockId: string): string =>
+  `${menuNodeSegment(itemId)}/blocks/${menuNodeSegment(type)}/${menuNodeSegment(blockId)}`
+
+/** The type of the block that such a path names. Undefined for an item or a link, and when the path was cut before the end of the type. */
+export function menuNodeBlockType(nodePath: string): string | undefined {
+  const type = /^id:[^/]*\/blocks\/id:([^/]+)\//.exec(nodePath)?.[1]
+  return type && decodeURIComponent(type)
 }
 
 export function walkCanonicalMenuTargets(
@@ -361,21 +382,28 @@ export function generateMenuId(): string {
   return `menu_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
 }
 
-/** A panel with B in place of its sections, and L in place of its own texts. */
-type WithSections<T, B, L> = T extends readonly (infer Entry)[]
-  ? WithSections<Entry, B, L>[]
+/** A panel with B in place of its sections, L in place of its own texts, and K in place of its blocks. */
+type WithSections<T, B, L, K> = T extends readonly (infer Entry)[]
+  ? WithSections<Entry, B, L, K>[]
   : T extends object
     ? {
-        [K in keyof T]: K extends "sections"
+        [Field in keyof T]: Field extends "sections"
           ? B[]
-          : K extends "title" | "description"
+          : Field extends "title" | "description"
             ? L
-            : WithSections<T[K], B, L>
+            : Field extends "blocks"
+              ? K
+              : WithSections<T[Field], B, L, K>
       }
     : T
 
 /** The two persisted layouts share one traversal and mapping boundary. */
-export type PanelTree<B, L = unknown> = WithSections<Panel, B, L>
+export type PanelTree<B, L = unknown, K = unknown> = WithSections<Panel, B, L, K>
+
+/** The blocks of a panel: for each language its own in the stored menu, and one list in the menu of one language. */
+export function panelBlocks<K>(panel: PanelTree<unknown, unknown, K> | undefined): K | undefined {
+  return panel && !isColumnPanel(panel) ? panel.blocks : undefined
+}
 
 export function isColumnPanel<P extends { columns: unknown }>(
   panel: P
@@ -408,10 +436,10 @@ export function panelSections<B extends { id: string }>(
 }
 
 /** Transform section values without changing their region, order or column metadata. */
-export function mapPanelSections<B, R, L>(
-  panel: PanelTree<B, L>,
+export function mapPanelSections<B, R, L, K>(
+  panel: PanelTree<B, L, K>,
   map: (sections: B[]) => R[]
-): PanelTree<R, L> {
+): PanelTree<R, L, K> {
   // Visit the body before the footer, just like panelSections. Do not add
   // absent optional fields while mapping otherwise unchanged stored values.
   const { footer, ...panelBody } = panel
@@ -428,6 +456,17 @@ export function mapPanelSections<B, R, L>(
     ? { ...body, footer: { ...footer, sections: map(footer.sections) } }
     : body
 }
+
+/** The menu without each item and each link that is switched off. */
+export const switchedOn = (nav: readonly NavItem[]): NavItem[] =>
+  nav.filter((item) => !item.isDisabled).map((item) => item.panel
+    ? {
+        ...item,
+        panel: mapPanelSections(item.panel, (sections) => sections.map((section) =>
+          section.kind === "linkGroup" ? { ...section, links: section.links.filter((link) => !link.isDisabled) } : section
+        )),
+      }
+    : item)
 
 /** Explicit editor conversion only: legacy rows keep their start-column ownership. */
 export function legacyToColumns(panel: LegacyPanel): ColumnPanel {

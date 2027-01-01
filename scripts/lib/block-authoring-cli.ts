@@ -940,6 +940,7 @@ function authoritativeUsage(
     typeof usage.hasHistory !== "boolean" ||
     !Array.isArray(usage.pages) ||
     usage.pages.length > 100 ||
+    !Array.isArray(usage.menus) ||
     // An unfinished scan is never a zero count.
     (!usage.complete && usage.usageCount === 0) ||
     (usage.deletedPageCount as number) > (usage.pageCount as number)
@@ -1074,6 +1075,7 @@ async function modelCommand(
             complete: result.complete,
             pageCount: result.pageCount,
             deletedPageCount: result.deletedPageCount,
+            menuItemCount: result.menus.length,
           }
         : result
     return {

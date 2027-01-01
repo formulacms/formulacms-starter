@@ -7,6 +7,105 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.8
+
+Run `pnpm site:update` in a site of 0.6.7 to get this version. Your blocks and your menus do
+not change. The header files of your site, `site/header/main-menu.tsx` and
+`site/header/phone-menu.tsx`, belong to you, and an update never changes them. To show blocks
+in the main menu of your existing site, add the lines at the end of this section. A new site
+has them.
+
+### Added
+
+- Main menu: a panel can show blocks, below its links. In the admin, open **Menus**, then
+  **Main navigation**, open an item and select **Panel**. At the end of the panel, select
+  **Add block**. You can choose every block that a page can have, also a block of your own.
+  Visitors see it after **Save menu**.
+- In the phone menu, the links, buttons and paragraphs of a block look as on a page. Your own
+  file `site/parts/ui/accordion.tsx` needs no change for that.
+- Each language has its own blocks in a panel. When a language is removed, its blocks stay
+  stored like its other menu texts, and the question before it names them. "Menu text
+  missing" also counts a panel that has blocks in the main language only.
+- "Used in" of a block, the question before a page goes to the Trash and the refusal to
+  delete a picture also look at the blocks in menus.
+
+### Changed
+
+- The refusal to delete a picture that is in use says "Remove it from Pages, menus or site
+  settings". It did not name menus.
+
+### Fixed
+
+- The public data of a menu no longer holds the name and the address of an item or a link
+  that is switched off. The menu never showed them, but a visitor with technical knowledge
+  could read them.
+
+### Known limits
+
+- Only the main navigation can have blocks, not the footer.
+- A block takes the width of the panel. A high panel can go below the lower edge of the
+  window; the visitor then scrolls the page.
+- A visitor who types in a form in a panel, or who sent it, keeps the panel open when the
+  mouse leaves it. On a computer, a click outside the panel or another item of the menu closes
+  the panel, and the typed words are gone. In the phone menu, opening another panel keeps the
+  typed words. They are gone when the visitor closes the panel with its title, closes the
+  menu, or selects a direct link, because a link closes the menu.
+- Without JavaScript the menu is a list of its links, as before. The blocks are not in it.
+- To go back to 0.6.7 after you added blocks to the menu, delete nothing yet. Do these steps in
+  this order:
+  1. Find the version that had 0.6.7: the last one that you put online before the update.
+     `pnpm site:prod` printed its number. Run `pnpm site:rollback <number>`. Before the command
+     changes the live site, it shows the date, the number and the commit message of that version
+     and asks `Continue? [y/N]`. Answer `n`: nothing changes. If a block does not fit the earlier
+     code, the command can stop before this question and name the block. Then look up the number
+     and the date in the list of your versions; `docs/starter/put-online.md` says where it is.
+     The right version is from before the update, and
+     `git show <its commitSha>:starter.release-lock.json` shows `"recipeVersion": "0.6.7"`.
+     Always give the number. Without it, the command takes the last earlier version with other
+     code. That can still be 0.6.8, when you put the site online more than once since the update.
+  2. Copy the texts and settings that you want to keep. When you remove a block from a panel,
+     its words and settings in the menu are deleted. The backup that the command makes in step 4
+     no longer has them.
+  3. Remove the blocks while your site still has 0.6.8. Do it in the admin of your live site, in
+     each panel and in every language, and select **Save menu** for each language.
+  4. Run `pnpm site:rollback` again with the number of step 1 and answer `y`. When a panel still
+     has blocks, the command stops and the live site stays as it is. This is true only when the
+     version that comes back has 0.6.7 or older. A version with 0.6.8 can have blocks in the menu.
+- Blocks of a language that your site does not have now stay stored in the menu, and you do not
+  see them. They stop the command too. Add the language again, remove the blocks from its
+  panels, select **Save menu**, then remove the language again. If you cannot add the language,
+  open the panel in the main language and select **Remove panel**, then **Save menu**. This also
+  deletes the links and texts of the panel, in every language.
+
+#### The lines in `site/header/main-menu.tsx` and `site/header/phone-menu.tsx`
+
+These lines show the blocks of a panel. Run the update
+first, then change only these two files. Without the lines your menu works as before, and the
+public menu does not show a block that you add.
+
+1. In `site/header/main-menu.tsx`, find the import that ends with
+   `from "@/lib/menu/public-contract"`. Add this line directly under `listCards,`:
+
+   ```tsx
+   panelSections,
+   ```
+
+2. In the same file, add these lines directly above `</NavigationMenuContent>`:
+
+   ```tsx
+   {"blocks" in item.panel && item.panel.blocks && (
+     <div className={cn(panelSections(item.panel).length > 0 && "mt-6")}>
+       {item.panel.blocks}
+     </div>
+   )}
+   ```
+
+3. In `site/header/phone-menu.tsx`, add this line directly above `</AccordionContent>`:
+
+   ```tsx
+   {"blocks" in item.panel && item.panel.blocks}
+   ```
+
 ## 0.6.7
 
 Run `pnpm site:update` in a site of 0.6.6 to get this version. Your blocks do not change.
@@ -21,7 +120,7 @@ existing site, copy the four places under "Fixed" into your file.
 
 ### Fixed
 
-- Main menu on a computer: an open panel stays whole inside the window.
+- Main menu on a computer: an open panel stays within the left and right edges of the window.
 - A click on an item of the main menu leaves the panel open that the mouse just opened. The
   next click closes it.
 - A picture card with a link in a panel of the main menu has its picture above the text. The

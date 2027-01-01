@@ -2,6 +2,8 @@
 
 import { useRef, useState, type MouseEvent, type PointerEvent } from "react"
 import { flushSync } from "react-dom"
+import { usePathname } from "next/navigation"
+import { openerOf, useBlockLink } from "./use-block-link"
 
 /** The item of the menu that opens a panel, when the mouse is on it. */
 const panelItem = (target: EventTarget) =>
@@ -13,10 +15,23 @@ const isOpen = (item: Element) => item.getAttribute("aria-expanded") === "true"
  * Radix opens a panel when the mouse arrives, and closes an open panel with
  * each click. A visitor who points and clicks then loses the panel. With this,
  * the first click after the mouse arrived leaves the panel open and the next
- * one closes it. Touch and keyboard stay as Radix has them.
+ * one closes it. Touch and keyboard stay as Radix has them. A link in a
+ * block does not tell Radix to close the panel: its click closes the panel here,
+ * and so does each change of the page.
  */
 export function useMenuPanels() {
+  const pathname = usePathname()
   const [value, setValue] = useState("")
+  const [openedOn, setOpenedOn] = useState(pathname)
+  if (openedOn !== pathname) {
+    setOpenedOn(pathname)
+    setValue("")
+  }
+  useBlockLink(value !== "", (blocks) => {
+    // As Radix does for its own links.
+    if (blocks.contains(document.activeElement)) openerOf(blocks)?.focus({ preventScroll: true })
+    setValue("")
+  })
   // The item where the mouse arrived while its panel was closed, until a click.
   const arrivedAt = useRef<Element | null>(null)
 

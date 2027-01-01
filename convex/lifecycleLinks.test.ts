@@ -1,19 +1,26 @@
 /// <reference types="vite/client" />
-import { afterEach, beforeEach, expect, test, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { makeFunctionReference } from "convex/server"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import type { NavItem } from "./lib/menu"
 import { walkCanonicalMenuTargets } from "./lib/menu"
 import { refreshMenuReferences } from "./lib/menu/references"
+import { assertNavNotLinkingPurgingPage, checkPagePurge } from "./lib/publishing/pagePurge"
 import { assertSnapshotPageDismissAllowed } from "./cms/publication"
+import { FIXTURE_BUTTONS_TYPE } from "@/test-utils/fixture-blocks"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import schema from "./schema"
+
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { FIXTURE_BUTTONS_TYPE, fixtureButtonsDef, withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  return withFixtureBlocks(await importOriginal(), { definitions: { [FIXTURE_BUTTONS_TYPE]: fixtureButtonsDef } })
+})
 
 const modules = import.meta.glob("./**/*.ts")
 const OWNER = { subject: "lifecycle-owner", tokenIdentifier: "lifecycle-owner" }
 const membership = makeFunctionReference<"query", { pageId: Id<"pages"> }, boolean>("cms/menuMembership:isPageInLiveMenu")
-const liveMenus = makeFunctionReference<"query", { pageId: Id<"pages"> }, { slugs: string[]; truncated: boolean }>("cms/menuMembership:listPageLiveMenus")
+const liveMenus = makeFunctionReference<"query", { pageId: Id<"pages">; locale?: string }, { slugs: string[]; truncated: boolean }>("cms/menuMembership:listPageLiveMenus")
 const referrers = makeFunctionReference<"query", { pageId: Id<"pages">; locale?: string }, { pages: { pageId: Id<"pages">; title: string }[]; more: number }>("cms/publication:listPublishedPageReferrers")
 beforeEach(() => vi.useFakeTimers())
 afterEach(() => vi.useRealTimers())
@@ -150,6 +157,48 @@ test("Archive keeps the menu link stored and hides it from the resolved menu", a
   expect(await f.t.run((ctx) => ctx.db.get("menus", menuId))).toEqual(stored)
   expect(await resolved()).not.toContain('"/kept"')
   expect(await f.owner.query(liveMenus, { pageId })).toEqual({ slugs: ["primary"], truncated: false })
+})
+
+describe("a page that only a block in a menu links", () => {
+  const document = (attrs: object) => JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Read on", marks: [{ type: "link", attrs }] }] }] })
+  const textLink = (pageId: Id<"pages">, enabled = true) => ({ id: "t", type: "rich-text", enabled, primary: { body: document({ href: "/target", pageId }) } })
+  const button = (pageId: Id<"pages">) => ({ id: "h", type: FIXTURE_BUTTONS_TYPE, enabled: true, primary: {}, items: [{ itemId: "a", label: "Go", link: { type: "internal", pageId } }] })
+  const news = (blocks: Record<string, object[]>) => [{ id: "news", label, panel: { columns: 2, sections: [], blocks } }] as unknown as NavItem[]
+  const french = (f: Awaited<ReturnType<typeof fixture>>, locale: string) => f.owner.query(liveMenus, { pageId: f.pageId, locale })
+
+  test.each([["a link in a text", textLink], ["a button", button]])("%s: the question names the menu, and a permanent delete waits for it", async (_case, block) => {
+    const f = await fixture()
+    const menuId = await f.insertMenu("primary", news({ en: [block(f.pageId)] }))
+    expect(await f.owner.query(liveMenus, { pageId: f.pageId })).toEqual({ slugs: ["primary"], truncated: false })
+    expect(await f.owner.query(liveMenus, { pageId: f.home })).toEqual({ slugs: [], truncated: false })
+    expect(await f.t.query(internal.menuReferences.verifyExact, {})).toMatchObject({ ok: true, expectedCount: 1 })
+    // As on a page: the words stay stored, so that Restore brings the link back.
+    const stored = await f.t.run((ctx) => ctx.db.get("menus", menuId))
+    await f.trash()
+    expect(await f.t.run((ctx) => ctx.db.get("menus", menuId))).toEqual(stored)
+    expect(await f.t.run((ctx) => checkPagePurge(ctx, f.pageId, new Set()))).toEqual({ reason: "menus", detail: { count: 1, menus: ["primary"] } })
+  })
+
+  test("in French only: the question about English does not name the menu", async () => {
+    const f = await fixture()
+    await f.insertMenu("primary", news({ en: [textLink(f.home)], fr: [textLink(f.pageId)] }))
+    expect(await f.owner.query(liveMenus, { pageId: f.pageId })).toMatchObject({ slugs: ["primary"] })
+    expect(await french(f, "fr")).toMatchObject({ slugs: ["primary"] })
+    expect(await french(f, "en")).toMatchObject({ slugs: [] })
+  })
+
+  test("a link of the menu itself counts in every language; a hidden block and a broken link do not count, as on a page", async () => {
+    const f = await fixture()
+    await f.insertMenu("footer", tree(f.pageId))
+    await f.insertMenu("primary", news({ en: [textLink(f.pageId, false), textLink("no-id" as Id<"pages">)] }))
+    for (const locale of ["en", "fr"]) expect(await french(f, locale)).toMatchObject({ slugs: ["footer"] })
+  })
+
+  test("a menu cannot take a link to a page that is being deleted", async () => {
+    const f = await fixture()
+    await f.t.run((ctx) => ctx.db.insert("pagePurges", { pageId: f.pageId, requestedAt: 1, phase: "menus", updatedAt: 1, attempts: 0, slug: "target", localizedTitles: { en: "target" } }))
+    await expect(f.t.run((ctx) => assertNavNotLinkingPurgingPage(ctx, news({ fr: [textLink(f.pageId)] })))).rejects.toThrow("PAGE_PURGE_IN_PROGRESS")
+  })
 })
 
 test("referrers name up to three published pages that use this page through a relation, then count the rest", async () => {

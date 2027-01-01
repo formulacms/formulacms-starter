@@ -29,8 +29,13 @@ vi.mock("@/convex/lib/blocks", async (importOriginal) => {
   const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
   const { ICON_CARD_TYPE, ICON_CARD_DEF } = await import("@/test-utils/icon-card-fixture")
   const { FIXTURE_BUTTONS_TYPE, fixtureButtonsDef } = await import("@/test-utils/fixture-blocks")
+  const { v } = await import("convex/values")
+  const { group, image, list } = await import("./lib/blocks/primitives")
+  // A block of a site owner: its picture stands in a list, in a field with another name.
+  const primary = group({ cards: list(group({ photo: image() })) })
+  const photos = { type: "photo-cards", primary, aiHint: { purpose: "Photos.", fields: "photo" }, validator: v.object({ id: v.string(), type: v.literal("photo-cards"), enabled: v.boolean(), primary: primary.validator }) } as never
   return withFixtureBlocks(await importOriginal(), {
-    definitions: { [ICON_CARD_TYPE]: ICON_CARD_DEF, [FIXTURE_BUTTONS_TYPE]: fixtureButtonsDef },
+    definitions: { [ICON_CARD_TYPE]: ICON_CARD_DEF, [FIXTURE_BUTTONS_TYPE]: fixtureButtonsDef, "photo-cards": photos },
   })
 })
 
@@ -782,6 +787,24 @@ describe("purge refusals", () => {
       code: "MEDIA_SOFT_DELETE_REFERENCED",
       menus: ["primary"],
     })
+  })
+
+  const inText = (m: Stored) => ({ id: "t", type: "rich-text", enabled: true, primary: { body: JSON.stringify({ type: "doc", content: [{ type: "image", attrs: { src: m.url } }] }) } })
+  test.each<[string, (m: Stored) => object]>([
+    ["a picture in a text", inText],
+    ["the picture of a hero", (m) => heroBlock(m)],
+    ["a picture in a field with another name", (m) => ({ id: "c", type: "photo-cards", enabled: true, primary: { cards: [{ itemId: "a", photo: { storageId: m.storageId, url: "/other.png", alt: "" } }] } })],
+  ])("%s in a menu panel, in French only, is refused as a picture of a menu", async (_case, block) => {
+    const f = await setup()
+    const m = await media(f, "panel.png")
+    const nav = (blocks: object) => [{ id: "news", label: { en: "News" }, panel: { columns: 2, sections: [], blocks } }] as never
+    const menuId = await f.t.run((ctx) => ctx.db.insert("menus", { slug: "primary", updatedAt: 1, nav: nav({ en: [], fr: [block(m)] }) }))
+    const trash = () => f.owner.mutation(api.cms.media.softDelete, { id: m.mediaId })
+    expect(await trash().catch((error: ConvexError<Value>) => error.data)).toMatchObject({ code: "MEDIA_SOFT_DELETE_REFERENCED", menus: ["primary"] })
+    const [result] = await purge(f, [m.mediaId])
+    expect(result?.detail?.uses).toEqual([{ kind: "menu", name: "primary" }])
+    await f.t.run((ctx) => ctx.db.patch("menus", menuId, { nav: nav({}) }))
+    await trash()
   })
 
   test("the logo counts through its storage twin alone", async () => {

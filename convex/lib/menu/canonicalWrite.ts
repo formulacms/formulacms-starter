@@ -49,7 +49,12 @@ function sharedPanel(panel: NonNullable<NavItem["panel"]>) {
   const mapped = mapPanelSections(panel, (sections) =>
     sections.map(sharedSection)
   )
-  if (!isColumnPanel(mapped)) return mapped
+  if (!isColumnPanel(mapped)) {
+    // Each language has its own blocks; `saveMenuBlocks` guards them.
+    const { blocks: _blocks, ...shape } = mapped
+    void _blocks
+    return shape
+  }
   const { title: _title, description: _description, ...shape } = mapped
   void _title
   void _description

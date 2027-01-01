@@ -1,6 +1,7 @@
 import {
   isColumnPanel,
   mapCanonicalMenuTargets,
+  panelBlocks,
   panelSections,
   type LocaleNavItem,
   type NavItem,
@@ -105,6 +106,7 @@ export function hasMenuText(nav: LocaleNavItem[]): boolean {
   return nav.some(
     (item) =>
       Boolean(item.label.trim()) ||
+      Boolean(panelBlocks(item.panel)?.length) ||
       (item.panel &&
         isColumnPanel(item.panel) &&
         Boolean(item.panel.title?.trim() || item.panel.description?.trim())) ||

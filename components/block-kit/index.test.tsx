@@ -421,6 +421,8 @@ describe("KitIcon draws a system icon field", () => {
   it("an empty optional icon shows its placeholder in the editor only, and an unknown name none", () => {
     expect(step("", publicCtx, "pasted", "primary.extra")).toBe("")
     expect(step("", { ...publicCtx, isPreview: true }, "pasted", "primary.extra")).toContain("data-icon-placeholder")
+    // A block of the menu in the page preview is what visitors get.
+    expect(step("", { ...publicCtx, isPreview: true, publicLinksOnly: true }, "pasted", "primary.extra")).toBe("")
     expect(step(undefined, { ...publicCtx, isPreview: true }, "pasted", "primary.extra")).toBe("")
     expect(step("OldIconName")).toBe("")
   })

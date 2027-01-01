@@ -12,6 +12,7 @@ import type {
   PublicHeaderProps,
 } from "@/lib/menu/public-contract"
 import { publicMenu } from "@/lib/menu/public-menu"
+import { drawPublicMenuBlocks } from "./menu-blocks.server"
 
 /** Optional branding is shared by the public head, shell and page metadata. */
 export const loadPublicBranding = cache(() =>
@@ -23,14 +24,16 @@ export const loadPublicBranding = cache(() =>
   ).catch(() => null)
 )
 
-/** What the header and the footer of the site show, on the public layout and in the private editor frame. */
+/** What the header and the footer of the site show, on the public layout and in the private editor frame. In a preview of a page they show the same, and a form in the menu sends nothing. */
 export async function loadPublicSiteShell(
   locale: string,
   config: {
     defaultLocale: string
     enabledLocales: string[]
     languageVersion: number
-  }
+    timezone?: string | null
+  },
+  isPagePreview = false
 ): Promise<{ header: PublicHeaderProps; footer: PublicFooterProps }> {
   const [mainMenu, branding, footerMenu, chrome, homes] = await Promise.all([
     cachedCmsRead(
@@ -104,6 +107,7 @@ export async function loadPublicSiteShell(
     })
   )
   const cardsBySource = Object.fromEntries(dynamicEntries) as MenuCardsBySource
+  const menuBlocks = await drawPublicMenuBlocks(mainMenu?.nav ?? [], locale, config, isPagePreview)
 
   const { defaultLocale, enabledLocales, languageVersion } = config
   const shared = {
@@ -115,7 +119,7 @@ export async function loadPublicSiteShell(
   return {
     header: {
       ...shared,
-      menu: publicMenu(mainMenu?.nav ?? [], cardsBySource),
+      menu: publicMenu(mainMenu?.nav ?? [], cardsBySource, menuBlocks),
       siteName: chrome?.siteName,
       defaultLocale,
       enabledLocales,

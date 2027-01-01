@@ -1,6 +1,7 @@
 import {
   isColumnPanel,
   mapPanelSections,
+  panelBlocks,
   panelSections,
   type PanelSection,
   type L10n,
@@ -132,24 +133,37 @@ function localizePanel(
         title: localeText(mapped.title, locale),
         description: localeText(mapped.description, locale),
       }
-    : mapped
+    : { ...mapped, blocks: mapped.blocks?.[locale] }
 }
 
-/** Status counts lost nodes once; untranslated optional headings lose no node. */
+/**
+ * Status counts lost nodes once; untranslated optional headings lose no node.
+ * An item also counts when its panel shows blocks in the main language and has
+ * none in `locale`.
+ */
 export function countMenuNodesMissingText(
   nav: readonly NavItem[],
-  locale: string
+  locale: string,
+  mainLocale = locale
 ): number {
-  return new Set(
-    menuTextLeaves(nav)
+  return new Set([
+    ...menuTextLeaves(nav)
       .filter(
         (leaf) =>
           leaf.kind !== "optional" &&
           !hasLocaleText(leaf.bag ?? {}, locale, leaf.kind === "alt")
       )
-      .map((leaf) => leaf.countPath)
-  ).size
+      .map((leaf) => leaf.countPath),
+    ...itemsMissingBlocks(nav, locale, mainLocale).map((id) => menuTextKey("item", id)),
+  ]).size
 }
+
+/** Each item whose panel shows blocks in `source` and has no block in `locale`. */
+export const itemsMissingBlocks = (nav: readonly NavItem[], locale: string, source: string): string[] =>
+  nav.flatMap((item) => {
+    const blocks = panelBlocks(item.panel)
+    return blocks?.[source]?.some((block) => block.enabled) && !blocks[locale]?.length ? [item.id] : []
+  })
 
 export type MenuTextClass = "required" | "optional" | "alt"
 export type MenuTextLeaf = {

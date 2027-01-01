@@ -13,7 +13,7 @@ export const pageMenuMembership = makeFunctionReference<
 
 /** The live menus a page is linked from, by slug, sorted by slug. */
 export const pageLiveMenus = makeFunctionReference<
-  "query", { pageId: Id<"pages"> }, { slugs: string[]; truncated: boolean }
+  "query", { pageId: Id<"pages">; locale?: string }, { slugs: string[]; truncated: boolean }
 >("cms/menuMembership:listPageLiveMenus")
 
 /** Up to three published pages that use this page through a relation. */

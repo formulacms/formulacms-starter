@@ -43,6 +43,7 @@ import {
   WandSparkles,
 } from "lucide-react"
 import type { Block } from "@/convex/lib/blocks"
+import { Toggle } from "@/components/ui/toggle"
 import { activeBlockTypes, readBlockDefinition } from "@/convex/lib/blocks"
 import { needsForms } from "@/lib/forms/contact-block"
 import type { BlockPresentationCatalog } from "@/convex/lib/blocks/presentationResolution"
@@ -422,8 +423,11 @@ export function BlockBuilder({
   onSelectedBlockIdChange,
   archiveStateVerificationFailure = false,
   presentationCatalog,
+  inMenu = false,
 }: {
   title?: string
+  /** In a panel of a menu: the picker stays shut until Add block. */
+  inMenu?: boolean
   pageId?: string
   contentEpoch?: number
   otherLocales?: readonly string[]
@@ -498,7 +502,7 @@ export function BlockBuilder({
     localTypes.length === 0
   const pickerContext = JSON.stringify([pageId ?? null, currentLocale, contentEpoch ?? 0])
   const [dismissedPickerContext, setDismissedPickerContext] = useState<string | null>(null)
-  const pickerVisible = !emptyWithNoTypes && (pickerOpen || (blocks.length === 0 && dismissedPickerContext !== pickerContext))
+  const pickerVisible = !emptyWithNoTypes && (pickerOpen || (!inMenu && blocks.length === 0 && dismissedPickerContext !== pickerContext))
   const pickerRef = useRef<HTMLDivElement>(null)
   const addTriggerRef = useRef<HTMLButtonElement>(null)
   const pickerOpenerRef = useRef<HTMLElement | null>(null)
@@ -826,7 +830,7 @@ export function BlockBuilder({
     const locale = currentLocale?.toUpperCase() ?? t("thisLocale")
     const ok = await confirm({
       title: t("removeConfirm.title", { label, locale }),
-      description: t("removeConfirm.description"),
+      ...(inMenu ? {} : { description: t("removeConfirm.description") }),
       confirmText: t("removeConfirm.action"),
       destructive: true,
     })
@@ -996,26 +1000,44 @@ export function BlockBuilder({
                 >
                   <ArrowDown className="size-4" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateBlock(
-                      block,
-                      Object.assign({}, block, { enabled: disabled })
-                    )
-                  }
-                  aria-label={t(disabled ? "enableNamed" : "disableNamed", {
-                    label: sectionName,
-                  })}
-                  title={disabled ? t("enable") : t("disable")}
-                  className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  {disabled ? (
+                {inMenu ? (
+                  // The sign of a menu item and of a link: pressed is hidden.
+                  <Toggle
+                    size="sm"
+                    pressed={disabled}
+                    onPressedChange={(hidden) =>
+                      updateBlock(
+                        block,
+                        Object.assign({}, block, { enabled: !hidden })
+                      )
+                    }
+                    aria-label={t("disableNamed", { label: sectionName })}
+                    title={t("disable")}
+                  >
                     <EyeOff className="size-4" />
-                  ) : (
-                    <Eye className="size-4" />
-                  )}
-                </button>
+                  </Toggle>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateBlock(
+                        block,
+                        Object.assign({}, block, { enabled: disabled })
+                      )
+                    }
+                    aria-label={t(disabled ? "enableNamed" : "disableNamed", {
+                      label: sectionName,
+                    })}
+                    title={disabled ? t("enable") : t("disable")}
+                    className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    {disabled ? (
+                      <EyeOff className="size-4" />
+                    ) : (
+                      <Eye className="size-4" />
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => removeBlock(i)}
@@ -1070,7 +1092,7 @@ export function BlockBuilder({
         <div ref={pickerRef} tabIndex={-1} className="space-y-2 rounded-lg border p-3">
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium">{t("chooseType")}</p>
-            {blocks.length > 0 && (
+            {(inMenu || blocks.length > 0) && (
               <button
                 type="button"
                 onClick={closePicker}

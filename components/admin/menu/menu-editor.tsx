@@ -4,12 +4,16 @@ import {
   collectDynamicListSources,
   dynamicListSourceKey,
   isColumnPanel,
+  panelBlocks,
   panelSections,
+  type DynamicListSource,
   type LocalePanelSection,
+  type NavItem,
   type Target,
 } from "@/convex/lib/menu"
 
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import { adminBlockMetadata } from "@/lib/i18n/admin-metadata"
 import { getContentDefault } from "@/lib/i18n/content-defaults"
 
 import { useEffect, useId, useMemo, useRef, useState } from "react"
@@ -29,8 +33,10 @@ import {
   MenuValidationContext,
   useMenuReorder,
 } from "./menu-validation"
+import { menuAfterSave } from "@/lib/admin/menu/menu-after-save"
 import { decideMenu } from "@/lib/admin/menu/public-visibility"
 import { useMutation, useQueries, useQuery } from "convex/react"
+import { ConvexError } from "convex/values"
 import {
   ArrowLeft,
   CircleAlert,
@@ -41,7 +47,7 @@ import {
   Plus,
   Save,
 } from "lucide-react"
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
 import { fixedSiteMode } from "@/lib/site-mode"
 import { api } from "@/convex/_generated/api"
@@ -70,6 +76,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { CanonicalNavItemEditor } from "./canonical-nav-item-editor"
+import { MenuBlocksPreview } from "./menu-blocks-preview"
+import { PanelBlocksEditor } from "./panel-blocks-editor"
+import { publishBlockerMessage } from "@/components/admin/page-editor/lib/checklist"
+import { useChecklistTarget } from "@/components/admin/page-editor/lib/checklist-target"
 import { MenuAddressField, MenuTargetField } from "./menu-target-field"
 
 interface MenuEditorProps {
@@ -87,9 +97,19 @@ function newNavItem(locale: string): LocaleNavItem {
   return { id: generateMenuId(), label: getContentDefault(locale, "menuItem") }
 }
 
+/** The item and the block that the server refuses for a page or a picture that is gone. */
+function refusedBlock(error: unknown): { itemId: string; blockType: string } | undefined {
+  const data = error instanceof ConvexError ? (error.data as { itemId?: unknown; blockType?: unknown } | null) : null
+  return typeof data?.itemId === "string" && typeof data.blockType === "string"
+    ? { itemId: data.itemId, blockType: data.blockType }
+    : undefined
+}
+
 export function MenuEditor({ slug }: MenuEditorProps) {
   const t = useTranslations("menus.editor")
+  const adminLocale = useLocale()
   const caughtError = useCaughtError()
+  const checklistTarget = useChecklistTarget()
   const tList = useTranslations("menus.list")
   const confirm = useConfirm()
   const router = useRouter()
@@ -180,6 +200,8 @@ export function MenuEditor({ slug }: MenuEditorProps) {
     confirm({ title: t("leaveConfirm"), returnFocusTo })
   useRegisterLeaveGuard(hasChanges, confirmLeave)
   const canEditStructure = activeLocale === defaultLocale
+  // The header is the menu with panels that open.
+  const withBlocks = slug === "primary"
   const availableText = localesWithMenuText(canonicalNav)
   const availableLocales = enabledLocales.filter((candidate) =>
     availableText.has(candidate)
@@ -216,11 +238,18 @@ export function MenuEditor({ slug }: MenuEditorProps) {
 
   async function handleCopyFromLocale(source: Locale) {
     if (!activeLocale || !defaultLocale) return
+    const currentCanonical = activeLocale === defaultLocale
+      ? replaceDefaultLocale(canonicalNav, defaultLocale, nav)
+      : mergeLocale(canonicalNav, activeLocale, nav)
+    const sourceProjection = projectLocale(currentCanonical, activeLocale, defaultLocale, source)
+    const losesBlocks = nav.some((item, index) => {
+      const own = panelBlocks(item.panel)
+      return own?.length && JSON.stringify(own) !== JSON.stringify(panelBlocks(sourceProjection[index]?.panel))
+    })
     if (
-      activeLocale !== defaultLocale &&
-      hasMenuText(nav) &&
+      (losesBlocks || (activeLocale !== defaultLocale && hasMenuText(nav))) &&
       !(await confirm({
-        title: t("copyOverwrite", {
+        title: t(losesBlocks ? "copyOverwriteBlocks" : "copyOverwrite", {
           locale: activeLocale.toUpperCase(),
           source: source.toUpperCase(),
         }),
@@ -229,10 +258,6 @@ export function MenuEditor({ slug }: MenuEditorProps) {
       return
     setIntents({})
     setAttempt(0)
-    const currentCanonical = activeLocale === defaultLocale
-      ? replaceDefaultLocale(canonicalNav, defaultLocale, nav)
-      : mergeLocale(canonicalNav, activeLocale, nav)
-    const sourceProjection = projectLocale(currentCanonical, activeLocale, defaultLocale, source)
     const copiedCanonical = mergeLocale(
       currentCanonical,
       activeLocale,
@@ -283,7 +308,20 @@ export function MenuEditor({ slug }: MenuEditorProps) {
       )
       toast.success(t("saved"))
     } catch (error) {
-      toast.error(caughtError(error, t("saveFailed")))
+      // A block with an empty required field: the sentence of Publish for a page.
+      const emptyField = publishBlockerMessage(error, (item) => checklistTarget(item, submittedDraft.locale).reason)
+      const reason = emptyField ?? caughtError(error, t("saveFailed"))
+      const block = refusedBlock(error)
+      if (!block) {
+        toast.error(reason)
+        return
+      }
+      const label = (items: LocaleNavItem[] | null) => items?.find((item) => item.id === block.itemId)?.label
+      const place = [
+        label(submittedDraft.values) || label(submittedDraft.placeholders) || t("untitledItem"),
+        adminBlockMetadata(block.blockType, adminLocale)?.label ?? block.blockType,
+      ].join(" › ")
+      toast.error(t("refusedBlock", { place, reason }))
     } finally {
       setIsSaving(false)
     }
@@ -440,6 +478,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
               {canEditStructure ? (
                 <CanonicalNavItemEditor
                   item={item}
+                  withBlocks={withBlocks}
                   dragHandle={handle(index)}
                   locale={activeLocale}
                   onChange={(updated) =>
@@ -466,6 +505,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
               ) : (
                 <LocalizedNavItemEditor
                   item={item}
+                  withBlocks={withBlocks}
                   locale={activeLocale}
                   authoredAltIds={panelSections(canonicalNav[index]?.panel)
                     .map((entry) => entry.section)
@@ -508,7 +548,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
             </p>
           )}
         </div>
-        <HeaderPreview nav={nav} savedNav={savedNav} slug={slug} locale={activeLocale} languageVersion={siteConfig.languageVersion} />
+        <HeaderPreview nav={nav} saved={canonicalNav} slug={slug} locale={activeLocale} defaultLocale={defaultLocale} languageVersion={siteConfig.languageVersion} />
         </div>
       </MenuValidationContext.Provider>
     </div>
@@ -522,23 +562,31 @@ function PreviewLabel({ item, dark, populated }: { item: LocaleNavItem; dark: bo
   return <><span>{item.label}</span><span className="block rounded border p-2">{label}</span></>
 }
 
-function HeaderPreview({ nav, savedNav, slug, locale, languageVersion }: {
-  savedNav: LocaleNavItem[]
-  nav: LocaleNavItem[]; slug: string; locale: string; languageVersion: number
-}) {
-  // Placement follows the published locale. Labels and icons stay live from the draft.
-  const resolved = useQuery(api.cms.menus.getWithResolvedLinks,
-    savedNav.length ? { slug, locale, languageVersion } : "skip")
+/** The published cards of the lists in a menu. `sources` is a text: typing a label must not start the queries again. */
+function useListCards(sources: string, locale: string, languageVersion: number) {
   const requests = useMemo(() => Object.fromEntries(
-    collectDynamicListSources(resolved?.nav ?? []).map(source => [
+    (JSON.parse(sources) as DynamicListSource[]).map(source => [
       dynamicListSourceKey(source),
       { query: api.cms.pages.listRecentPublicRelationCards, args: { ...source, locale, languageVersion } },
     ])
-  ), [resolved, locale, languageVersion])
-  const cards = useQueries(requests)
-  const { items } = decideMenu(resolved?.nav ?? [], cards)
+  ), [sources, locale, languageVersion])
+  return useQueries(requests)
+}
+
+function HeaderPreview({ nav, saved, slug, locale, defaultLocale, languageVersion }: {
+  saved: NavItem[]
+  nav: LocaleNavItem[]; slug: string; locale: string; defaultLocale: string; languageVersion: number
+}) {
+  // The draft as visitors get it after Save, with the rule of the public menu.
+  const resolved = useQuery(api.cms.menus.getResolvedForEditor,
+    saved.length ? { slug, locale, languageVersion } : "skip")
+  const modules = useQuery(api.cms.modules.publicBlockAvailability, {})
+  const next = saved.length && !resolved ? [] : menuAfterSave({ draft: nav, saved, shown: resolved?.nav ?? [], modules, locale, defaultLocale })
+  const cards = useListCards(JSON.stringify(collectDynamicListSources(next)), locale, languageVersion)
+  const { items } = decideMenu(next, cards)
   const shown = new Map(items.map(item => [item.id, item]))
-  const savedIds = new Set(savedNav.map(item => item.id))
+  const savedIds = new Set(saved.map(item => item.id))
+  const blocksAfterSave = new Map(next.map(item => [item.id, panelBlocks(item.panel)]))
   const t = useTranslations("menus.editor")
   const brand = useQuery(api.cms.settings.getPublicChrome, {})
   const siteMode = fixedSiteMode()
@@ -554,11 +602,12 @@ function HeaderPreview({ nav, savedNav, slug, locale, languageVersion }: {
             <div className="flex flex-wrap gap-3">
               {nav.map(item => {
                 const published = shown.get(item.id)
-                if (item.isDisabled || (!published && savedIds.has(item.id))) return null
-                // New rows have no public decision until their first save.
+                const blocks = blocksAfterSave.get(item.id)
+                // A new row without blocks shows while the owner fills it in.
+                if (item.isDisabled || (!published && (savedIds.has(item.id) || panelBlocks(item.panel)?.length))) return null
                 const target = published ? published.target : item.target
                 return (
-                  <span key={item.id}>
+                  <span key={item.id} className={blocks?.length ? "w-full" : undefined}>
                     {target ? <PreviewLabel item={item} populated={!!published?.panel} dark={mode === "dark"} /> : item.label}
                     {panelSections(published?.panel).map(({ section }) =>
                       section.kind === "linkGroup" && section.links.map(link => (
@@ -566,6 +615,9 @@ function HeaderPreview({ nav, savedNav, slug, locale, languageVersion }: {
                           <MenuLabel item={link} dark={mode === "dark"} />
                         </span>
                       ))
+                    )}
+                    {item.panel && !isColumnPanel(item.panel) && !!blocks?.length && (
+                      <MenuBlocksPreview blocks={blocks} locale={locale} mode={mode} columns={item.panel.columns} />
                     )}
                   </span>
                 )
@@ -580,12 +632,14 @@ function HeaderPreview({ nav, savedNav, slug, locale, languageVersion }: {
 
 function LocalizedNavItemEditor({
   item,
+  withBlocks,
   locale,
   authoredAltIds,
   placeholder,
   onChange,
 }: {
   item: LocaleNavItem
+  withBlocks: boolean
   locale: string
   authoredAltIds: string[]
   placeholder: LocaleNavItem | undefined
@@ -708,6 +762,15 @@ function LocalizedNavItemEditor({
               />
             ))}
           </section>
+          {withBlocks && (
+            <PanelBlocksEditor
+              blocks={item.panel.blocks}
+              locale={locale}
+              onChange={(blocks) => {
+                if (item.panel && !isColumnPanel(item.panel)) onChange({ ...item, panel: { ...item.panel, blocks } })
+              }}
+            />
+          )}
         </div>
       )}
     </div>

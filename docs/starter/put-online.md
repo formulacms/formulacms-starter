@@ -100,6 +100,16 @@ fit today's content:
   has another type there. The message names the page.
 - Your own data does not fit, for example bookings with a new field. The message
   names the table.
+- A panel of the menu has blocks, and the earlier code is FormulaCMS 0.6.7 or older.
+  The message names the table `menus`, or a block that the earlier code does not have.
+  Do not remove the blocks at once: this deletes their words and settings in the menu,
+  and the backup that the command makes after that no longer has them. First make sure
+  that the number is the one of the version that you want, and copy what you want to
+  keep. Without a number, the command can also choose a version that still has 0.6.8,
+  when you put the site online more than once since the update. Then remove the blocks
+  from each panel, in every language, and select **Save menu** for each language. Then
+  run the command again with the number. The section 0.6.8 of `CHANGELOG.md` has these
+  steps. It also says what to do about a language that your site does not have now.
 - The pages of the earlier code do not build. This also happens when they read a
   backend function that your newer code no longer has.
 

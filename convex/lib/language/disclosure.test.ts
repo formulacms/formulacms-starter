@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
 import type { Id } from "../../_generated/dataModel"
+import { menuBlockNodePath, menuNodeBlockType } from "../menu"
 import { menuNodeLabels } from "../menuNodeLabels"
 import {
   DISCLOSURE_CHAIN_EMPTY_DIGEST,
@@ -220,6 +221,13 @@ describe("M05 P17 disclosure digest", () => {
 })
 
 describe("M05 P17 oversized items", () => {
+  test("a path that is cut keeps the type of its block, or names no block", () => {
+    const cut = (itemId: string, type: string) => {
+      const item = truncateDisclosureItem({ kind: "menu_node", menuId: menu(1), menuName: "Main", nodePath: menuBlockNodePath(itemId, type, "b".repeat(2048)) })
+      return item.kind === "menu_node" && item.truncated ? menuNodeBlockType(item.nodePath) : "not cut"
+    }
+    expect([cut("news", "rich-text"), cut("news", "t".repeat(2048)), cut("n".repeat(2048), "rich-text")]).toEqual(["rich-text", undefined, undefined])
+  })
   test("clips breadcrumb segments within the existing menu page budget", () => {
     const item = truncateDisclosureItem({
       kind: "menu_node", menuId: menu(1), menuName: "m".repeat(2048), nodePath: "n".repeat(2048),

@@ -33,6 +33,12 @@ export function PresentationLocaleProvider({
   )
 }
 
+/**
+ * The page of the visitor, for what is drawn once for all pages: the blocks of
+ * the menu. Empty in a page, where the server knows the address.
+ */
+export const VisitorPageContext = createContext<string | undefined>(undefined)
+
 export function usePresentationLocale(): PresentationLocale {
   // The public layout always provides the value; the fallback only covers a
   // screen rendered outside it.

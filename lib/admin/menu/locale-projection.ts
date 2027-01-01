@@ -2,6 +2,7 @@ import {
   isColumnPanel,
   mapPanelSections,
   menuConversionBaseline,
+  panelBlocks,
   panelSections,
   type PanelSection,
   type L10n,
@@ -12,6 +13,7 @@ import {
   type Target,
 } from "@/convex/lib/menu"
 import { menuTextKey, menuTextLeaves } from "@/convex/lib/menu/canonical"
+import type { StoredBlock } from "@/convex/lib/blocks/keptFields"
 
 // Editor-only presence metadata: ordinary blank text still means omission.
 // A section spread retains this symbol; canonical writes select known leaves.
@@ -154,9 +156,25 @@ export function projectLocale(
                 menuTextKey("panel", item.id, "description")
               ),
             }
-          : panel,
+          : panel && {
+              ...panel,
+              // A copy brings the blocks of the other language; without any, the own ones stay.
+              blocks: panel.blocks?.[textLocale] ?? panel.blocks?.[locale],
+            },
     }
   })
+}
+
+/** The blocks of all languages, with those of one language as the editor has them. */
+function withLocaleBlocks(
+  panel: NavItem["panel"],
+  locale: string,
+  blocks: StoredBlock[] | undefined
+) {
+  const { [locale]: _previous, ...others } = panelBlocks(panel) ?? {}
+  void _previous
+  const next = blocks?.length ? { ...others, [locale]: blocks } : others
+  return Object.keys(next).length > 0 ? { blocks: next } : {}
 }
 
 export function localesWithMenuText(nav: readonly NavItem[]): Set<string> {
@@ -279,9 +297,14 @@ function sharedShape(nav: readonly NavItem[] | readonly LocaleNavItem[]) {
           const panel = mapPanelSections<
             PanelSection | LocalePanelSection,
             ReturnType<typeof sectionShape>,
+            unknown,
             unknown
           >(item.panel, (values) => values.map(sectionShape))
-          if (!isColumnPanel(panel)) return panel
+          if (!isColumnPanel(panel)) {
+            const { blocks: _blocks, ...shape } = panel
+            void _blocks
+            return shape
+          }
           const { title: _title, description: _description, ...shape } = panel
           void _title
           void _description
@@ -434,11 +457,17 @@ export function mergeLocale(
         editedItem.panel.description
       )
     }
+    const ownPanel = panel && !isColumnPanel(panel)
+      ? (({ blocks: _blocks, ...rest }) => {
+          void _blocks
+          return { ...rest, ...withLocaleBlocks(item.panel, locale, panelBlocks(editedItem.panel)) }
+        })(panel)
+      : panel
     return {
       ...item,
       target: item.target && editedItem.target ? mergeTarget(item.target, editedItem.target, locale) : undefined,
       label: withLocale(item.label, locale, editedItem.label),
-      panel,
+      panel: ownPanel,
     }
   })
 }
@@ -656,7 +685,10 @@ export function replaceDefaultLocale(
               mapped.description
             ),
           }
-        : mapped
+        : mapped && (({ blocks: own, ...rest }) => ({
+            ...rest,
+            ...withLocaleBlocks(existing?.panel, defaultLocale, own),
+          }))(mapped)
 
     return {
       id: item.id,

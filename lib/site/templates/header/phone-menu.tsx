@@ -287,6 +287,7 @@ export function MobileNav({
                             ))}
                           </div>
                         )}
+                        {"blocks" in item.panel && item.panel.blocks}
                       </AccordionContent>
                     </AccordionItem>
                   </Accordion>
