@@ -7,6 +7,83 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.6.7
+
+Run `pnpm site:update` in a site of 0.6.6 to get this version. Your blocks do not change.
+The header file of your site, `site/header/main-menu.tsx`, belongs to you, and an update
+never changes it. A new site has the repairs of the main menu below. To get them in your
+existing site, copy the four places under "Fixed" into your file.
+
+### Changed
+
+- Main menu on a computer: when the mouse goes from one item to the next, the panel slides
+  a shorter way (16 pixels).
+
+### Fixed
+
+- Main menu on a computer: an open panel stays whole inside the window.
+- A click on an item of the main menu leaves the panel open that the mouse just opened. The
+  next click closes it.
+- A picture card with a link in a panel of the main menu has its picture above the text. The
+  picture was small and stood beside the text.
+
+#### The four places in `site/header/main-menu.tsx`
+
+Run the update first, then change only this file. If you do not change it, your menu works
+as before.
+
+1. Add this import directly below the import of `menuAddress` and `MenuLink`. It must stay
+   below `"use client"`:
+
+   ```tsx
+   import {
+     keepInWindow,
+     useMenuPanels,
+   } from "@/components/public/behaviour/use-menu-panels"
+   ```
+
+2. In `MainNav`, add this line directly under `const pathname = useMenuPathname()`:
+
+   ```tsx
+   const panels = useMenuPanels()
+   ```
+
+   A few lines lower, add this line directly under the line that is only `<NavigationMenu`:
+
+   ```tsx
+   {...panels}
+   ```
+
+3. Add this line directly under the line that is only `<NavigationMenuContent`:
+
+   ```tsx
+   ref={keepInWindow}
+   ```
+
+   A few lines lower, in its `cn(`, add this line directly under `"max-w-content",`:
+
+   ```tsx
+   "data-[state=open]:data-[motion=from-end]:slide-in-from-right-4 data-[state=open]:data-[motion=from-start]:slide-in-from-left-4 data-[state=closed]:data-[motion=to-end]:slide-out-to-right-4 data-[state=closed]:data-[motion=to-start]:slide-out-to-left-4",
+   ```
+
+4. Replace `<NavigationMenuLink asChild active={current}>` with:
+
+   ```tsx
+   <NavigationMenuLink asChild active={current} className={props.className}>
+   ```
+
+   Replace `"block overflow-hidden rounded-md border hover:opacity-90"` with:
+
+   ```tsx
+   "block overflow-hidden rounded-md border p-0 hover:opacity-90"
+   ```
+
+   Replace `"mb-4 block font-medium"` with:
+
+   ```tsx
+   "mb-4 flex font-medium"
+   ```
+
 ## 0.6.6
 
 Run `pnpm site:update` in a site of 0.6.5 to get this version. Your blocks do not change.
@@ -15,7 +92,8 @@ To get the drawings in a block that you made before, paste its section again.
 ### Added
 
 - **From code** keeps the drawings of the icons of a pasted section, in the colour of the
-  text or in their own colours. When you add the block to a page, each drawing becomes one
+  text or in their own colours. Each drawing has the size that the section gives it, also
+  from the tag around the icon. When you add the block to a page, each drawing becomes one
   file in **My icons**, and you can choose another icon as before. Logos of one height in
   one list each keep their own width, also when you choose another file. When both width and
   height differ, all get the box of the first logo.
@@ -44,13 +122,19 @@ To get the drawings in a block that you made before, paste its section again.
 - These drawings are not kept: with a gradient, pattern, mask, filter or text; with the
   colour of the text beside other colours; with another colour for dark or for phones; and
   with more than 65,536 characters.
+- An icon can have another size than in the original when the section gives one size to the
+  icon and another to the tag around it. The size in the classes or the `style` of the icon
+  counts first, then the tag around it, then its `width` and `height`.
+- A section whose outer tag is itself the list, so that it holds the rows directly, can be
+  refused with "This section can't be copied. Use Snapshot instead." 0.6.5 refuses it too.
 - In a section with CSS of its own, a logo that is wider than its place can be cut on a phone.
 - A block has one background picture. **Picture** is not offered on a button, a link, the
   rows of a list, a part that your own rules in `custom.css` reach, in a block that already
   has a picture behind a part, or in a block that was pasted with CSS of its own.
 - No screen removes a background picture later. **Undo** of its Save does, but it is refused
   while a page has a photo in it. A photo that you chose but did not save in an open page
-  editor is then left out.
+  editor is then left out. The **Undo** button is only in the browser tab in which you saved,
+  until you close that tab.
 
 ## 0.6.5
 

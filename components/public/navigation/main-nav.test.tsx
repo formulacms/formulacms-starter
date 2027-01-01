@@ -11,6 +11,9 @@ import {
   within,
 } from "@testing-library/react"
 import type { ComponentPropsWithRef } from "react"
+import { readFile } from "node:fs/promises"
+import { createRequire } from "node:module"
+import { compile } from "tailwindcss"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
@@ -348,6 +351,44 @@ test.each([MainNav])("R1a column panels render stacked sections and a featured L
   expect(panel.querySelectorAll("[style]")).toHaveLength(0)
 })
 
+
+test("a linked picture card has its picture above the text at the full width", async () => {
+  const card = { id: "podium", kind: "featured", heading: "Our first podium", image: { url: "/podium.jpg", alt: "" },
+    target: { type: "internal", url: "/podium" } } as const
+  render(<MainNav items={[{ id: "products", label: "Produits", panel: { columns: 2, sections: [card] } }]} />)
+  openProductsPanel()
+  const link = screen.getByRole("link", { name: "Our first podium" })
+  // The real styles: which class wins is decided by their order in the CSS.
+  const { build } = await compile("@theme { --spacing: 0.25rem } @tailwind utilities;")
+  const style = document.head.appendChild(document.createElement("style"))
+  style.textContent = build([...link.classList].filter((name) => !name.includes("[") && !name.includes(":")))
+  expect(getComputedStyle(link).display).toBe("block")
+  expect(getComputedStyle(link).padding).toBe("0px")
+  style.remove()
+})
+
+test.each([["from-end", "enter"], ["from-start", "enter"], ["to-end", "exit"], ["to-start", "exit"]])(
+  "a panel that goes %s slides less than the 24 px that it keeps to the side of the window", async (motion, way) => {
+    renderNav()
+    const panel = getOpenPanel(openProductsPanel())
+    // Radix sets both when the visitor goes from item to item: the old panel is closed.
+    panel.dataset.motion = motion
+    panel.dataset.state = way === "enter" ? "open" : "closed"
+    // The real styles, with the slide of the animation package.
+    const { build } = await compile('@import "tw-animate-css"; @tailwind utilities;', {
+      loadStylesheet: async (name) => {
+        const path = createRequire(import.meta.url).resolve(name)
+        return { path, base: "", content: await readFile(path, "utf8") }
+      },
+    })
+    const style = document.head.appendChild(document.createElement("style"))
+    style.textContent = build([...panel.classList].filter((name) => name.includes("slide-")))
+    const slide = getComputedStyle(panel).getPropertyValue(`--tw-${way}-translate-x`)
+    style.remove()
+    const steps = Number(/^calc\((\d+)\*var\(--spacing\)/.exec(slide)?.[1]) // One step is 4 px.
+    expect(steps * 4).toBeLessThan(24)
+  }
+)
 
 test("ED3 menu panel uses equivalent logical end/start placement", () => {
   expect(mainNavSource).toContain("end-0 start-auto z-50")

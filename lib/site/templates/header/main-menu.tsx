@@ -3,6 +3,10 @@
 import { getPublicMessages } from "@/lib/i18n/public-messages"
 import { usePresentationLocale } from "@/components/public/presentation-locale"
 import { menuAddress, MenuLink } from "@/components/public/behaviour/menu-link"
+import {
+  keepInWindow,
+  useMenuPanels,
+} from "@/components/public/behaviour/use-menu-panels"
 import { useMenuPathname } from "@/components/public/behaviour/use-menu-pathname"
 import { useId, type ComponentProps } from "react"
 import Image from "next/image"
@@ -31,7 +35,8 @@ function TargetLink(props: ComponentProps<typeof MenuLink>) {
   const link = <MenuLink {...props} />
   if (href === null) return link
   return (
-    <NavigationMenuLink asChild active={current}>
+    // The class goes to both: here it replaces a class of the menu link.
+    <NavigationMenuLink asChild active={current} className={props.className}>
       {link}
     </NavigationMenuLink>
   )
@@ -106,7 +111,7 @@ function PanelSectionView({
       </>
     )
     const className = cn(
-      "block overflow-hidden rounded-md border hover:opacity-90",
+      "block overflow-hidden rounded-md border p-0 hover:opacity-90",
       spanClass[section.span ?? 1]
     )
     return section.target ? (
@@ -243,9 +248,11 @@ export function MainNav({
 }: Pick<PublicMenu, "items"> & Partial<PublicMenu>) {
   const messages = getPublicMessages(usePresentationLocale().locale).chrome
   const pathname = useMenuPathname()
+  const panels = useMenuPanels()
 
   return (
     <NavigationMenu
+      {...panels}
       viewport={false}
       aria-label={messages.mainNavigation}
       // A submenu does not open without JavaScript. The plain links of the
@@ -261,6 +268,7 @@ export function MainNav({
             <NavigationMenuItem key={item.id}>
               <NavigationMenuTrigger>{item.label}</NavigationMenuTrigger>
               <NavigationMenuContent
+                ref={keepInWindow}
                 style={{
                   maxWidth:
                     "min(var(--container-content), calc(100vw - 3rem))",
@@ -268,6 +276,10 @@ export function MainNav({
                 className={cn(
                   "end-0 start-auto z-50 min-w-64 border bg-surface-3 p-4 text-on-surface shadow-md",
                   "max-w-content",
+                  // A short slide from item to item: a longer one leaves the
+                  // window, and the page could then slide sideways. With the
+                  // state it is stronger than the slide of the shared part.
+                  "data-[state=open]:data-[motion=from-end]:slide-in-from-right-4 data-[state=open]:data-[motion=from-start]:slide-in-from-left-4 data-[state=closed]:data-[motion=to-end]:slide-out-to-right-4 data-[state=closed]:data-[motion=to-start]:slide-out-to-left-4",
                   panelWidthClass[
                     isColumnPanel(item.panel)
                       ? ((item.panel.columns.length || 1) as 1 | 2 | 3 | 4)
@@ -279,7 +291,7 @@ export function MainNav({
                   <TargetLink
                     target={item.target}
                     pathname={pathname}
-                    className="mb-4 block font-medium"
+                    className="mb-4 flex font-medium"
                   >
                     <MenuLabel item={item} />
                   </TargetLink>

@@ -130,6 +130,11 @@
       "reason": "the languages in which the page is published"
     },
     {
+      "path": "components/public/behaviour/use-menu-panels",
+      "kind": "behaviour",
+      "reason": "a click with the mouse and the place of a panel of the main menu"
+    },
+    {
       "path": "components/public/behaviour/use-menu-pathname",
       "kind": "behaviour",
       "reason": "the address of the page that is shown"

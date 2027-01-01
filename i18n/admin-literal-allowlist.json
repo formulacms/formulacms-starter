@@ -289,6 +289,7 @@
     "components/public/behaviour/site-header-fit.tsx",
     "components/public/behaviour/use-account.ts",
     "components/public/behaviour/use-languages.ts",
+    "components/public/behaviour/use-menu-panels.ts",
     "components/public/behaviour/use-menu-pathname.ts",
     "components/public/behaviour/use-phone-menu.ts",
     "components/public/behaviour/without-javascript.tsx",

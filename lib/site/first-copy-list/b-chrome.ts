@@ -57,7 +57,10 @@ export const chromeItems: readonly FirstCopyItem[] = [
       },
       {
         to: "site/header/main-menu.tsx", from: "lib/site/templates/header/main-menu.tsx",
-        imports: { ...BEHAVIOUR, ...LOCALE, ...PARTS, "@/components/public/behaviour/use-menu-pathname": "allowed", "@/lib/utils": "allowed" },
+        imports: {
+          ...BEHAVIOUR, ...LOCALE, ...PARTS, "@/components/public/behaviour/use-menu-panels": "allowed",
+          "@/components/public/behaviour/use-menu-pathname": "allowed", "@/lib/utils": "allowed",
+        },
       },
       {
         to: "site/header/phone-menu.tsx", from: "lib/site/templates/header/phone-menu.tsx",

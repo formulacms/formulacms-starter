@@ -419,7 +419,6 @@ test("unsupported CSS, renderer dependencies and unknown installation refuse wit
   }
 })
 
-// Walk of 0.6.6, fault 3.
 test("a block with a saved background picture is copied with it, and Undo in the original does not touch the copy", async () => {
   await custom()
   const before = await sources("photo-card")
