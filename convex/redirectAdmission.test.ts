@@ -226,6 +226,11 @@ async function multilingualFixture() {
     expectedModuleConfigurationVersion: commandTokens.moduleConfigurationVersion,
     expectedAuthorityVersion: commandTokens.authorityVersion,
   })
+  const { homePageId } = await owner.query(api.cms.settings.getSiteConfig, {})
+  await owner.mutation(api.cms.publication.publishLocale, {
+    pageId: homePageId!, locale: "fr", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1,
+    expectedPublicGeneration: 0, expectedLifecycleGeneration: 1, expectedReleaseGeneration: 0,
+  })
   return result
 }
 

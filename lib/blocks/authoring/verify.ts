@@ -54,6 +54,7 @@ import {
   evaluateDomContract,
   readDomMeasurements,
 } from "@/lib/blocks/authoring/dom-geometry"
+import { openedByVisitor } from "@/lib/blocks/authoring/code/site-parts"
 import { computeVisualDiff } from "@/lib/blocks/authoring/visual-diff"
 import {
   validateContractRendererHeadings,
@@ -476,7 +477,8 @@ export async function verifyBlock(
   if (outlineDescriptor)
     failures.push(...validateOutlineDescriptor(outlineDescriptor))
   failures.push(...(await verifyFieldCoverage(type, def)))
-  failures.push(...verifyEmptyLooks(type, def, renderInBlockList(catalog)))
+  const renderers = catalog.entries.filter((entry) => entry.type === type && entry.installed && entry.state === "active").map((entry) => openedByVisitor(entry.rendererSource))
+  failures.push(...verifyEmptyLooks(type, def, renderInBlockList(catalog), (path) => renderers.length > 0 && renderers.every((opened) => opened(path))))
   failures.push(
     ...validatePrimaryListRichTextFixtures(
       def.primary,

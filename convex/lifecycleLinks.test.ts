@@ -63,6 +63,11 @@ test("Trash rewrites every live menu target position, preserves all labels and u
     await ctx.db.insert("cmsModuleState", { key: "owner", configurationVersion: 1, enabledModules: [{ moduleId: "multilingual", configVersion: 1 }] })
     await ctx.db.insert("siteLanguageAuthority", { key: "site-language-v1", version: 1, currentLocale: "en", mode: "multilingual", enabledLocales: ["en", "fr"], updatedAt: 1 })
   })
+  // Visitors can open French once its home page is published.
+  await f.owner.mutation(api.cms.publication.publishLocale, {
+    pageId: f.home, locale: "fr", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1, expectedPublicGeneration: 0,
+    expectedReleaseGeneration: 0, expectedLifecycleGeneration: 1,
+  })
   const first = await f.insertMenu("primary", tree(f.pageId))
   const second = await f.insertMenu("footer", tree(f.pageId))
   const untouched = await f.insertMenu("other", [{ id: "other", label, target: { type: "internal", pageId: f.home } }])
@@ -80,7 +85,7 @@ test("Trash rewrites every live menu target position, preserves all labels and u
   const menuJobs = (rows: typeof beforeSchedules) => rows.filter((row) => row.name === "cms/revalidate:revalidateMenus").length
   expect(menuJobs(await f.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect()))).toBe(menuJobs(beforeSchedules) + 1)
   for (const locale of ["en", "fr"]) {
-    const menu = await f.t.query(api.cms.menus.getWithResolvedLinks, { slug: "primary", locale, languageVersion: 1 })
+    const menu = await f.t.query(api.cms.menus.getWithResolvedLinks, { slug: "primary", locale, languageVersion: 2 })
     expect(menu!.nav.map((item) => item.id)).toEqual(["panel", "external"])
     expect(JSON.stringify(menu!.nav)).not.toContain('"/target"')
   }

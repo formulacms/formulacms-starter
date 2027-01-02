@@ -7,6 +7,8 @@ import { isChanged, pastedIcon, sizeOf } from "./pasted-icon"
 import { blocked, decode, fold, hosts, isJsx, literals, transparent, unitless } from "./react-source"
 import { behaviourButton, clickName, closedAttrs, closedPart, finishParts, looseControl, removedPart, visibleText, type Flag } from "./parts"
 import { writeHtml } from "./react-html"
+import { isTagAttribute, joinPartMarks, partMark, partMarkOf, type PartProp } from "./part-mark"
+import { partOf, type SitePart } from "./site-parts"
 import { besideUse, childrenOf, importsOf, isAssignment, isBinary, isComponent, isEmpty, isRead, isStep, isTag, nameOf as declaredName, openingOf, parsed, parsedUse, repeated, unused, usesOf, valuesAsked, type Component, type Tag } from "./react-use"
 import { pageKey } from "./take-out"
 import { display, hidesWords, imageSourceSize, type Attribute, type Span, type TreeNode } from "./tree"
@@ -32,12 +34,14 @@ const entities = new Set((
   "nabla isin notin ni prod sum minus lowast radic prop infin ang and or cap cup int there4 sim cong asymp ne equiv le ge sub sup nsub sube supe oplus " +
   "otimes perp sdot lceil rceil lfloor rfloor loz spades clubs hearts diams"
 ).split(" "))
-const iconPackage = /^(?:@heroicons\/react|lucide-react)(?:\/|$)/
+const iconPackage = /^(?:@heroicons\/react|@tabler\/icons-react|lucide-react)(?:\/|$)/
 /** The library Motion, also under its older name. Its tags are read as plain ones, without how they move. */
 const motionPackage = /^(?:framer-motion|motion\/react)(?:[-/]client)?$/
 const movement = /^(?:initial|animate|exit|while[A-Z].*|transition|variants|viewport|custom|inherit|layout.*|drag.*|on[A-Z].*)$/
 const nextTags = new Map([["next/link", "a"], ["next/image", "img"]])
 const onSite = /^(?:[.#~]|@\/)/
+/** An address in a prop of a part. Only a link has one, and the site owner gives it. */
+const address = /\/\/|^\s*(?:javascript|data):/i
 /** What a picture gets, and nothing with words but its `alt`. */
 const pictureNames = /^(?:src|srcSet|sizes|alt|width|height|className|style|loading|decoding|fetchPriority|key|ref|on[A-Z].*)$/
 /** Classes that close a part, beside those that hide it. */
@@ -94,9 +98,9 @@ const withBreaks = (nodes: TreeNode[]): TreeNode[] => nodes.flatMap((node): Tree
  * refused with its name and line, so the list never has a hole. It reads the constant data of
  * the paste, `.map` over it, conditions on it, the components of the paste, and the first value
  * of `useState`. `use`: the page or the lines that use the section, for the values that it takes from
- * there. Without them it gives the names of these values. A place in `use` says so.
+ * there. Without them it gives the names of these values. A place in `use` says so. `root`: the site, whose parts the paste can use.
  */
-export function readReactContentList(code: string, use = ""): ReactReading {
+export function readReactContentList(code: string, use = "", root?: string): ReactReading {
   // One number points into both pastes: those of `use` come after the section.
   const base = code.length + 2
   const seen = new Set<Place>()
@@ -106,7 +110,7 @@ export function readReactContentList(code: string, use = ""): ReactReading {
     Object.assign(at, { start: at.start - base, end: Math.min(at.end - base, use.length), use: true })
   }
   try {
-    const result = read(code, use, base)
+    const result = read(code, use, base, root)
     if (!result.ok || !use) return result
     const { items, elements, leftOut } = result.list
     const ends = new Map(elements.map(({ id, place }) => [id, place.end]))
@@ -117,7 +121,7 @@ export function readReactContentList(code: string, use = ""): ReactReading {
   } catch (error) {
     if (error instanceof Refused) {
       const { refused } = error
-      for (const at of [refused.place, ...(refused.code === "values" ? refused.values.map(one => one.place) : refused.code === "uses" ? refused.places : [])]) if (at) local(at)
+      for (const at of [refused.place, ...(refused.code === "values" ? refused.values.map(one => one.place) : refused.code === "uses" ? refused.places : refused.code === "part" && "others" in refused ? (refused.others ?? []).map(one => one.place) : [])]) if (at) local(at)
       return { ok: false, refused }
     }
     // TypeScript's parser calls itself for each tag in a tag, before a limit can be checked.
@@ -126,7 +130,21 @@ export function readReactContentList(code: string, use = ""): ReactReading {
   }
 }
 
-function read(code: string, use: string, base: number): ReactReading {
+function read(code: string, use: string, base: number, root?: string): ReactReading {
+  const missing: { name: string; place: Place }[] = []
+  const check = () => { const [first, ...others] = missing; if (first) throw new Refused({ code: "part", ...first, ...(others.length && { others }) }) }
+  try {
+    const result = readWith(code, use, base, missing, root)
+    check()
+    return result
+  } catch (error) {
+    // The site owner adds all missing parts at once. What else cannot be read is said after that.
+    if (error instanceof Refused && error.refused.code !== "syntax") check()
+    throw error
+  }
+}
+/** `missing`: gets the parts that this site lacks. */
+function readWith(code: string, use: string, base: number, missing: { name: string; place: Place }[], root?: string): ReactReading {
   const section = parsed(code)
   // The page stands behind the section, so that its nodes point into `text`.
   const page = parsedUse(use, code.length)
@@ -146,6 +164,8 @@ function read(code: string, use: string, base: number): ReactReading {
   let shown = new Set<ts.Node>()
   let hasForm = false
   const lost: ReactLost[] = []
+  /** The names in `data-slot` that the parts of the site in this section have. */
+  const slots = new Set<string>()
   /** What `useState` values are taken to be, instead of their first ones. */
   let assumed = new Map<Value, Plain>()
   /** Counts the values that depend on state, so that a condition knows whether it read one. */
@@ -592,8 +612,8 @@ function read(code: string, use: string, base: number): ReactReading {
     return [...found.values()]
   }
 
-  /** The tag that React draws. `icon`: the place of an icon of a package. `part`: the name of an imported part that is taken as a picture. */
-  function tagOf({ node: tag, names }: Seen<Tag>): { name: string; icon?: Span; part?: string } {
+  /** The tag that React draws. `icon`: the place of an icon of a package. `part`: the name of an imported part that is taken as a picture. `own`: a part of this site. */
+  function tagOf({ node: tag, names }: Seen<Tag>): { name: string; icon?: Span; part?: string; own?: SitePart; gone?: boolean } {
     const { tagName } = openingOf(tag)
     const written = writtenTag(tag)
     if (written === "table") throw new Refused({ code: "table", place: place(tag.getStart(file), tag.end) })
@@ -606,7 +626,15 @@ function read(code: string, use: string, base: number): ReactReading {
     if (from) {
       const given = openingOf(tag).attributes.properties.map(prop => ts.isJsxAttribute(prop) ? prop.name.getText(file) : "...")
       if (!childrenOf(tag).length && given.includes("src") && given.includes("alt") && given.every(one => pictureNames.test(one))) return { name: "img", part: written }
-      if (onSite.test(from.source)) throw new Refused({ code: "part", name: written, place: place(tag.getStart(file), tag.end) })
+      if (onSite.test(from.source) && from.name !== "*") {
+        const at = place(tag.getStart(file), tag.end), found = partOf(from.source, from.name, root) ?? (from.name === "default" ? partOf(from.source, written, root) : undefined)
+        if (found && "files" in found) throw new Refused({ code: "part", several: written, files: found.files, place: at })
+        if (found) return { name: found.part.host ?? notKept(tag, written), own: found.part }
+        // The name in the file of the part, which the paste may call otherwise.
+        const name = from.name === "default" ? written : from.name
+        if (!missing.some(one => one.name === name)) missing.push({ name, place: at })
+        return { name: "div", gone: true }
+      }
     }
     return refuse(span(tag), from ? from.source : written)
   }
@@ -792,7 +820,7 @@ function read(code: string, use: string, base: number): ReactReading {
     const { set, on, panel, caps } = found
     const look = (nodes: TreeNode[], tag?: string): Element => {
       const node = nodes[0] as Element
-      const attrs = node.attrs.flatMap(attr => attr.name === "style" ? [attr] : attr.name !== "class" ? []
+      const attrs = node.attrs.flatMap(attr => attr.name === "style" || attr.name === partMark ? [attr] : attr.name !== "class" ? []
         : [{ ...attr, value: attr.value.split(/\s+/).filter(name => !caps.includes(name)).join(" ") }])
       return { kind: "element", tag: tag ?? node.tag, attrs, children: node.children, range: node.range, implied: false }
     }
@@ -866,8 +894,9 @@ function read(code: string, use: string, base: number): ReactReading {
   }
 
   function shapeOf(tag: Seen<Tag>, depth: number): Shape {
-    const { name, part } = tagOf(tag)
+    const { name, part, own } = tagOf(tag)
     if (part) refuse(span(tag.node), part)
+    if (own) notKept(tag.node)
     moves(tag.node)
     return { tag: name, attrs: attributesOf(propsOf(tag), false, true), range: span(tag.node),
       children: childrenOf(tag.node).flatMap(child => pieces(child, tag.names, depth)).flatMap(piece => {
@@ -889,13 +918,67 @@ function read(code: string, use: string, base: number): ReactReading {
     return drawn.length ? drawn : [{ kind: "element", tag: "svg", attrs: [], children: [], range: shape.range, implied: false }]
   }
 
+  const notKept = (tag: Tag, name = writtenTag(tag)): never => { throw new Refused({ code: "part", kept: name, place: place(tag.getStart(file), tag.end) }) }
+  /** Set for the one tag in a part with `asChild` that does something itself, such as the button of a menu: that tag never becomes a link. */
+  let inTrigger = false
+  const buttons = new Set<TreeNode>()
+  /** A part of the site: the plain tag that it draws, with its name and its own props in one mark. With `asChild` it is the one tag that it holds, with the classes and the marks of both. */
+  function ownPart(tag: Seen<Tag>, part: SitePart, depth: number, triggers: boolean): TreeNode[] {
+    const props = propsOf(tag), marked: PartProp[] = [], own: Prop[] = []
+    // A part without a `data-slot` gets no style by that name: then the set holds no name, but it is not empty.
+    ;["", ...part.slots].forEach(slot => slots.add(slot))
+    const range = span(tag.node)
+    for (const one of props) {
+      const name = one.prop.name.getText(file)
+      // What a part does when it changes is code. Without it, a part with a fixed value would stand still.
+      if (/^on[A-Z]/.test(name) && !clickName.test(name)) notKept(tag.node)
+      if (isTagAttribute(name) || (name === "type" && part.host === "button")) { own.push(one); continue }
+      const { is } = attributeValue(one)
+      if (is === undefined || is === null) continue
+      if (!isPlain(is) || !/^[A-Za-z]\w*$/.test(name) || address.test(String(is))) return notKept(tag.node)
+      count(one.prop, 0, String(is).length)
+      marked.push({ name, value: is })
+    }
+    const asChild = marked.find(({ name }) => name === "asChild")?.value === true
+    const isLink = own.some(({ prop }) => prop.name.getText(file) === "href")
+    /** `drawn`: the tag at the end. A link cannot be turned off, so there `disabled` is named as not copied. */
+    const markFor = (child: boolean, drawn: string): Attribute => {
+      const off = /^(?:a|button)$/.test(drawn) && marked.find(({ name }) => name === "disabled")
+      if (off && off.value !== false) lose(tag.node, "style", "disabled")
+      return { name: partMark, value: partMarkOf(part.id, marked.filter(one => one !== off && (one.name !== "asChild" || child))), range }
+    }
+    if (!asChild) {
+      const name = isLink ? "a" : triggers && part.host === "button" ? "div" : part.host!, mark = markFor(false, name)
+      // The button or the link of the block is a link. The part has to take its address, or to stand around it.
+      if (/^(?:a|button)$/.test(name) && !(part.slot || (name === "a" && part.link))) notKept(tag.node)
+      return drawnAs(tag, name, own, depth).map(node => node.kind === "element" && node.range.start === range.start ? { ...node, attrs: [...node.attrs, mark] } : node)
+    }
+    inTrigger = triggers || part.acts
+    const inner = draw(childrenOf(tag.node), tag.names, depth + 1).filter(node => node.kind !== "text" || /\S/.test(node.value)), [only] = inner
+    if (!part.slot || inner.length !== 1 || only!.kind !== "element" || only!.tag === "svg") return notKept(tag.node)
+    // A trigger draws a button of its own, so a plain one in it is the trigger itself.
+    const held = only!.attrs.find(({ name }) => name === partMark), mark = markFor(!buttons.has(only!), only!.tag)
+    const outer = attributesOf(own), looks = [...outer, ...only!.attrs].filter(({ name }) => name === "class")
+    return [{ ...only!, attrs: [...outer.filter(({ name }) => name !== "class" && !only!.attrs.some(one => one.name === name)), ...only!.attrs.filter(one => one.name !== "class" && one !== held),
+      ...(looks.length ? [{ ...looks[0]!, value: looks.map(({ value }) => value).join(" ") }] : []), held ? { ...mark, value: joinPartMarks([mark.value, held.value]) } : mark] }]
+  }
+
   function element(tag: Seen<Tag>, depth: number): TreeNode[] {
-    const { name, icon, part } = tagOf(tag)
+    const { name, icon, part, own, gone } = tagOf(tag)
+    // Nothing is made of this paste. What a missing part holds is read for the other parts that are missing.
+    if (gone) return draw(childrenOf(tag.node), tag.names, depth + 1)
+    const triggers = inTrigger
+    inTrigger = false
+    if (own) return ownPart(tag, own, depth, triggers)
+    const drawn = drawnAs(tag, triggers && name === "button" ? "div" : name, propsOf(tag), depth, icon, part)
+    if (triggers && name === "button") drawn.forEach(node => buttons.add(node))
+    return drawn
+  }
+  function drawnAs(tag: Seen<Tag>, name: string, props: Prop[], depth: number, icon?: Span, part?: string): TreeNode[] {
     if (part) lose(tag.node, "picture-part", part)
     moves(tag.node)
     if (icon && childrenOf(tag.node).some(child => !ts.isJsxText(child) || child.text.trim())) unread(tag.node)
     const range = span(tag.node)
-    const props = propsOf(tag)
     const written = () => attributesOf(props, name === "img")
     // Whether a part is closed cannot be told from an unknown value: `attributesOf` refuses it.
     const flag = (of: string) => {
@@ -1082,6 +1165,14 @@ function read(code: string, use: string, base: number): ReactReading {
     return !branch || (!shown.has(branch) && shown.add(branch))
   })
   const svgOf = (node: TreeNode) => svgs.get(node.range)
+  // A style for a part by the name in its `data-slot`, as in *:data-[slot=card]:shadow-xs, does nothing where the part of this site has another name.
+  const aimed = (nodes: TreeNode[]): void => nodes.forEach(node => {
+    if (node.kind !== "element") return
+    for (const [, name] of node.attrs.find(({ name }) => name === "class")?.value.matchAll(/\[(?:data-)?slot=([\w-]+)\]/g) ?? [])
+      if (!slots.has(name!) && !lost.some(({ value }) => value === name)) lost.push({ key: "style", value: name, at: node.range.start, place: place(node.range.start, node.range.end) })
+    aimed(node.children)
+  })
+  if (slots.size) aimed(tree.roots)
   const result = listContents({ roots: tree.roots, leftOut: hidden, hasForm, place, svgOf, spend })
   return result.ok ? { ...result, code: writeHtml(tree.roots, svgOf), lost: lost.sort((a, b) => a.at - b.at) } : result
 }

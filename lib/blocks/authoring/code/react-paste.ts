@@ -17,11 +17,11 @@ type Unreadable = { ok: false; reason: string; reasonInfo: Reason; details: stri
  * HTML paste. A paste that came as HTML stays as it is but for `withSpaces`, without `react`. `paste` is the whole text of the field, not trimmed: a refusal
  * names its line there.
  */
-export function pastedHtml(paste: string): { ok: true; html: string; react?: FromReact } | Unreadable {
+export function pastedHtml(paste: string, root?: string): { ok: true; html: string; react?: FromReact } | Unreadable {
   if (!isReactPaste(paste)) return { ok: true, html: withSpaces(paste) }
   const { code, use } = splitUse(paste)
-  const read = readReactContentList(code, use)
-  if (!read.ok) return unreadable(code, read.refused)
+  const read = readReactContentList(code, use, root)
+  if (!read.ok) return unreadable(code, read.refused, root)
   // The reader gives a list without content only for a form. Its HTML would be empty and could not say so.
   if (!read.list.items.length) return because(pasteRefusals["code.mostlyForm"], { key: "code.mostlyForm" })
   return { ok: true, html: read.code, react: { list: read.list, lost: lossesOf(read) } }
@@ -45,11 +45,11 @@ const lossesOf = ({ list, lost }: Extract<ReactReading, { ok: true }>): Lost[] =
 ].sort((a, b) => Number(a.place.use ?? 0) - Number(b.place.use ?? 0) || a.place.start - b.place.start).map(({ loss }) => ({ ...loss, at: -1 }))
 
 /** Why the paste cannot be read, for the screen: with names and a line, and with nothing else of the paste. */
-function unreadable(section: string, refused: Extract<ReactReading, { ok: false }>["refused"]): Unreadable {
+function unreadable(section: string, refused: Extract<ReactReading, { ok: false }>["refused"], root?: string): Unreadable {
   if (refused.code === "several") return because(pasteRefusals["code.severalBlocks"], { key: "code.severalBlocks" })
   if (refused.code === "empty") return because(fromCodeCannotAdapt, { key: "code.cannotAdapt" }, ["the paste: empty"])
   // Lines without a certain use of the section give it no values: the site owner needs the same names as without these lines.
-  const alone = refused.code === "uses" ? readReactContentList(section) : undefined
+  const alone = refused.code === "uses" ? readReactContentList(section, "", root) : undefined
   const asked = alone && !alone.ok ? alone.refused : refused
   if (asked.code === "values") {
     const { name: section } = asked, names = asked.values.map(({ name }) => name).join(", "), tag = `<${section} … />`
@@ -57,6 +57,17 @@ function unreadable(section: string, refused: Extract<ReactReading, { ok: false 
       { key: "code.valuesElsewhere", values: { section, names, tag } })
   }
   const line = refused.place?.line ?? 1
+  if (asked.code === "part") {
+    if ("kept" in asked) return because(`FormulaCMS can't keep the part ${asked.kept} as it is used on line ${line}. Take it out of the section, or write the block by hand.`, { key: "code.partNotKept", values: { name: asked.kept, line } })
+    if ("several" in asked) {
+      const files = asked.files.join(", ")
+      return because(`Your site has the part ${asked.several} in several files: ${files}. Write the one you want in the import of ${asked.several}, then paste again.`, { key: "code.partInSeveral", values: { name: asked.several, files } })
+    }
+    const missing = [asked, ...(asked.others ?? [])], count = missing.length
+    const names = missing.map(({ name }) => name).join(", "), lines = missing.map(({ place }) => place.line).join(", ")
+    return because(count === 1 ? `Your site does not have the part ${names} (line ${lines}). Add it to your site, then paste again.` : `Your site does not have the parts ${names} (lines ${lines}). Add them to your site, then paste again.`,
+      { key: "code.missingParts", values: { count, names, lines } })
+  }
   return because(`FormulaCMS can't read the code on line ${line}. Paste the HTML version of this section instead.`, { key: "code.unreadLine", values: { line } })
 }
 

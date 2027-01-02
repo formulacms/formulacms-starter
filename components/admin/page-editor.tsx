@@ -53,6 +53,7 @@ import {
   type ReactMutation,
 } from "convex/react"
 import { useResilientQuery } from "./use-resilient-query"
+import { useBlockStates, usePackageSentence } from "./blocks/block-states"
 import { PartErrorBoundary, PartLoadError } from "./part-load-error"
 import { PendingTags, usePendingTags } from "./pending-tags"
 import type { FunctionArgs } from "convex/server"
@@ -93,6 +94,7 @@ import {
   type UnpublishRequest,
 } from "@/lib/admin/page-lifecycle-dialogs"
 import { LocaleTabs } from "./locale-tabs"
+import { usePublishedInHiddenLanguage } from "./hidden-language-message"
 import {
   languageChangeEditorNotice,
   sourcePublicationWarning,
@@ -218,6 +220,7 @@ import {
   publishBlockerMessage,
   isEntryFieldItem,
   withCurrentBlockGaps,
+  withMissingPackages,
   withCurrentEntryFields,
   withCurrentHeading,
   withCurrentH1Warnings,
@@ -734,11 +737,14 @@ function PageEditorSession({
   const tReadiness = useTranslations("editor.readiness")
   const tPrePublish = useTranslations("editor.prePublish")
   const resolveChecklistTarget = useChecklistTarget()
+  const { packages: scriptPackages } = useBlockStates()
+  const packageSentence = usePackageSentence()
 
   // These reads never throw during render. A failure shows one local
   // error in the notice area; the data stays as while loading.
   const siteConfigQuery = useResilientQuery(api.cms.settings.getSiteConfig, {})
   const siteConfig = siteConfigQuery.data
+  const publishedInHiddenLanguage = usePublishedInHiddenLanguage(siteConfig)
   // F09 row 39: set only during a content-language replacement.
   const sourcePublicationNoticeQuery = useResilientQuery(
     api.cms.language.getSourcePublicationNotice,
@@ -1480,7 +1486,12 @@ function PageEditorSession({
     const headingChecklist = withCurrentHeading(
       withCurrentBlockGaps(
         withCurrentH1Warnings(
-          prePublishChecklist,
+          withMissingPackages(prePublishChecklist, {
+            blocks,
+            locale: currentLocale,
+            packages: scriptPackages,
+            words: packageSentence,
+          }),
           {
             blocks,
             locale: currentLocale,
@@ -2412,6 +2423,7 @@ function PageEditorSession({
       return refused
     },
     publishPage: editorPublishPage,
+    publishedMessage: () => publishedInHiddenLanguage(page._id, currentLocale),
     discardDraft: editorDiscardDraft,
     updatePage: editorUpdatePage,
     refreshEditorLock,
@@ -5240,11 +5252,13 @@ function PageEditorSession({
               It sticks below this scroller's top padding (1rem, md 1.5rem), so
               scrolling stops at padding + bar height + 0.5rem for the outline. */}
           {/* `relative` holds the hidden (sr-only) labels of the open form; without
-              it they make the document higher than the window. */}
+              it they make the document higher than the window. The place of the
+              scroll bar stays free: the preview takes its height from its width,
+              so a bar that comes and goes would change both without end. */}
           <div
             data-preview-scroller=""
             data-help-clearance
-            className="relative flex-1 overflow-y-auto p-4 max-md:px-0 md:p-6 motion-safe:scroll-smooth scroll-pt-[calc(var(--preview-bar-height,0px)+1.5rem)] md:scroll-pt-[calc(var(--preview-bar-height,0px)+2rem)]"
+            className="relative flex-1 overflow-y-auto [scrollbar-gutter:stable] p-4 max-md:px-0 md:p-6 motion-safe:scroll-smooth scroll-pt-[calc(var(--preview-bar-height,0px)+1.5rem)] md:scroll-pt-[calc(var(--preview-bar-height,0px)+2rem)]"
           >
             <fieldset
               disabled={workflow.editingLocked || transferPending}

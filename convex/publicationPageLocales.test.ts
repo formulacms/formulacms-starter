@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ConvexError, type Value } from "convex/values"
+import { openEveryLanguage } from "@/test-utils/public-languages"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
@@ -352,6 +353,7 @@ describe("safe recovery", () => {
       }
       expect((await row(owner, pageId)).status).toBe("draft")
       expect((await row(owner, pageId)).lifecycleState).toBe("active")
+      await t.run(openEveryLanguage)
       for (const current of after) {
         await owner.mutation(api.cms.publication.publishLocale, {
           pageId, locale: current.locale,

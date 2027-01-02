@@ -339,6 +339,17 @@ test.each(
       expectedLifecycleGeneration: 1,
       expectedReleaseGeneration: 0,
     })
+    // Visitors can open English once its home page is published.
+    const { homePageId } = await owner.query(api.cms.settings.getSiteConfig, {})
+    await owner.mutation(api.cms.publication.publishLocale, {
+      pageId: homePageId!,
+      locale: "en",
+      expectedDraftGeneration: 1,
+      expectedSharedDraftGeneration: 1,
+      expectedPublicGeneration: 0,
+      expectedLifecycleGeneration: 1,
+      expectedReleaseGeneration: 0,
+    })
     // Only fixture storage is written; the public query and policy are read-only.
     await t.run((ctx) =>
       ctx.db.insert("menus", {

@@ -209,6 +209,7 @@ export async function applyClassOperationFileBatch(
     samples,
     screenSizes,
     background,
+    instead,
   }: {
     root: string
     type: string
@@ -216,6 +217,8 @@ export async function applyClassOperationFileBatch(
     screenSizes?: SpacingScreenSizes | (() => Promise<SpacingScreenSizes>)
     samples?: SampleValueBatch
     background?: BackgroundBatch
+    /** The checkpoint of a Save. These operations take the place of that Save: they start from the file before it. */
+    instead?: string
   },
   dependencies: { rename?: Rename } = {}
 ): Promise<ApplyClassOperationFileResult> {
@@ -233,12 +236,24 @@ export async function applyClassOperationFileBatch(
           return { ok: false, code: "invalid-operation", error: String(error) }
         }
         const absolute = join(root, file)
-        let source: string
+        let onDisk: string
         try {
-          source = await readFile(absolute, "utf8")
+          onDisk = await readFile(absolute, "utf8")
         } catch (error) {
           return { ok: false, code: "read-failed", error: String(error) }
         }
+        let first: Checkpoint | undefined
+        if (instead) {
+          const read = await readCheckpoint(root, type, file, instead)
+          if (!read.ok) return read
+          first = read.record
+          // A picture comes with a Save of its own and goes with the Undo of that Save: both look at its field and its pages.
+          if (!background !== !first.background)
+            return { ok: false, code: "invalid-operation", error: "A Save takes the place of another one only with the same background picture." }
+          if (hashTweakSource(onDisk) !== first.afterHash)
+            return { ok: false, code: "hash-mismatch", error: "The renderer changed after this Save." }
+        }
+        const source = first?.beforeSource ?? onDisk
         if (
           operations.some(
             (operation) => !operation.target.startsWith(`${file}:`)
@@ -289,17 +304,19 @@ export async function applyClassOperationFileBatch(
         let files: Awaited<ReturnType<typeof readBackgroundFiles>> | undefined
         if (background) {
           files = await readBackgroundFiles(root, type)
+          if (first?.definition) files = { ...files, definition: first.definition.beforeSource }
           index = enumerateTweakLocations(source, file).findIndex(({ loc }) => loc === background.target)
           const descriptor = definitionSource ?? files.definition
           definitionSource = defineBackground(descriptor)
           if (hashTweakSource(source) !== background.sourceHash ||
               backgroundPlaces(source, file, files)[index] !== "can" || definitionSource === undefined)
             return { ok: false, code: "hash-mismatch", error: "This part cannot take a background picture." }
-          definition = {
+          if (first) definitionSource = undefined
+          else definition = {
             file: sampleDefinitionFile(type, root),
             beforeSource: files.definition,
             beforeHash: hashTweakSource(files.definition),
-            afterHash: hashTweakSource(definitionSource),
+            afterHash: hashTweakSource(definitionSource!),
           }
         }
         const screens = typeof screenSizes === "function" ? await screenSizes() : screenSizes
@@ -320,7 +337,7 @@ export async function applyClassOperationFileBatch(
           candidate.source = drawn
         }
         if (
-          candidate.source === source &&
+          candidate.source === onDisk &&
           (!definition || definition.afterHash === definition.beforeHash)
         ) {
           return {
@@ -339,6 +356,7 @@ export async function applyClassOperationFileBatch(
         )
         const beforeHash = hashTweakSource(source)
         const afterHash = hashTweakSource(candidate.source)
+        // The receipt that takes the place of another one goes back to the same start.
         const record: Checkpoint = {
           version: 1,
           id,
@@ -348,9 +366,10 @@ export async function applyClassOperationFileBatch(
           beforeHash,
           afterHash,
           createdAt: Date.now(),
-          pictures: await readPictures(root, type),
-          ...(definition ? { definition } : {}),
-          ...(background ? { background: true } : {}),
+          pictures: first ? first.pictures : await readPictures(root, type),
+          ...(first ? { capturedPictures: await readPictures(root, type) } : {}),
+          ...(definition ?? first?.definition ? { definition: definition ?? first?.definition } : {}),
+          ...((first ? first.background : background) ? { background: true } : {}),
         }
 
         try {
@@ -360,7 +379,7 @@ export async function applyClassOperationFileBatch(
           await writeSyncedFile(root, temporary, candidate.source, mode)
 
           const current = await readFile(absolute, "utf8")
-          if (hashTweakSource(current) !== beforeHash) {
+          if (hashTweakSource(current) !== hashTweakSource(onDisk)) {
             await Promise.all([
               removeIfPresent(root, temporary),
               removeIfPresent(root, checkpoint),
@@ -386,6 +405,8 @@ export async function applyClassOperationFileBatch(
           await (dependencies.rename ?? renameFile)(temporary, absolute)
           if (definition && definitionSource !== undefined)
             writeBlockFileAtomically(root, definition.file, definitionSource)
+          // The file is written: a receipt that stays behind restores nothing, its hash is gone.
+          if (first) await removeIfPresent(root, checkpointPath(root, type, first.id)).catch(() => {})
         } catch (error) {
           await Promise.all([
             removeIfPresent(root, temporary),
@@ -437,6 +458,41 @@ function isCheckpoint(value: unknown): value is Checkpoint {
   )
 }
 
+async function readCheckpoint(root: string, type: string, file: string, checkpointId: string): Promise<{ ok: true; record: Checkpoint } | FileOperationFailure> {
+  let path: string
+  try {
+    path = checkpointPath(root, type, checkpointId)
+  } catch (error) {
+    return { ok: false, code: "invalid-checkpoint", error: String(error) }
+  }
+  let record: Checkpoint
+  try {
+    const parsed: unknown = JSON.parse(await readFile(/* turbopackIgnore: true */ path, "utf8"))
+    if (!isCheckpoint(parsed))
+      throw new Error("Malformed visual tweak checkpoint.")
+    record = parsed
+  } catch (error) {
+    return { ok: false, code: "checkpoint-missing", error: String(error) }
+  }
+  if (
+    record.id !== checkpointId ||
+    record.type !== type ||
+    record.file !== file ||
+    (record.definition &&
+      (record.definition.file !== sampleDefinitionFile(type, root) ||
+        hashTweakSource(record.definition.beforeSource) !==
+          record.definition.beforeHash)) ||
+    hashTweakSource(record.beforeSource) !== record.beforeHash
+  ) {
+    return {
+      ok: false,
+      code: "invalid-checkpoint",
+      error: "The visual tweak checkpoint does not match this renderer.",
+    }
+  }
+  return { ok: true, record }
+}
+
 /** Whether the Save of this receipt added the background picture. An unreadable receipt says no: Undo then refuses it. */
 export async function addedBackground(root: string, type: string, checkpointId: string): Promise<boolean> {
   try {
@@ -471,31 +527,9 @@ export async function undoClassOperationCheckpoint(
           return { ok: false, code: "invalid-checkpoint", error: String(error) }
         }
         const absolute = join(root, file)
-        let record: Checkpoint
-        try {
-          const parsed: unknown = JSON.parse(await readFile(/* turbopackIgnore: true */ checkpoint, "utf8"))
-          if (!isCheckpoint(parsed))
-            throw new Error("Malformed visual tweak checkpoint.")
-          record = parsed
-        } catch (error) {
-          return { ok: false, code: "checkpoint-missing", error: String(error) }
-        }
-        if (
-          record.id !== checkpointId ||
-          record.type !== type ||
-          record.file !== file ||
-          (record.definition &&
-            (record.definition.file !== sampleDefinitionFile(type, root) ||
-              hashTweakSource(record.definition.beforeSource) !==
-                record.definition.beforeHash)) ||
-          hashTweakSource(record.beforeSource) !== record.beforeHash
-        ) {
-          return {
-            ok: false,
-            code: "invalid-checkpoint",
-            error: "The visual tweak checkpoint does not match this renderer.",
-          }
-        }
+        const read = await readCheckpoint(root, type, file, checkpointId)
+        if (!read.ok) return read
+        const { record } = read
         let current: string
         try {
           current = await readFile(absolute, "utf8")

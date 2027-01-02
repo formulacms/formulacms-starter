@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import { useTranslations } from "next-intl"
 import { Loader2, TriangleAlert } from "lucide-react"
+import { AmberNotice } from "@/components/admin/amber-notice"
 import { useResilientQuery } from "@/components/admin/use-resilient-query"
 import { Button } from "@/components/ui/button"
 import { api } from "@/convex/_generated/api"
+import { isPackageName } from "@/lib/blocks/authoring/package-name"
 import type { BlockStates } from "@/lib/blocks/authoring/readiness"
 import { readBlockMetadata } from "@/lib/blocks/builder"
 
@@ -14,6 +16,7 @@ const CHANNEL = "formulacms-block-states"
 const PRESSED = "formulacms-new-block"
 const AGAIN_MS = 3000
 const NONE: BlockStates["states"] = {}
+const NO_PACKAGES: NonNullable<BlockStates["packages"]> = {}
 
 /** Tells every open screen of this browser that a block may have a new state. */
 export function tellBlockStates() {
@@ -23,7 +26,8 @@ export function tellBlockStates() {
 }
 
 /** The state of the blocks, from the server. It asks again when Convex has other blocks, when a screen
- * tells of a change, and every few seconds while a block waits or Convex is away. Only in development: a live
+ * tells of a change, every few seconds while a block waits or Convex is away, and, while a package is missing,
+ * when the site owner comes back from the terminal. Only in development: a live
  * site gets its blocks with its code. `asked`: the first answer is there, also when it is "not known" (null). */
 export function useBlockStates(initial?: BlockStates | null) {
   const local = process.env.NODE_ENV === "development"
@@ -53,14 +57,28 @@ export function useBlockStates(initial?: BlockStates | null) {
         timer = setTimeout(() => void ask(true), AGAIN_MS)
     }
     channel.onmessage = () => void ask()
+    const back = () => { if (known.current?.packages) void ask(true) }
+    window.addEventListener("focus", back)
     void ask()
     return () => {
       last = -1
       clearTimeout(timer)
+      window.removeEventListener("focus", back)
       channel.close()
     }
   }, [local, live])
-  return { value, states: value?.states ?? NONE, asked: !local || value !== undefined }
+  return { value, states: value?.states ?? NONE, packages: value?.packages ?? NO_PACKAGES, asked: !local || value !== undefined }
+}
+
+/** What the script of a block needs, with the command when each name can stand in one. The same words in the Block creator, on the page of the block and in Page readiness. */
+export function usePackageSentence() {
+  const t = useTranslations("blocks.ready")
+  return (names: readonly string[]) => `${t(names.every(isPackageName) ? "packages" : "packagesWithoutCommand", { count: names.length, names: names.map((name) => t("package", { name })).join(", "), all: names.join(" ") })} ${t("packageStart")}`
+}
+
+export function BlockPackagesNote({ names }: { names: readonly string[] }) {
+  const sentence = usePackageSentence()
+  return <AmberNotice testId="script-packages">{sentence(names)}</AmberNotice>
 }
 
 /** The sentence for blocks that are not ready, with "Try again" after three tries. */

@@ -2,8 +2,11 @@ import { blockProfileAny, blockProfile, formulacmsBlockTypes, isBlockTypeInstall
 import { spawnSync } from "node:child_process"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { describe, expect, test } from "vitest"
+import { describe, expect, test, vi } from "vitest"
 import { INSTALLED_BLOCK_TYPES } from "@/convex/lib/blocks"
+
+// Slowest in 53 full checks on a busy server (2027-01-02): one command 14 s, a test with two commands 20 s. The limits are three times that.
+vi.setConfig({ testTimeout: 60_000 })
 
 const ourTypes = INSTALLED_BLOCK_TYPES.filter((type) => formulacmsBlockTypes.includes(type))
 const hero = blockProfile(["hero"])
@@ -50,7 +53,7 @@ function runCli(type: string, mutation?: string, bothLocales = false) {
     ],
     {
       encoding: "utf8",
-      timeout: 20_000,
+      timeout: 45_000,
       maxBuffer: 4 * 1024 * 1024,
       env: { ...process.env, BLOCK_FIDELITY: "off" },
     }

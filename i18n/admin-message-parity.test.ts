@@ -39,8 +39,9 @@ function leaves(value: unknown, prefix = ""): Map<string, string> {
   return result
 }
 
+// The words of a plural form, "one {package}", are translated text, no placeholder.
 function placeholders(text: string): string[] {
-  return [...text.matchAll(/\{(\w+)/g)].map((match) => match[1]!).toSorted()
+  return [...text.matchAll(/(?<!(?:\b(?:one|other)|=\d+) )\{(\w+)/g)].map((match) => match[1]!).toSorted()
 }
 
 describe("shipped admin messages", () => {

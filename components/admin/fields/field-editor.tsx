@@ -7,7 +7,7 @@ import dynamic from "next/dynamic"
 import { useQuery } from "convex/react"
 import { useResilientQuery } from "@/components/admin/use-resilient-query"
 import { api } from "@/convex/_generated/api"
-import { isConsentSentence, isUploadedIconValue } from "@/convex/lib/blocks/primitives"
+import { isConsentSentence, isRemovedValue, isUploadedIconValue, REMOVED_ICON } from "@/convex/lib/blocks/primitives"
 import { createContext, use, useId, useLayoutEffect, useRef, useState, type ComponentProps } from "react"
 import { useLocale, useTranslations } from "next-intl"
 import { toast } from "@/lib/toast"
@@ -903,8 +903,9 @@ export function IconWidget({
   const thumbnail = displayImage?.storageId && legacyUrls?.[displayImage.storageId]
     ? { ...displayImage, url: legacyUrls[displayImage.storageId]! } : displayImage
   const hasIcon = Boolean(picked || hasUpload || hasLegacy)
-  // The empty value of an optional field is omitted, of a required one "".
-  const emptyValue = optional ? undefined : ""
+  // The empty value of an optional field is omitted. A required one stores that
+  // the owner removed it: visitors see no grey place then.
+  const emptyValue = optional ? undefined : REMOVED_ICON
   return (
     <Field label={label} fieldPath={fieldPath} required={required}>
       <div className="flex min-h-12 flex-wrap items-center gap-3 rounded-md border border-input p-2">
@@ -952,6 +953,7 @@ export function IconWidget({
           </Button>
         )}
       </div>
+      {def && isRemovedValue(def, value) && <p className="text-xs text-muted-foreground">{t("removed")}</p>}
       {((hasUpload && !uploaded?.textColour) || hasLegacy) && <p className="text-xs text-muted-foreground">{t("ownColours")}</p>}
       <SystemIconPickerDialog
         open={open}
@@ -1074,10 +1076,9 @@ function ImageWidget({
         label={label}
         required={required}
         value={value as ImageField | undefined}
-        // Remove on a required image puts back its definition default, the
-        // grey box: the image's place is part of the block's design, and
-        // Publish only warns about it (Q5). An optional image clears.
-        onChange={(img) => onChange(img ?? (optional ? undefined : structuredClone(def.default ?? {})))}
+        // Remove on a required image stores that the owner removed it
+        // (`isRemovedValue`): visitors see nothing. An optional image clears.
+        onChange={(img) => onChange(img ?? (optional ? undefined : { url: "" }))}
       />
     </div>
   )

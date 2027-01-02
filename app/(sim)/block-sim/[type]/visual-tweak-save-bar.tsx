@@ -1,8 +1,9 @@
 "use client"
 
 import { useRef } from "react"
-import { useLocale } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { Loader2, Redo2, Undo2 } from "lucide-react"
+import { AmberNotice } from "@/components/admin/amber-notice"
 import { Button } from "@/components/ui/button"
 import {
   AlertDialog,
@@ -14,7 +15,10 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
+import { humanize } from "@/lib/humanize"
+import type { TargetInfo } from "./block-preview"
 import { DuplicateBlockDialog, type DuplicateCapability } from "./duplicate-block-dialog"
+import type { SavedChange } from "./visible-change"
 import { useVisualTweak } from "./visual-tweak-store"
 
 export function VisualTweakSaveBar({ duplicate }: { duplicate?: DuplicateCapability } = {}) {
@@ -75,20 +79,42 @@ export function VisualTweakSaveBar({ duplicate }: { duplicate?: DuplicateCapabil
 
 export function SavedAppearanceUndo() {
   const fr = useLocale() === "fr"
-  const { savedCheckpoint, saving, undoSaved } = useVisualTweak()
+  const { savedCheckpoint, saving, editCount, undoSaved } = useVisualTweak()
   if (!savedCheckpoint) return null
-  return <Button variant="outline" size="sm" className="h-auto w-full whitespace-normal text-left" disabled={saving} onClick={undoSaved}>{fr ? "Annuler les modifications d’apparence enregistrées" : "Undo saved appearance changes"}</Button>
+  // The file from before the Save has no place for a newer draft: save or discard that first.
+  return <Button variant="outline" size="sm" className="h-auto w-full whitespace-normal text-left" disabled={saving || editCount > 0} onClick={undoSaved}>{fr ? "Annuler les modifications d’apparence enregistrées" : "Undo saved appearance changes"}</Button>
+}
+
+/** A saved change that the fresh picture does not show. It names its part only when another one is selected. */
+function UnseenChange({ unseen, selected }: { unseen: SavedChange; selected?: TargetInfo | null }) {
+  const t = useTranslations("blocks.parts")
+  const { undoUnseen, targets, saving, editCount } = useVisualTweak()
+  const target = targets.find((target) => (target.sourcePath ?? target.loc) === unseen.stablePath)
+  const isSelected = !target || target.loc === selected?.loc || target.loc === selected?.textPart?.loc
+  return (
+    <div className="px-3 pb-2">
+      <AmberNotice testId="unseen-change">
+        {target?.component === "part" && !isSelected && `${humanize(target.tag.replaceAll(".", " "))}: `}{t("unseen")}{" "}
+        <Button type="button" variant="link" size="sm" className="h-auto p-0 text-inherit underline" disabled={saving || editCount > 0} onClick={undoUnseen}>{t("undo")}</Button>
+      </AmberNotice>
+    </div>
+  )
 }
 
 /** One announcement for the status and all failed changes; never in the bar. */
-export function VisualTweakStatus() {
+export function VisualTweakStatus({ selected }: { selected?: TargetInfo | null }) {
+  const { unseen, mode } = useVisualTweak()
+  return <><Status />{unseen && mode !== "preview" && <UnseenChange unseen={unseen} selected={selected} />}</>
+}
+function Status() {
   const { status, failures, mode } = useVisualTweak()
   if (mode === "preview" || (!status && !failures.length)) return null
   const reasons = [...new Set(failures.map((failure) => failure.reason))].filter((reason) => reason !== status?.message)
   const error = status?.kind === "error" || reasons.length > 0
+  const shown = error || status?.shown
   return (
-    <div role="status" aria-atomic="true" className={error ? "flex min-w-0 flex-col gap-1 px-3 pb-2" : "sr-only"}>
-      {status && <p className={status.kind === "error" ? "text-xs text-destructive [overflow-wrap:anywhere]" : "sr-only"}>{status.message}</p>}
+    <div role="status" aria-atomic="true" className={shown ? "flex min-w-0 flex-col gap-1 px-3 pb-2" : "sr-only"}>
+      {status && <p className={status.kind === "error" ? "text-xs text-destructive [overflow-wrap:anywhere]" : status.shown ? "text-xs text-muted-foreground" : "sr-only"}>{status.message}</p>}
       {reasons.map((reason) => <p key={reason} className="text-xs text-destructive [overflow-wrap:anywhere]">{reason}</p>)}
     </div>
   )

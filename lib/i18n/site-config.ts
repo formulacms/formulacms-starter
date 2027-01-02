@@ -1,11 +1,11 @@
-import { fetchQuery } from "convex/nextjs"
-import { api } from "@/convex/_generated/api"
+import { readPublicConfig } from "@/lib/cms/public-config"
 import { FALLBACK_LOCALE } from "./config"
 
 export interface SiteConfig {
   onboardingCompletedAt: number | null
   defaultLocale: string
   enabledLocales: string[]
+  publicLocales: string[]
   languageVersion: number
   timezone: string | null
 }
@@ -20,6 +20,7 @@ const FALLBACK: SiteConfig = {
   onboardingCompletedAt: null,
   defaultLocale: FALLBACK_LOCALE,
   enabledLocales: [FALLBACK_LOCALE],
+  publicLocales: [FALLBACK_LOCALE],
   languageVersion: 0,
   timezone: null,
 }
@@ -87,9 +88,7 @@ async function readSiteConfig(): Promise<SiteConfig> {
   // send the operator who just clicked Finish straight back to /setup.
   for (let attempt = 0; ; attempt += 1) {
     try {
-      return await withConfigTimeout(
-        fetchQuery(api.cms.settings.getSiteConfig, {})
-      )
+      return await withConfigTimeout(readPublicConfig())
     } catch (error) {
       if (attempt >= 1) throw error
     }

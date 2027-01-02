@@ -18,12 +18,14 @@ const STALE = {
   onboardingCompletedAt: 1,
   defaultLocale: "en",
   enabledLocales: ["en"],
+  publicLocales: ["en"],
   languageVersion: 1,
 }
 const FRESH = {
   ...STALE,
   defaultLocale: "fr",
   enabledLocales: ["fr"],
+  publicLocales: ["fr"],
   languageVersion: 2,
 }
 

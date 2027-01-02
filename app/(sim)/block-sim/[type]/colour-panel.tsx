@@ -6,11 +6,13 @@ import { Check, ChevronDown, Image as ImageIcon } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { BLOCK_LAYER_READY_EVENT, type TargetInfo } from "./block-preview"
-import { blockRows, borderSides, colourValue, drawnColour, isSide, partRows, pickColour, screenColours, takesColour, takesOwn } from "./colour-rows"
+import { blockRows, borderSides, colourValue, drawnColour, isSide, partRows, pickColour, isDark, screenColours, takesColour, takesOwn, written } from "./colour-rows"
 import { PICTURE_STRENGTHS } from "@/lib/blocks/visual-tweak/map-target"
-import { hasPastedStates } from "./pasted-states"
+import { elementsOf } from "./part-element"
+import { hasPastedStates, isPasted } from "./pasted-states"
 import { changeStrength, draftedPicture, pickPicture, savedStrength } from "./picture-rows"
 import { SimInspectorSection } from "./sim-inspector-section"
+import { pickTheme, themeOf } from "./theme-rows"
 import { canvasFrame } from "./use-block-tweak"
 import { useVisualTweak } from "./visual-tweak-store"
 
@@ -37,18 +39,6 @@ function onCanvasChange(changed: () => void) {
   }
 }
 
-/** One way of writing for one colour: `lab()`, `oklch()` and `#0a0a0a` can be the same. Nothing for a text that is no colour. */
-function written(colour: string) {
-  const { style } = new Option()
-  style.color = colour
-  const pixel = style.color && typeof OffscreenCanvas !== "undefined" && new OffscreenCanvas(1, 1).getContext("2d")
-  if (!pixel) return style.color
-  pixel.fillStyle = colour
-  pixel.fillRect(0, 0, 1, 1)
-  const [red, green, blue, share] = pixel.getImageData(0, 0, 1, 1).data
-  return `#${[red, green, blue, ...(share < 255 ? [share] : [])].map((part) => part.toString(16).padStart(2, "0")).join("")}`
-}
-
 const FIELD = "[data-tweak-path],[data-sim-field]"
 const fieldPath = (field: Element | null) => field?.getAttribute("data-tweak-path") ?? field?.getAttribute("data-sim-field") ?? null
 const plain = (path: string | null) => path?.replace(/\[(\d+)\]/g, ".$1")
@@ -56,30 +46,36 @@ const plain = (path: string | null) => path?.replace(/\[(\d+)\]/g, ".$1")
 /** The rows, and the values of the site's colours and of the rows, as they are now on the selected element. */
 function readCanvas(target: TargetInfo | undefined, store: ReturnType<typeof useVisualTweak>, version: number) {
   void version // Read again after each change of the canvas.
-  const marked = [...(canvasFrame(target?.loc)?.contentDocument?.querySelectorAll("[data-tweak-loc]") ?? [])]
+  const canvas = canvasFrame(target?.loc)?.contentDocument
+  const all = new Map<string, HTMLElement[]>()
+  const at = ({ loc }: { loc: string }) => {
+    const source = canvas && store.targets.find((target) => target.loc === loc)
+    if (source && !all.has(loc)) all.set(loc, elementsOf(canvas, source))
+    return all.get(loc) ?? []
+  }
   const find = (loc: string, path = "") => {
-    const same = marked.filter((element) => element.getAttribute("data-tweak-loc") === loc)
+    const same = at({ loc })
     // A row of a list has its number in the path, or the path of its own field.
     return (path.startsWith(`${target?.loc}#`) ? same[Number(path.split("#")[1])] : same.find((element) =>
       [element.closest(FIELD), ...element.querySelectorAll(FIELD)].some((field) => plain(fieldPath(field)) === plain(path)))) ?? same[0]
   }
-  const dark = !!marked[0]?.closest(".dark")
   const part = target && find(target.textPart?.loc ?? target.loc, target.path)
   // Light and dark can differ after the canvas measured: a side without a colour shows nothing.
   const wide = borderSides(target?.metrics?.border)
   const sides = wide.filter((side) => drawnColour(part, side))
   const locked = !!target?.metrics?.border?.locked || !!target?.metrics?.border?.divided
-  const rows = !target ? blockRows(store.targets, store.colourEdits, dark, (target) => find(target.loc))
-    : part ? partRows(part, store.targets, store.colourEdits, dark, target.loc, target.metrics?.border && { sides, locked }, target.rich) : []
+  const rows = !target ? blockRows(store.targets, store.colourEdits, ({ loc }) => isDark(find(loc)), ({ loc }) => find(loc))
+    : part ? partRows(part, store.targets, store.colourEdits, isDark(part), target.loc, target.metrics?.border && { sides, locked }, target.rich) : []
   const valueOn = (element: Element | undefined, value: string) => {
     const style = element && getComputedStyle(element)
     return value.replace(/var\((--[\w-]+)\)/g, (_, name: string) => style?.getPropertyValue(name).trim() ?? "")
   }
-  const at = ({ loc }: { loc: string }) => marked.filter((element) => element.getAttribute("data-tweak-loc") === loc)
-  const site = store.siteColours.map(({ value }) => valueOn(part ?? marked[0], value))
+  const site = store.siteColours.map(({ value }) => valueOn(part ?? canvas?.querySelector("[data-tweak-loc]") ?? undefined, value))
   const isSite = (name: string, value: string) => written(value) === written(site[store.siteColours.findIndex((colour) => colour.name === name)] ?? "")
   return {
     site, at,
+    // A pasted section with its own CSS follows the page: a theme could not change it.
+    isOwnCss: isPasted(part),
     unseen: wide.length > 0 && !sides.length,
     /** A variable of the block can have a value on some of its parts only: a part that is not drawn counts as one without. */
     holds: ({ value }: { value: string }, targets: { loc: string }[]) => !value.includes("var(") || targets.every((target) => at(target).length > 0 && at(target).every((element) => written(valueOn(element, value)))),
@@ -140,12 +136,15 @@ export function ColourPanel({ target, width }: { target?: TargetInfo; width?: Re
   const t = useTranslations("blocks.colours")
   const format = useFormatter()
   const store = useVisualTweak()
-  const { rows, site: shown, at, unseen, holds } = readCanvas(target, store, useSyncExternalStore(onCanvasChange, () => changes, () => 0))
-  if (!rows.length) return null
+  const { rows, site: shown, at, unseen, holds, isOwnCss } = readCanvas(target, store, useSyncExternalStore(onCanvasChange, () => changes, () => 0))
+  // The part as the source has it: the canvas can have measured it before a Save.
+  const source = target && store.targets.find(({ loc }) => loc === target.loc)
+  const theme = source && !isOwnCss ? themeOf(source, store.colourEdits) : undefined
+  if (!rows.length && theme === undefined) return null
   /** "Text, Background": each word once, also of "Background, hover". */
   const words = ({ places }: (typeof rows)[number]) => [...new Set(places.flatMap(({ use }) => t(isSide(use) ? "border-color" : use === "rich:color" ? "color" : use).split(", ")))].join(", ")
   const colours = store.siteColours.map((colour, at) => ({ ...colour, shown: shown[at] })).filter(({ second }) => !second)
-  const offered = (row: (typeof rows)[number], own: boolean) => own && !takesOwn(row, store.colourEdits, at) ? []
+  const offered = (row: (typeof rows)[number], own: boolean) => own && (row.ring || !takesOwn(row, store.colourEdits, at)) ? []
     : colours.filter((colour) => !!colour.own === own && (!own || holds(colour, row.places.map(({ target }) => target))) && row.places.every(({ use }) => takesColour(use, colour.name)))
   const item = (row: (typeof rows)[number], name: string | null, own?: boolean, colour?: string, disabled = false) => (
     <DropdownMenuItem key={name} disabled={disabled} onSelect={() => store.setRows("desktop", pickColour(row, name, store.colourEdits, own, at))}>
@@ -153,8 +152,7 @@ export function ColourPanel({ target, width }: { target?: TargetInfo; width?: Re
       <span className="min-w-0 break-words">{name ? label(name) : t("none")}</span>
     </DropdownMenuItem>
   )
-  // The part as the source has it: the canvas can have measured it before a Save.
-  const holder = target && store.targets.find(({ loc, background }) => loc === target.loc && (background === "can" || background === "holder"))
+  const holder = source?.background === "can" || source?.background === "holder" ? source : undefined
   const drafted = holder && draftedPicture(holder.loc, store.colourEdits)
   const isSaved = holder?.background === "holder"
   const saved = isSaved ? savedStrength(store.targets, store.colourEdits) : undefined
@@ -166,6 +164,11 @@ export function ColourPanel({ target, width }: { target?: TargetInfo; width?: Re
   return (
     <SimInspectorSection name={target ? "colours" : "block-colours"} label={t(target ? "part" : "block")} defaultOpen={!!target} className="border-t pt-2">
       <div className="flex flex-col gap-2">
+        {theme !== undefined && <Choice label={t("theme")} name={t(`theme-${theme ?? "page"}`)} values={null} disabled={isBusy}>
+          <DropdownMenuRadioGroup value={theme ?? "page"} onValueChange={(next) => store.setRows("desktop", pickTheme(source!, next === "dark" || next === "light" ? next : null, store.colourEdits))}>
+            {(["page", "light", "dark"] as const).map((one) => <DropdownMenuRadioItem key={one} value={one}>{t(`theme-${one}`)}</DropdownMenuRadioItem>)}
+          </DropdownMenuRadioGroup>
+        </Choice>}
         {rows.map((row, index) => {
           const [own, site] = row.locked ? [[], []] : [offered(row, true), offered(row, false)]
           const { use } = row.places[0]

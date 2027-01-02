@@ -6,6 +6,8 @@ import { fixtureCardsType } from "../test-utils/fixture-blocks"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
+import type { NavItem } from "./lib/menu"
+import { buildPMDocForContract } from "./lib/richtext/build"
 import schema from "./schema"
 
 vi.mock("@/convex/lib/blocks", async (importOriginal) =>
@@ -173,18 +175,21 @@ describe("empty published Home", () => {
     expect(await rows(t, homeId, "en")).toEqual(published)
   })
 
-  test.each(["addLanguage", "addSiteLanguage"] as const)("%s publishes only the newly added French Home", async (command) => {
+  test.each(["addLanguage", "addSiteLanguage"] as const)("%s gives French its Home as a draft", async (command) => {
     const { t, owner, homeId } = await installed()
     await enable(owner)
     if (command === "addLanguage") await adopt(owner)
     const english = await rows(t, homeId, "en")
     await add(owner, command)
     expect(await rows(t, homeId, "en")).toEqual(english)
-    expect((await rows(t, homeId, "fr")).state).toMatchObject({ hasCurrentSnapshot: true, publicGeneration: 1 })
-    expect(await publicHome(t, "fr")).toMatchObject({ _id: homeId, content: { fr: { title: "Atelier Lune", blocks: [] } } })
+    const french = await rows(t, homeId, "fr")
+    expect(french.state).toMatchObject({ hasCurrentSnapshot: false, publicGeneration: 0 })
+    expect(french.draft?.content).toMatchObject({ title: "Atelier Lune", blocks: [] })
+    expect(french.snapshots).toEqual([])
+    expect(await publicHome(t, "fr")).toBeNull()
   })
 
-  test.each(["addLanguage", "addSiteLanguage"] as const)("%s rolls back when a retained Home address blocks publication", async (command) => {
+  test.each(["addLanguage", "addSiteLanguage"] as const)("%s rolls back when a retained address takes the place of Home", async (command) => {
     const { t, owner, homeId: oldHomeId } = await installed()
     await enable(owner)
     const homeId = await owner.mutation(api.cms.pages.create, {
@@ -270,14 +275,11 @@ describe("empty published Home", () => {
       await ctx.db.patch("siteSettings", settings._id, { enabledLocales: ["en"] })
     })
     const before = await rows(t, homeId, "fr")
-    if (retained === "kept") {
-      await add(owner, "addSiteLanguage")
-    } else {
-      const languageBefore = await languageRows(t)
-      await expect(add(owner, "addSiteLanguage")).rejects.toMatchObject({ data: "LANGUAGE_HOME_NOT_PUBLISHED" })
-      expect(await languageRows(t)).toEqual(languageBefore)
-    }
+    // A published Home opens the language at once; kept private content stays private.
+    expect(await add(owner, "addSiteLanguage")).toMatchObject({ isPublic: retained === "kept" })
     expect(await rows(t, homeId, "fr")).toEqual(before)
+    expect((await t.query(api.cms.settings.getSiteConfig, {})).publicLocales)
+      .toEqual(retained === "kept" ? ["en", "fr"] : ["en"])
   })
 
   test.each(["one_language", "inactive", "draft_only", "no_home", "missing_home", "missing_shared", "duplicate_shared", "missing_page_state"] as const)("language add handles %s without exposing private content", async (skip) => {
@@ -318,18 +320,19 @@ describe("empty published Home", () => {
     const before = await languageRows(t)
     if (skip === "one_language") {
       await add(owner, "addSiteLanguage")
-      expect((await rows(t, homeId, "fr")).state?.hasCurrentSnapshot).toBe(true)
-      expect(await publicHome(t, "fr")).toMatchObject({ _id: homeId })
+      expect((await rows(t, homeId, "fr")).state?.hasCurrentSnapshot).toBe(false)
     } else if (skip === "no_home") {
-      await add(owner, "addSiteLanguage")
+      // Without a home page nothing could open the language: it is public at once.
+      expect(await add(owner, "addSiteLanguage")).toMatchObject({ isPublic: true })
       expect((await rows(t, homeId, "fr")).state).toBeNull()
+      expect((await t.query(api.cms.settings.getSiteConfig, {})).publicLocales).toEqual(["en", "fr"])
     } else {
       await expect(add(owner, "addSiteLanguage")).rejects.toMatchObject({ data: "LANGUAGE_HOME_NOT_PUBLISHED" })
       expect(await languageRows(t)).toEqual(before)
     }
   })
 
-  test("publishing English blocks leaves the French Home empty", async () => {
+  test("publishing English blocks leaves the French Home as it is", async () => {
     const { t, owner, homeId } = await installed()
     await enable(owner)
     await add(owner, "addSiteLanguage")
@@ -346,7 +349,188 @@ describe("empty published Home", () => {
       expectedReleaseGeneration: state!.releaseGeneration, expectedLifecycleGeneration: page!.lifecycleGeneration,
     })
     expect(await publicHome(t, "en")).toMatchObject({ content: { en: { blocks: [expect.anything()] } } })
-    expect(await publicHome(t, "fr")).toMatchObject({ content: { fr: { blocks: [] } } })
     expect(await rows(t, homeId, "fr")).toEqual(french)
+  })
+})
+
+describe("a new language stays hidden until its home page is published", () => {
+  /** Publishes what is saved in one language, as the editor does. */
+  async function publish(f: { t: T, owner: Caller }, pageId: Id<"pages">, locale: string) {
+    const { state, shared, page } = await rows(f.t, pageId, locale)
+    return f.owner.mutation(api.cms.publication.publishLocale, {
+      pageId, locale, expectedDraftGeneration: state!.draftGeneration,
+      expectedSharedDraftGeneration: shared!.generation, expectedPublicGeneration: state!.publicGeneration,
+      expectedReleaseGeneration: state!.releaseGeneration, expectedLifecycleGeneration: page!.lifecycleGeneration,
+    })
+  }
+
+  const config = (t: T) => t.query(api.cms.settings.getSiteConfig, {})
+  const reveals = async (t: T) => (await languageRows(t)).lifecycleIntents.filter(({ operationId }) => operationId.startsWith("reveal:"))
+
+  /** French was added, and "about" is published in both languages. */
+  async function withFrench() {
+    const f = await installed()
+    await enable(f.owner)
+    const added = await add(f.owner, "addSiteLanguage")
+    const aboutId = await f.owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", slug: "about",
+      content: { en: { title: "About", blocks: [] }, fr: { title: "À propos", blocks: [] } },
+    })
+    await publish(f, aboutId, "en")
+    await publish(f, aboutId, "fr")
+    return { ...f, aboutId, added }
+  }
+
+  /** What every public place answers about the languages of the site. */
+  async function visitorView(t: T, homeId: Id<"pages">, aboutId: Id<"pages">) {
+    const { languageVersion } = await config(t)
+    const locales = (rows: readonly { locale: string }[]) => [...new Set(rows.map(({ locale }) => locale))]
+    const sitemap = await t.query(api.cms.pages.getSitemapIndex, { languageVersion })
+    const child = (locale: string) => t.query(api.cms.pages.getSitemapChild, {
+      languageVersion, manifestVersion: sitemap.manifestVersion, locale, ordinal: 0,
+    })
+    const english = await child("en")
+    return {
+      frenchPath: await t.query(api.cms.pages.resolveLocalizedPathQuery, { path: "/about", locale: "fr", languageVersion }),
+      frenchPage: (await t.query(api.cms.pages.getPublicPageById, { id: aboutId, locale: "fr", languageVersion }))?._id ?? null,
+      frenchBreadcrumb: (await t.query(api.cms.pages.getLocalizedBreadcrumb, { pageId: aboutId, locale: "fr", languageVersion })).length,
+      alternates: locales(await t.query(api.cms.pages.getPublicLocaleAlternates, { pageId: aboutId, languageVersion })),
+      homeLinks: locales(await t.query(api.cms.pages.getPublicHomeLocaleAlternates, { languageVersion })),
+      builtPages: locales(await t.query(api.cms.pages.getAllLocalizedPageUrls, { languageVersion })),
+      sitemap: locales(sitemap.locales),
+      sitemapAlternates: english.status === "ok"
+        ? locales(english.entries.flatMap(({ alternates }) => alternates)) : english.status,
+      frenchSitemap: (await child("fr")).status,
+      home: homeId,
+    }
+  }
+
+  test("no public place shows it before, and every public place shows it after", async () => {
+    const { t, owner, homeId, aboutId, added } = await withFrench()
+    expect(added).toMatchObject({ isPublic: false, enabledLocales: ["en", "fr"] })
+    const before = await config(t)
+    expect(before).toMatchObject({ enabledLocales: ["en", "fr"], publicLocales: ["en"] })
+    expect(await reveals(t)).toEqual([])
+    expect(await visitorView(t, homeId, aboutId)).toEqual({
+      frenchPath: null, frenchPage: null, frenchBreadcrumb: 0, alternates: ["en"], homeLinks: ["en"],
+      builtPages: ["en"], sitemap: ["en"], sitemapAlternates: [], frenchSitemap: "not_found", home: homeId,
+    })
+
+    await publish({ t, owner }, homeId, "fr")
+    const open = await config(t)
+    expect(open).toMatchObject({ publicLocales: ["en", "fr"], languageVersion: before.languageVersion + 1 })
+    expect(await reveals(t)).toMatchObject([
+      { operationKind: "reveal", locales: ["fr"], capturedAuthorityVersion: open.languageVersion, status: "pending" },
+    ])
+    // A reader that still has the version of before is told to read again.
+    await expect(t.query(api.cms.pages.resolveLocalizedPathQuery, { path: "/", locale: "fr", languageVersion: before.languageVersion }))
+      .rejects.toMatchObject({ data: "SITE_LANGUAGE_VERSION_CHANGED" })
+    expect(await visitorView(t, homeId, aboutId)).toEqual({
+      frenchPath: aboutId, frenchPage: aboutId, frenchBreadcrumb: 1, alternates: ["en", "fr"], homeLinks: ["en", "fr"],
+      builtPages: ["en", "fr"], sitemap: ["en", "fr"], sitemapAlternates: ["en", "fr"], frenchSitemap: "ok", home: homeId,
+    })
+  })
+
+  test("the menu of a hidden language is given to the owner only, and to everyone once its home page is published", async () => {
+    const { t, owner, homeId } = await withFrench()
+    const words = (id: string, text: string) => ({ id, type: "rich-text", enabled: true, primary: { body: JSON.stringify(buildPMDocForContract(text, { contract: "full" })) } })
+    /** The menu as the owner saves it, first in English and then in French. */
+    const save = async (locale: "en" | "fr") => {
+      const fr = locale === "fr"
+      const target = (address: string) => ({ type: "external" as const, url: "https://example.com/news", ...(fr ? { localizedUrls: { fr: address } } : {}) })
+      const nav: NavItem[] = [
+        { id: "jobs", label: { en: "Jobs", ...(fr ? { fr: "Carrières" } : {}) }, target: target("https://example.com/carrieres-2027") },
+        { id: "news", label: { en: "News", ...(fr ? { fr: "Nouvelles" } : {}) }, panel: {
+          columns: 1,
+          sections: [{ id: "links", kind: "linkGroup", links: [{ id: "all", label: { en: "All", ...(fr ? { fr: "Tout" } : {}) }, target: target("https://example.com/nouvelles") }] }],
+          blocks: { en: [words("a", "Our news")], ...(fr ? { fr: [words("b", "Notre nouvelle boutique ouvre le 3 mars.")] } : {}) },
+        } },
+      ]
+      await owner.mutation(api.cms.menus.saveCanonical, { slug: "primary", locale, nav })
+    }
+    await save("en")
+    await save("fr")
+    const read = async (caller: Pick<T, "query">, locale: string) =>
+      caller.query(api.cms.menus.getWithResolvedLinks, { slug: "primary", locale, languageVersion: (await config(t)).languageVersion })
+    const french = ["Carrières", "carrieres-2027", "Nouvelles", "Tout", "Notre nouvelle boutique"]
+    const english = await read(t, "en")
+    expect(JSON.stringify(english)).toContain("Our news")
+
+    // The same answer as for a language that the site does not have.
+    expect(await read(t, "fr")).toEqual(await read(t, "de"))
+    expect(await read(t, "fr")).toEqual({ slug: "primary", nav: [] })
+    expect(await read(t.withIdentity({ subject: "someone-else", tokenIdentifier: "someone-else" }), "fr")).toEqual({ slug: "primary", nav: [] })
+    const preview = await read(owner, "fr")
+    for (const text of french) expect(JSON.stringify(preview)).toContain(text)
+
+    await publish({ t, owner }, homeId, "fr")
+    expect(await read(t, "fr")).toEqual(preview)
+    expect(await read(t, "en")).toEqual(english)
+  })
+
+  test("an address that only French knows is never sent to hidden French", async () => {
+    const { t, owner, homeId } = await withFrench()
+    const pageId = await owner.mutation(api.cms.pages.create, {
+      pageType: "page", status: "draft", slug: "atelier", content: { fr: { title: "Atelier", blocks: [] } },
+    })
+    await publish({ t, owner }, pageId, "fr")
+    const look = async () => t.query(api.cms.pages.resolveHistoricalPublishedPath, {
+      path: "/atelier", locale: "en", languageVersion: (await config(t)).languageVersion,
+    })
+    expect(await look()).toEqual({ authority: "snapshot_active", disposition: "unclaimed" })
+    await publish({ t, owner }, homeId, "fr")
+    expect(await look()).toMatchObject({ disposition: "unclaimed", selfHeal: { pageId, locale: "fr" } })
+  })
+
+  test("only the first publication opens it, also when two are sent at once", async () => {
+    const { t, owner, homeId } = await withFrench()
+    const { languageVersion } = await config(t)
+    const { state, shared, page } = await rows(t, homeId, "fr")
+    const args = {
+      pageId: homeId, locale: "fr", expectedDraftGeneration: state!.draftGeneration,
+      expectedSharedDraftGeneration: shared!.generation, expectedPublicGeneration: state!.publicGeneration,
+      expectedReleaseGeneration: state!.releaseGeneration, expectedLifecycleGeneration: page!.lifecycleGeneration,
+    }
+    const sent = await Promise.allSettled([1, 2].map(() => owner.mutation(api.cms.publication.publishLocale, args)))
+    expect(sent.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"])
+    expect(sent.find((one) => one.status === "rejected")).toMatchObject({ reason: { data: "PAGE_LOCALE_PUBLICATION_STALE" } })
+    expect((await config(t)).languageVersion).toBe(languageVersion + 1)
+
+    const live = await rows(t, homeId, "fr")
+    await owner.mutation(api.cms.publication.saveLocaleDraft, {
+      pageId: homeId, locale: "fr", slug: "home",
+      expectedDraftGeneration: live.state!.draftGeneration, expectedLifecycleGeneration: live.page!.lifecycleGeneration,
+      draft: { pageType: "page", localized: { title: "Accueil" }, blocks: [] },
+    })
+    await publish({ t, owner }, homeId, "fr")
+    await publish({ t, owner }, homeId, "en").catch(() => undefined)
+    expect((await config(t)).languageVersion).toBe(languageVersion + 1)
+    expect(await reveals(t)).toHaveLength(1)
+  })
+
+  test("the default language is public without a published home page", async () => {
+    const { t, owner } = await withFrench()
+    const { commandTokens: tokens } = await owner.query(api.cms.multilingual.getMultilingualState, {})
+    await owner.mutation(api.cms.multilingual.setDefaultLanguage, {
+      toLocale: "fr", expectedAuthorityVersion: tokens.authorityVersion!,
+      expectedModuleConfigurationVersion: tokens.moduleConfigurationVersion,
+    })
+    expect((await config(t)).publicLocales).toEqual(["en", "fr"])
+  })
+
+  test("with Multilingual off the one language is public and publishing changes no version", async () => {
+    const { t, owner, homeId } = await installed()
+    const before = await config(t)
+    expect(before).toMatchObject({ enabledLocales: ["en"], publicLocales: ["en"] })
+    const live = await rows(t, homeId, "en")
+    await owner.mutation(api.cms.publication.saveLocaleDraft, {
+      pageId: homeId, locale: "en", slug: "home",
+      expectedDraftGeneration: live.state!.draftGeneration, expectedLifecycleGeneration: live.page!.lifecycleGeneration,
+      draft: { pageType: "page", localized: { title: "Welcome" }, blocks: [] },
+    })
+    await publish({ t, owner }, homeId, "en")
+    expect(await config(t)).toEqual(before)
+    expect((await languageRows(t)).lifecycleIntents).toEqual([])
+    expect(await publicHome(t, "en")).toMatchObject({ content: { en: { title: "Welcome" } } })
   })
 })

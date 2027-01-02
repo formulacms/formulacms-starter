@@ -1,6 +1,6 @@
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { createSampleBlock } from "@/convex/lib/blocks/sample"
-import { withCurrentBlockGaps, withCurrentHeading, withCurrentH1Warnings } from "./checklist"
+import { withCurrentBlockGaps, withCurrentHeading, withCurrentH1Warnings, withMissingPackages } from "./checklist"
 import { EMPTY_PM_DOC, PLACEHOLDER_IMAGE_URL } from "@/convex/lib/blocks/primitives"
 import { blockFieldGaps } from "@/convex/lib/blocks/requiredFields"
 import { blockProfile } from "@/test-utils/block-profile"
@@ -543,4 +543,17 @@ it("a gap has no place in a block that is off, or under an id that two blocks sh
   expect(blockGapPath(gap, [sample], "en")).toBeUndefined()
   expect(blockGapPath(gap, [{ ...block, enabled: false }], "en")).toBeUndefined()
   expect(blockGapPath(gap, [block, block], "en")).toBeUndefined()
+})
+
+it("a script that waits for a package is one warning for its block, never a blocker, and none once the package is there", () => {
+  const type = "rich-text", block = createSampleBlock(type), clean = { canPublish: true, blockers: [], warnings: [] }
+  const ask = (blocks: (typeof block)[], packages: Record<string, string[]>) =>
+    withMissingPackages(clean, { blocks, locale: "en", packages, words: (names) => `Run pnpm add ${names.join(" ")}.` })
+  const shown = ask([block, createSampleBlock(type)], { [type]: ["sample-slider"], other: ["sample-motion"] })
+  expect(shown).toMatchObject({ canPublish: true, blockers: [], warnings: [{ severity: "warning", locales: ["en"] }] })
+  const t = createTranslator({ locale: "fr", messages: fr, namespace: "editor.prePublish" })
+  expect(translateChecklistItem(shown.warnings[0]!, (key, values) => t(`items.${key}`, values), { blockType: () => "Questions" }))
+    .toBe("Questions : Run pnpm add sample-slider.")
+  expect(ask([block], {})).toBe(clean)
+  expect(ask([{ ...block, enabled: false } as typeof block], { [type]: ["sample-slider"] })).toBe(clean)
 })

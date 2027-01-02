@@ -50,6 +50,7 @@ import {
   type CanonicalizedClass,
 } from "./canonicalize"
 import { blockTypeToCurrentAdmissionSpec, blockTypeToCurrentSpecs } from "./despec"
+import { rendererWithParts } from "./code/site-parts"
 import { aiRendererResult, fromCodeCannotAdapt } from "./renderer-expression-rule"
 import { isPageType, type PageType } from "@/convex/lib/pages/types"
 import {
@@ -1912,7 +1913,11 @@ async function checkNewBlock(
     scaffold.rendererSource = rendererWithScript(scaffold.rendererSource,
       { script: `./${posix.basename(script, ".js")}`, wiring: `./${posix.basename(wiring)}` })
   }
-  return { spec, scaffold, rendererBody, canonicalized: [...(canonical?.changes ?? [])] }
+  const savedBody = rendererBody === undefined ? undefined : bodyInRenderer(scaffold.rendererSource)
+  // Only the file has the parts of the site themselves. It goes through the same rules again, as in every later check of the block.
+  const withParts = rendererWithParts(scaffold.rendererSource, root)
+  if (withParts !== scaffold.rendererSource) scaffold.rendererSource = assertGeneratedFieldCoverage(spec, withParts, scaffold.rendererPath)
+  return { spec, scaffold, savedBody, rendererBody, canonicalized: [...(canonical?.changes ?? [])] }
 }
 
 export async function previewBlockSpecPersistence(
@@ -1920,7 +1925,7 @@ export async function previewBlockSpecPersistence(
   options: { rendererBody?: string; root?: string; styleSource?: string } = {}
 ): Promise<BlockPersistencePreview> {
   const root = options.root ?? projectRoot()
-  const { spec, scaffold, rendererBody, canonicalized } =
+  const { spec, scaffold, savedBody, rendererBody, canonicalized } =
     await checkNewBlock(inputSpec, root, { rendererBody: options.rendererBody })
   const descriptorExists = await fileExists(
     rootFile(root, scaffold.descriptorPath)
@@ -1968,7 +1973,7 @@ export async function previewBlockSpecPersistence(
     type: spec.type,
     label: spec.label,
     rendererBody: rendererBody ?? null,
-    savedBody: rendererBody === undefined ? undefined : bodyInRenderer(scaffold.rendererSource),
+    savedBody,
     files: [
       {
         path: scaffold.descriptorPath,

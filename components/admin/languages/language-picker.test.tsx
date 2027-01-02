@@ -42,3 +42,19 @@ test.each(["en", "fr"] as const)("%s keyboard search keeps the language picker b
   fireEvent.keyDown(await screen.findByRole("combobox", { name: t.searchPlaceholder }), { key: "Escape" })
   expect(trigger).toHaveFocus()
 })
+
+test.each([
+  ["en", "french", "Français"],
+  ["en", "german", "Deutsch"],
+  ["fr", "allemand", "Deutsch"],
+  ["fr", "german", "Deutsch"],
+] as const)("in the %s admin %s finds %s", async (locale, typed, name) => {
+  const messages = locale === "en" ? en : (await import("@/messages/admin/fr.json")).default
+  render(<NextIntlClientProvider locale={locale} messages={messages}>
+    <LanguagePicker value="" options={["en", "fr", "de"]} onChange={vi.fn()} />
+  </NextIntlClientProvider>)
+  const t = messages.settings.multilingualLanguages.list
+  fireEvent.click(screen.getByRole("button", { name: t.addLabel }))
+  fireEvent.change(await screen.findByRole("combobox", { name: t.searchPlaceholder }), { target: { value: typed } })
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([expect.stringContaining(name)])
+})

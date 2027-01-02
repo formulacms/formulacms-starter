@@ -533,11 +533,20 @@ is offered. That action deletes the named private draft, not a Published
 Snapshot.
 
 To offer several public languages, turn on **Multilingual** in **Settings →
-Modules**. **When you add a language, visitors see its home page at once.** For a new language it is an empty page with the name of your site and the saved fields that all languages share, such as the social share image. **For a language that the site had before, visitors see all its published pages and menus at once.**
-Then open **Settings → Languages**, choose a language in **Add a language…** and select **Add**.
+Modules**. Then open **Settings → Languages**, choose a language in **Add a language…** and select **Add**.
+The new language is hidden from visitors until its home page is published: its
+addresses answer "not found", and the language switcher, the sitemap and hreflang
+leave it out. **Languages** says so and links to that home page. It is an empty page with the name of your site and the saved fields that all languages share, such as the social share image. Pages can be
+written, previewed and published in the language before that. A site without a
+home page shows every language at once.
+Hidden means hidden on the site: what must stay secret on a page or in a post stays a draft.
+A menu has no draft: what you save for it in a hidden language is shown only to you, in the previews, until that home page is published.
+**For a language that the site had before, visitors see all its published pages and menus at once**, when its home page is published in it.
 Publish each language of a Page separately, in the page editor. In **Languages** the owner can also review the impact before removing a
 non-default language. Use **Make default** to start the guarded Default Locale
-Migration; the default language cannot simply be disabled or removed. Removing
+Migration; the default language cannot simply be disabled or removed. **Make default**
+opens a hidden language to visitors at once, also when its home page is not
+published: publish that home page first. Removing
 a language takes its public URLs out of routing, sitemaps, hreflang, and the
 language switcher after revalidation, while retaining its content and
 publication history. Page publication selects an immutable Published Snapshot
@@ -571,6 +580,13 @@ words. It changes your site only after a yes from you, and it saves by itself.
 0.6.0 is the first version that can be updated. A site that was made with 0.5.11
 or earlier cannot be updated: start a new site, with a new Convex deployment, to
 have 0.6.0.
+
+Before an update to 0.8.0 of a site with more than one language, open the home page
+in each language and check that it is published. From 0.8.0 on, visitors see an
+added language only when its home page is published in it. A language whose home page
+was never published is hidden from visitors after the update, with all its pages.
+Nothing is deleted: publish that home page, and the language is public again. The
+default language is always public.
 
 1. Run `pnpm dev` in the folder of your site and leave it running until the
    update is ready to install. The update changes the code only. Your pages are
@@ -910,7 +926,7 @@ fresh installs only: `starter.transitions.json` declares each step to them
 `unsupported`. From 1.0.0 on, the checker refuses an `unsupported` hop that keeps
 the major version. Per-hop transitions may be non-composable.
 
-`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4, 0.6.5, 0.6.6, 0.6.7, 0.6.8 and 0.7.0) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
+`engine.manifest.json` records schema version 7 (releases 0.5.1, 0.5.2, 0.5.3, 0.5.4, 0.5.5, 0.5.6, 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.6.0, 0.6.1, 0.6.2, 0.6.3, 0.6.4, 0.6.5, 0.6.6, 0.6.7, 0.6.8, 0.7.0 and 0.8.0) as the fresh-install baseline: the retired page-wide publication, migration, membership, entitlement and role tables were removed. It supports no upgrade from schema version 6 (release 0.4.0), schema version 5 (releases 0.3.0 and 0.3.1) or schema version 4 (release 0.2.0), and schema version 3 or older is unsupported.
 The separate `starter.transitions.json` is the
 machine-readable authority for the update from one release to the next. Each
 entry names the exact source and target by annotated SemVer starter tag, and the

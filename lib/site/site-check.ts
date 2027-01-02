@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from "node:fs"
 import { join } from "node:path"
+import { lostParts } from "../blocks/authoring/code/site-parts"
 import { isIgnoredByGit, uncommittedSiteFiles } from "./git-history"
 import { checkSiteImports, type SiteSourceFile } from "./import-allowlist"
 import { checkSiteLookFields } from "./look-field-check"
@@ -431,6 +432,9 @@ export function checkSite(options: SiteCheckOptions = {}): SiteCheckResult {
   }
   for (const problem of checkSiteImports(sources)) refusals.push(problem.message)
   for (const problem of checkSiteLookFields(sources)) refusals.push(problem.message)
+  for (const { path, source } of sources)
+    for (const lost of lostParts(source, root))
+      refusals.push(`${path} uses ${shown(lost.names)} from ${lost.path}, and this file is gone. Put the file back, for example from Git, or delete this block in the admin, on the Blocks page.`)
 
   const uncommitted = uncommittedSiteFiles(root)
   if (uncommitted && uncommitted.length > 0) {

@@ -21,14 +21,14 @@ export function ownColours(source: string, site: readonly SiteColour[]): SiteCol
 
 /** Save takes the colours that the menu offers. Also the ones that keep dark mode as it was or that Undo gives back:
  *  a class that the block has, or had before the first Save, and nothing from round it (`inherit`, `transparent`).
- *  Of the classes for the line of a border it takes the two that the editor adds, and those of the block. */
+ *  Of the classes for the line of a border it takes the two that the editor adds, the one that takes the ring of a part away, and those of the block. */
 export function refusedColour(operations: readonly ClassTweakOperation[], source: string, original: string, css: string): string | undefined {
   const site = siteColours(css)
   const offered = new Set([...site.filter(({ second }) => !second), ...ownColours(`${source} ${original}`, site)].map(({ name }) => name))
   const had = new Set(utilities(`${source} ${original}`))
   return operations.flatMap((operation) => /^(?:colour|line):/.test(operation.group) && operation.kind === "class.replace" ? operation.next : []).find((next) => {
     const [utility] = utilities(next)
-    return !had.has(utility!) && !/^(?:dark:(?:rich:)?text-inherit|(?:dark:)?bg-transparent|(?:dark:)?(?:hover:)?border(?:-[trbl])?-transparent|border(?:-none)?)$/.test(next) &&
+    return !had.has(utility!) && !/^(?:dark:(?:rich:)?text-inherit|(?:dark:)?bg-transparent|(?:dark:)?(?:hover:)?border(?:-[trbl])?-transparent|border(?:-none)?|ring-0)$/.test(next) &&
       !offered.has(withoutOpacity(colourName(withoutProperty(utility!))))
   })
 }

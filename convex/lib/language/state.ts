@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values"
 import type { Doc, Id } from "../../_generated/dataModel"
 import type { MutationCtx, QueryCtx } from "../../_generated/server"
 import { SUPPORTED_LOCALES } from "../../../lib/i18n/config"
+import type { PublicationAuthority } from "../publishing/snapshots"
 
 /**
  * F09 single public-language authority, widened by M05 with the multilingual
@@ -236,6 +237,44 @@ export function publicLocaleEligibility(state: PublicSiteLanguageState): {
     case "multilingual":
       return { defaultLocale: state.locale, publicLocales: state.locales }
   }
+}
+
+/**
+ * The enabled languages that visitors can open: the default language, and every
+ * other one from the first publication of its home page (ADR-0053, amendment of
+ * 2027-01-01). Derived on each read and never stored: the home page cannot be
+ * unpublished. All are public on a site without a home page, and before
+ * Published Snapshots are in force. Visitor code reads this list; the admin and
+ * the writers keep `enabledLocales`.
+ */
+export async function readPublicLocales(
+  ctx: LanguageCtx,
+  site: {
+    enabledLocales: readonly string[]
+    defaultLocale: string
+    homePageId?: Id<"pages"> | null
+  },
+  authority: PublicationAuthority
+): Promise<string[]> {
+  const { enabledLocales, defaultLocale, homePageId } = site
+  if (authority !== "snapshot_active" || !homePageId) return [...enabledLocales]
+  const open = await Promise.all(
+    enabledLocales.map(async (locale) => {
+      if (locale === defaultLocale) return true
+      const rows = await ctx.db
+        .query("pageLocalePublicationStates")
+        .withIndex("by_pageId_and_locale", (q) =>
+          q.eq("pageId", homePageId).eq("locale", locale)
+        )
+        .take(2)
+      return (
+        rows.length === 1 &&
+        rows[0]!.hasCurrentSnapshot &&
+        rows[0]!.currentSnapshotId !== undefined
+      )
+    })
+  )
+  return enabledLocales.filter((_, index) => open[index])
 }
 
 /**

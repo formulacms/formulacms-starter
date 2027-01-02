@@ -17,6 +17,7 @@ import {
 } from "./field-coverage"
 import { isAllowedSiteImport } from "../../site/import-allowlist"
 import { toCamel } from "./naming"
+import { isNoted, isTagAttribute, partMark } from "./code/part-mark"
 import { aiRendererResult, fromCodeRowKey, jsxProps, losesLinkName, losesNameMessage, partForm, type FromCodeFields } from "./renderer-expression-rule"
 import { withoutScriptStep } from "./script-files"
 import { isEditorClass } from "../visual-tweak/spacing-operation"
@@ -133,6 +134,8 @@ function analyzeRendererBindings(
     siteButton?: boolean
     /** A component from `site/parts/`, except the button. */
     sitePart?: boolean
+    /** A part of the site that came with a pasted section: its plain props are those of the paste. */
+    pastedPart?: boolean
     engine?: "contact-presentation"
   }
   type Environment = { parent?: Environment; bindings: Map<string, Binding> }
@@ -297,13 +300,14 @@ function analyzeRendererBindings(
       importedNames.add(bindings.name.text)
     }
     // What the renderer of a site may import, it may also draw: its own parts and packages.
-    if (from === "@/lib/site/parts.generated" || (sourceTarget?.startsWith("site/") && isAllowedSiteImport(sourceTarget, from))) {
+    const pastedPart = isNoted(source, node.end) && /^@\/(?:site\/parts|lib\/site\/templates)\//.test(from)
+    if (pastedPart || from === "@/lib/site/parts.generated" || (sourceTarget?.startsWith("site/") && isAllowedSiteImport(sourceTarget, from))) {
       const names = [node.importClause?.name, ...(bindings ? ts.isNamedImports(bindings) ? bindings.elements.map((entry) => entry.name) : [bindings.name] : [])]
       const place = from.startsWith(".") ? posix.join(posix.dirname(sourceTarget!), from) : from.startsWith("@/") ? from.slice(2) : ""
       const isButton = (name: ts.Identifier) => SITE_BUTTONS.includes(place) && ts.isImportSpecifier(name.parent) &&
         (name.parent.propertyName ?? name).text === "Button"
       for (const name of names)
-        if (name && !root.bindings.has(name.text)) root.bindings.set(name.text, { component: SITE_COMPONENT, siteButton: isButton(name), sitePart: place.startsWith("site/parts/") && !isButton(name) })
+        if (name && !root.bindings.has(name.text)) root.bindings.set(name.text, { component: SITE_COMPONENT, siteButton: isButton(name), sitePart: place.startsWith("site/parts/") && !isButton(name), pastedPart })
     }
   })
   for (const { name } of declarations)
@@ -757,7 +761,7 @@ function analyzeRendererBindings(
   // each navigation expression has to be a direct read of the same pair.
   const navProps = ["href", "target", "rel", "download"]
   const propNames = (host: ts.JsxOpeningLikeElement) =>
-    host.attributes.properties.flatMap(p => ts.isJsxAttribute(p) ? partProp(p) ? [] : p.name.getText(file) : "...").join(" ")
+    host.attributes.properties.flatMap(p => ts.isJsxAttribute(p) ? partProp(p) || p.name.getText(file) === partMark ? [] : p.name.getText(file) : "...").join(" ")
   // `open` and `name` of a native part, in their exact forms, with the index of the row around it and the block of the renderer.
   function partProp(attr: ts.JsxAttribute) {
     const form = attr.parent.parent.tagName.getText(file) === "details" ? partForm(attr.name.getText(file), attrExpression(attr)) : undefined
@@ -771,8 +775,23 @@ function analyzeRendererBindings(
   const holdsLinks = (tag: string) => containers.has(tag) || tag === "details"
   // A part of the site with only children, as in `<MoveCards><ul>…</ul></MoveCards>`: the markup in it stays
   // the markup of this renderer, so the way up to the row or the section goes through it.
-  const onlyHolds = ({ tagName, attributes }: ts.JsxOpeningLikeElement) =>
-    ts.isIdentifier(tagName) && !attributes.properties.length && !!lookup(tagName.text, tagName)?.sitePart
+  const onlyHolds = (host: ts.JsxOpeningLikeElement) =>
+    (ts.isIdentifier(host.tagName) && !host.attributes.properties.length && !!lookup(host.tagName.text, host.tagName)?.sitePart) || isPastedPart(host)
+  // A prop of such a part with a fixed value, or with one that counts the rows, as in value={`item-${index0 + 1}`}.
+  const isFixed = (attr: ts.JsxAttribute) => {
+    const value = attrExpression(attr)
+    return !attr.initializer || ts.isStringLiteral(attr.initializer) || (!!value && (literalExpression(value) || (ts.isTemplateExpression(value) &&
+      value.templateSpans.every(({ expression: one }) => ts.isBinaryExpression(one) && ts.isNumericLiteral(one.right) && ts.isIdentifier(one.left) && !!lookup(one.left.text, one.left)?.index))))
+  }
+  /** A part of the pasted section with its own plain props. What could hide or disable a link in it is none of these, and neither is `asChild`. */
+  const isPastedPart = ({ tagName, attributes }: ts.JsxOpeningLikeElement, more: readonly string[] = []) => {
+    const binding = ts.isIdentifier(tagName) ? lookup(tagName.text, tagName) : undefined
+    return !!binding?.pastedPart && (!binding.siteButton || more.includes("href")) && attributes.properties.every((attr) => {
+      if (!ts.isJsxAttribute(attr)) return false
+      const name = attr.name.getText(file)
+      return more.includes(name) || (name === "className" ? !!attr.initializer && ts.isStringLiteral(attr.initializer) : !isTagAttribute(name) && name !== "asChild" && isFixed(attr))
+    })
+  }
   const stringProp = (host: ts.JsxOpeningLikeElement, name: string) => {
     const value = attribute(host, name)?.initializer
     return value && ts.isStringLiteral(value) ? value.text : undefined
@@ -839,13 +858,14 @@ function analyzeRendererBindings(
         } else if (factory) fail(`${link}: an icon in a link must be an icon field of the same ${row ? "row" : "block"} as the link, drawn once in it`)
         return icon
       }
+      if (!drawing && isPastedPart(start)) return !ts.isJsxElement(child) || child.children.every(c => match(c))
       const svg = drawing || tag === "svg"
       if (drawing ? !shapes.has(tag) : !svg && (!linkWrappers.has(tag) || (row && listTags.has(tag)))) return false
       const seen = new Set<string>()
       for (const prop of start.attributes.properties) {
         if (!ts.isJsxAttribute(prop) || !prop.initializer || !ts.isStringLiteral(prop.initializer)) return false
         const name = prop.name.getText(file)
-        if (seen.has(name) || (name !== "className" &&
+        if (seen.has(name) || (name !== "className" && name !== partMark &&
             !(svg ? drawingAttribute(name, prop.initializer.text) : wrapperAttribute.test(name)))) return false
         seen.add(name)
       }
@@ -862,9 +882,9 @@ function analyzeRendererBindings(
   // The four navigation reads of an anchor, `<read>?.<name>` each, with the
   // exact preview fallback on href. Returns the resolver calls in prop order.
   const navCalls = (node: ts.JsxOpeningLikeElement, fallbackRequired: boolean) => {
-    if (!ts.isJsxOpeningElement(node) || node.tagName.getText(file) !== "a") return
+    if (!ts.isJsxOpeningElement(node)) return
     const style = stringProp(node, "className")
-    if (propNames(node) !== (style ? "className " : "") + navProps.join(" ")) return
+    if (node.tagName.getText(file) === "a" ? propNames(node) !== (style ? "className " : "") + navProps.join(" ") : !isPastedPart(node, navProps)) return
     const calls: ts.Expression[] = []
     for (const name of navProps) {
       let read = attrExpression(attribute(node, name))
@@ -901,7 +921,7 @@ function analyzeRendererBindings(
   // The row around `child`: literal wrappers and parts up to its `li`, and no other list tag.
   const rowAround = (child: ts.Node): RowMap | undefined => {
     let li = child.parent
-    while (ts.isJsxElement(li) && li.openingElement.tagName.getText(file) !== "li") {
+    while (ts.isJsxElement(li) && li.openingElement.tagName.getText(file) !== "li" && !attribute(li.openingElement, "key")) {
       const host = li.openingElement
       const tag = host.tagName.getText(file)
       const props = stringProp(host, "className") ? ["className"] : []
@@ -917,9 +937,11 @@ function analyzeRendererBindings(
   // of the row directly around it. Then the names are the scaffold's at each
   // depth, so that no name of an inner row can stand for an outer one.
   const rowMap = (li: ts.Node): RowMap | undefined => {
-    if (!ts.isJsxElement(li) || li.openingElement.tagName.getText(file) !== "li") return
+    if (!ts.isJsxElement(li)) return
     const host = li.openingElement
-    if (propNames(host) !== (stringProp(host, "className") !== undefined ? "key className" : "key")) return
+    // A part of a pasted section can be the row, or the list: then the other one is a part too, or a div.
+    const partRow = isPastedPart(host, ["key"])
+    if (!partRow && (!/^(?:li|div)$/.test(host.tagName.getText(file)) || propNames(host) !== (stringProp(host, "className") !== undefined ? "key className" : "key"))) return
     const body = li.parent
     const callback = body.parent
     if (!ts.isParenthesizedExpression(body) || !ts.isArrowFunction(callback) || callback.body !== body ||
@@ -939,9 +961,11 @@ function analyzeRendererBindings(
     const owner = holder.parent
     if (!ts.isJsxExpression(holder) || holder.dotDotDotToken || !ts.isJsxElement(owner)) return
     const tag = owner.openingElement.tagName.getText(file)
-    if ((tag !== "ul" && tag !== "ol") || propNames(owner.openingElement) !== [
+    const partList = isPastedPart(owner.openingElement)
+    if (!partList && host.tagName.getText(file) === "div") return
+    if ((!partList && ((tag !== "ul" && tag !== "ol" && !(partRow && tag === "div")) || propNames(owner.openingElement) !== [
       ...stringProp(owner.openingElement, "className") !== undefined ? ["className"] : [],
-      ...stringProp(owner.openingElement, "role") === "list" ? ["role"] : []].join(" ") ||
+      ...stringProp(owner.openingElement, "role") === "list" ? ["role"] : []].join(" "))) ||
         owner.children.some(child => child !== holder && !(ts.isJsxText(child) && !child.text.trim()))) return
     const outer = inSection(owner) ? undefined : rowAround(owner)
     if (!outer && !inSection(owner)) return
@@ -1030,7 +1054,9 @@ function analyzeRendererBindings(
     const button = link.parent
     if (!ts.isJsxElement(button) || !ts.isIdentifier(button.openingElement.tagName)) return link
     const { tagName, attributes } = button.openingElement
+    const binding = lookup(tagName.text, tagName)
     const fixed = (attr: ts.JsxAttributeLike) => {
+      if (binding?.pastedPart && ts.isJsxAttribute(attr) && !["className", "asChild"].includes(attr.name.getText(file))) return !isTagAttribute(attr.name.getText(file)) && isFixed(attr)
       // The button hands any other property on to the link, and `inert` for one would make it dead.
       if (!ts.isJsxAttribute(attr) || !["variant", "size", "className", "asChild"].includes(attr.name.getText(file))) return false
       if (!attr.initializer || attr.name.getText(file) === "asChild") return !attr.initializer
@@ -1038,7 +1064,7 @@ function analyzeRendererBindings(
       return ts.isStringLiteral(attr.initializer) || (!!value && literalExpression(value))
     }
     // Slot refuses a second child, and React keeps a space on the line of the link as one.
-    return lookup(tagName.text, tagName)?.siteButton && attribute(button.openingElement, "asChild") &&
+    return (binding?.siteButton || binding?.pastedPart) && attribute(button.openingElement, "asChild") &&
       attributes.properties.every(fixed) &&
       button.children.every(child => child === link || (ts.isJsxText(child) && child.containsOnlyTriviaWhiteSpaces)) ? button : link
   }
@@ -1584,7 +1610,8 @@ function analyzeRendererBindings(
     }
     if (!helper || !KIT.has(helper)) {
       const parent = node.parent.parent
-      const link = ts.isJsxOpeningElement(node) && node.tagName.getText(file) === "a" &&
+      const isLink = node.tagName.getText(file) === "a" || (!!attribute(node, "href") && isPastedPart(node, navProps))
+      const link = ts.isJsxOpeningElement(node) && isLink &&
         (ts.isConditionalExpression(parent) ? buttonSwitch(parent) : (inSection(linkBox(node.parent)) && anchorLink(node)) || rowAnchor(node))
       if (link) recordHost(link, ts.isConditionalExpression(parent) ? parent : node.parent)
       if (factory) {
@@ -1594,7 +1621,7 @@ function analyzeRendererBindings(
           const name = attr.name.getText(file)
           // Destructuring can erase provenance. Unknown navigation is never
           // evidence of a literal or of a correctly paired destination.
-          const navigation = node.tagName.getText(file) === "a" && navProps.includes(name)
+          const navigation = isLink && navProps.includes(name)
           if (
             expr &&
             (navigation ? !link && !literal(expr) : provenance(expr).some(notPageId)) &&

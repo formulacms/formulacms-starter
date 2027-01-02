@@ -42,6 +42,9 @@ export async function revalidatePagePaths(pageId: Id<"pages">) {
   // didn't exist before publication), so we purge the entire pages tag.
   revalidateTag(CMS_TAGS.pages, { expire: 0 })
   revalidateTag(CMS_TAGS.menus, { expire: 0 })
+  // The first publication of the home page opens its language to visitors.
+  if (pageId === config.homePageId)
+    revalidateTag(CMS_TAGS.settings, { expire: 0 })
 
   if (alternates.length > 0) {
     for (const { locale, url } of alternates) {

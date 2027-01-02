@@ -7,6 +7,7 @@ import {
   isIconPlaceholder,
   isPlaceholderImage,
   isPrimitiveValueEmpty,
+  isRemovedValue,
   type Primitive,
 } from "./primitives"
 import { listGaps } from "./listPlaces"
@@ -292,7 +293,7 @@ export function blockFieldGaps(
       const broken = leaf.def.kind === "link" && !hasNoDestination(leaf.value)
       if (!requiredAt(nodes, schemaPath(path), icon || broken ? { ...options, optional: true } : options))
         return
-      if (!isPrimitiveValueEmpty(leaf.def, leaf.value)) return
+      if (!isPrimitiveValueEmpty(leaf.def, leaf.value) || isRemovedValue(leaf.def, leaf.value)) return
       // Only the approved grey asset warns; a missing URL is a blocker.
       const placeholder = leaf.def.kind === "image" && isGreySample(leaf.value)
       add(

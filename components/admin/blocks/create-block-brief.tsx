@@ -48,7 +48,7 @@ import { cn } from "@/lib/utils"
 import { useModuleGate } from "@/components/admin/admin-module-state-provider"
 import { useResilientQuery } from "@/components/admin/use-resilient-query"
 import { api } from "@/convex/_generated/api"
-import { BlockStateNote, noteNewBlock, tellBlockStates, useBlockStates, useNewBlock } from "@/components/admin/blocks/block-states"
+import { BlockPackagesNote, BlockStateNote, noteNewBlock, tellBlockStates, useBlockStates, useNewBlock } from "@/components/admin/blocks/block-states"
 import { DevAiReadinessNotice } from "@/components/admin/blocks/dev-ai-readiness-notice"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -1147,6 +1147,9 @@ export function CreateBlockBrief({
     </Card>
   )
 
+  // A package is not lost: the site owner adds it, before or after Create.
+  const notCopied = (preview?.creatable && preview.notCopied || []).filter((part): part is LostPart => part.key !== "script-package")
+  const neededPackages = preview?.creatable ? preview.notCopied?.flatMap(({ key, value }) => key === "script-package" && value ? [value] : []) : []
   const result = preview && (
     <div className="space-y-4 text-sm">
       {preview.creatable && (
@@ -1156,7 +1159,8 @@ export function CreateBlockBrief({
               {placeWords(preview.check, t).map((text) => <p key={text} className="wrap-anywhere">{t("code.checkText", { text })}</p>)}
             </AmberNotice>
           )}
-          {!!preview.notCopied?.length && <NamesNotice testId="not-copied" title={t("code.notCopied.title")} names={preview.notCopied.map((part) => partWord(part, t))} />}
+          {!!notCopied.length && <NamesNotice testId="not-copied" title={t("code.notCopied.title")} names={notCopied.map((part) => partWord(part, t))} />}
+          {!!neededPackages?.length && <BlockPackagesNote names={neededPackages} />}
           {!!preview.kept?.length && <NamesNotice testId="kept" title={t("code.kept")} names={placeWords(preview.kept, t)} />}
           {preview.hasScript && <AmberNotice testId="script-starts">{t("code.scriptStarts")}</AmberNotice>}
           {preview.designOnly && <AmberNotice testId="design-only">{t("prompt.designOnly")}</AmberNotice>}
@@ -1626,9 +1630,10 @@ function ProposalFieldGroup({
 }
 
 /** The word for a part of the paste that the block does not have. The types ask for one for each key. */
-const partWord = ({ key, value }: NotCopied[number], t: Translate) =>
+type LostPart = { key: Exclude<NotCopied[number]["key"], "script-package">; value?: string }
+const partWord = ({ key, value }: LostPart, t: Translate) =>
   key === "picture-part" || key === "picture-file" || key === "font-file" || key === "style-file" ? t(`code.notCopied.named.${key}`, { value: value ?? "" })
-  : value && (key === "input" || key === "input-rule" || key === "input-required" || key === "input-emails" || key === "input-unreachable" || key === "input-apart" || key === "input-consent" || key === "input-link" || key === "input-tick" || key === "colour" || key === "font" || key === "style" || key === "script-button" || key === "script-file" || key === "script-error" || key === "script-part" || key === "script-package") ? t(`code.notCopied.named.${key}`, { value }) : t(`code.notCopied.${key}`)
+  : value && (key === "input" || key === "input-rule" || key === "input-required" || key === "input-emails" || key === "input-unreachable" || key === "input-apart" || key === "input-consent" || key === "input-link" || key === "input-tick" || key === "colour" || key === "font" || key === "style" || key === "script-button" || key === "script-file" || key === "script-error" || key === "script-part") ? t(`code.notCopied.named.${key}`, { value }) : t(`code.notCopied.${key}`)
 const placeWords = (places: PlaceName[], t: Translate) =>
   places.map((place) => "text" in place ? place.text : partWord({ key: "colour", value: place.colour }, t))
 

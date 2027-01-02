@@ -271,6 +271,7 @@ describe("language change workflow", () => {
         "cms/menus:countMenuTextMissing",
         "cms/multilingual:getMultilingualState",
         "cms/settings:getSettings",
+        "cms/settings:getSiteConfig",
         "cms/settings:updateSettings",
       ].sort()
     )

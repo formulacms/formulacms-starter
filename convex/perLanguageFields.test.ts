@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { openEveryLanguage } from "@/test-utils/public-languages"
 import { api, internal } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import migrationsTest from "@convex-dev/migrations/test"
@@ -116,6 +117,7 @@ async function snapshotSite(locales: readonly string[]): Promise<Site> {
     })
   )
   await publish(site, homeId, locales[0]!)
+  await t.run(openEveryLanguage)
   await drain(t)
   return site
 }
@@ -242,6 +244,7 @@ async function sitemapOf(site: Site, pageId: Id<"pages">) {
     const cfg = {
       defaultLocale: settings.defaultLocale,
       enabledLocales: settings.enabledLocales,
+      publicLocales: settings.enabledLocales,
       homePageId: settings.homePageId ?? null,
     }
     const out: Record<string, unknown> = {}

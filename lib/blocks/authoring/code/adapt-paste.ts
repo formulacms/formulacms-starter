@@ -7,6 +7,7 @@ import { isEditorClass } from "../../visual-tweak/spacing-operation"
 import { escapes } from "./allowed-losses"
 import type { AllowedCodeResult, CompareResult, ContentList } from "./check-types"
 import { classParts, ownName } from "./paint-containment"
+import { partMark } from "./part-mark"
 
 const names = ["className", "placeholderClassName"] as const
 type Name = (typeof names)[number]
@@ -69,17 +70,18 @@ export const PLAIN_PROSE = `.prose:not(${["sm", "base", "lg", "xl", "2xl"].map(s
 export const hasPastedCss = (paste?: ContentList) => !!paste?.elements.some(({ classes }) => classes.includes("tag-body"))
 
 /** The whole CSS file of an AI block. FormulaCMS adds no background, no text colour and no font of its own.
- * `held`: the text of before, in which a pasted size gave way too. A block that was held then still opens. `pasted`: the pasted CSS colours the formatted text itself. */
-export function styleOf(type: string, held = false, pasted = false) {
+ * `held`: the text of before, in which a pasted size gave way too. A block that was held then still opens. `pasted`: the pasted CSS colours the formatted text itself.
+ * `body`: with parts of the site in it, a line without a colour keeps the line colour of the site, for which those parts are written. */
+export function styleOf(type: string, held = false, pasted = false, body = "") {
   const both = (of: string[], value: string) => ["", "invert-"].flatMap(form => of.map(name => `  --tw-prose-${form}${name}: ${value};\n`)).join("")
-  const plain = `[data-block="${type}"] {\n  --public-block-padding: 0;\n  --block-border-colour: currentColor;\n}\n`
+  const plain = `[data-block="${type}"] {\n  --public-block-padding: 0;\n${body.includes(partMark) ? "" : "  --block-border-colour: currentColor;\n"}}\n`
   return pasted ? `${plain}[data-block="${type}"] ${PLAIN_PROSE} {\n  font-size: inherit;\n  line-height: inherit;\n}\n` : plain +
     `[data-block="${type}"] .prose {\n${both(words, "currentColor")}${both(lines, "color-mix(in oklab, currentColor 10%, transparent)")}  --tw-prose-invert-pre-bg: rgb(0 0 0 / 80%);\n${held ? "" : `}\n[data-block="${type}"] ${PLAIN_PROSE} {\n`}  font-size: inherit;\n  line-height: inherit;\n}\n`
 }
 
 /** The code that AI wrote as a block of this site: it stays in its place, and its corners are the pasted ones. */
 export function adaptPaste({ type, paste, body, firstTag }: { type: string; paste?: ContentList; body: string; firstTag?: number }) {
-  return { styleSource: styleOf(type, false, hasPastedCss(paste)), body: keepInPlace(body, firstTag,
+  return { styleSource: styleOf(type, false, hasPastedCss(paste), body), body: keepInPlace(body, firstTag,
     name => name.replace(corner, (_, side = "", size: string) => `rounded${side}-[${radius[size]}]`)) }
 }
 
@@ -167,7 +169,7 @@ export type Adapted = {
 
 /** The second check: every difference that is not in the closed list, and every change of the list that is missing. Empty: right. */
 export function adaptationFaults({ type, paste, before, after, styleSource, firstTag, spacingRemStep }: Adapted): string[] {
-  const faults = styleSource === styleOf(type, false, hasPastedCss(paste)) ? [] : ["the CSS file is not the fixed text of an AI block"]
+  const faults = styleSource === styleOf(type, false, hasPastedCss(paste), after) ? [] : ["the CSS file is not the fixed text of an AI block"]
   const [was, is] = [readTags(before, firstTag), readTags(after)]
   if (!was || !is) return [...faults, "the code is not one section"]
   if (was.rest !== is.rest) {

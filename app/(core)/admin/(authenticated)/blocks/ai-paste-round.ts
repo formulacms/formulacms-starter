@@ -17,7 +17,7 @@ import { aiBlockFrom, readPaste } from "@/lib/blocks/authoring/code/answer-block
 import { formLines } from "@/lib/blocks/authoring/code/form-block"
 import { cardLinkLines } from "@/lib/blocks/authoring/code/card-links"
 import { checkBlockName, diagnostic, hasCodeName, noAnswer, pasteRefusals, sizeWarning, type Reason } from "@/lib/blocks/authoring/code/paste-feedback"
-import { buildableScript, isInstalled, keepScript, marksWithoutPlace } from "@/lib/blocks/authoring/code/keep-script"
+import { isInstalled, keepScript, marksWithoutPlace } from "@/lib/blocks/authoring/code/keep-script"
 import { keepCss } from "@/lib/blocks/authoring/code/keep-css"
 import { withLooseCss } from "@/lib/blocks/authoring/code/loose-css"
 import { withoutIconShapes } from "@/lib/blocks/authoring/code/content-list"
@@ -113,7 +113,7 @@ export async function freeName(label: string, root = process.cwd()) {
 
 /** The script of the block, and what its site owner must know about it beside what the block could not take over. */
 function scriptOf({ script, lost }: ReturnType<typeof keepScript>, { body, notCopied: before }: { body: string; notCopied: NotCopied }) {
-  const missing = script ? buildableScript(script, isInstalled).missing.map(value => ({ key: "script-package" as const, value, at: Infinity })) : []
+  const missing = (script?.packages ?? []).filter(name => !isInstalled(name)).map(value => ({ key: "script-package" as const, value, at: Infinity }))
   return { script, notCopied: [...before, ...notCopied([...lost, ...(script ? marksWithoutPlace(script, body) : []), ...missing], [])] }
 }
 

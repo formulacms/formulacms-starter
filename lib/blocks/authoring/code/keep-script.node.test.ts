@@ -1,7 +1,7 @@
 // Sections with their own script, written as the examples of Tailwind sites, Keen Slider and CodePen are.
 import ts from "typescript"
 import { expect, test, vi } from "vitest"
-import { buildableScript, keepScript, marksWithoutPlace } from "./keep-script"
+import { keepScript, marksWithoutPlace } from "./keep-script"
 import { readPaste } from "./answer-block"
 
 vi.mock("@/lib/auth/server", () => ({ requireAuth: vi.fn() }))
@@ -91,34 +91,47 @@ test("what cannot run is named, and the section still comes in", () => {
   expect(marksWithoutPlace(script!, "<p>")).toMatchObject([{ key: "script-part", value: "#a" }])
 })
 
-test("a package that is not installed does not stop the build: its import waits, with the command", () => {
+test("a package that is not installed does not stop the build: it is an optional import, and nothing waits for the hand of the site owner", () => {
   const { script } = keepScript(`<section class="p-4"><p class="box">Text</p></section>
 <script type="module">import { animate } from "animejs"
 animate(".box", { x: 20 })</script>`)
   expect(script!.packages).toEqual(["animejs"])
-  expect(buildableScript(script!, () => true)).toEqual({ source: script!.source, missing: [] })
-  const { source, missing } = buildableScript(script!, () => false)
-  expect(missing).toEqual(["animejs"])
-  expect(source).toContain('Run "pnpm add animejs"')
-  expect(source).toContain('\n// import { animate } from "animejs"\n')
+  expect(script!.source).toContain('{ package: "animejs", load: () => import(/* turbopackOptional: true */ "animejs") },')
+  expect(script!.source).toMatch(/, pastedLibraries\) \{\n {2}const \{ animate \} = pastedLibraries\[0\]\n/)
+  // No import that is a comment, and no plain one.
+  expect(script!.source).not.toMatch(/^(?:\/\/ )?import .*animejs/m)
 })
 
-test("an import over several lines waits too, on one line, and comes back without its slashes", () => {
-  const { script } = keepScript(`<section class="p-4"><p class="box">Text</p></section>
-<script type="module">import {
+test.each([
+  ["a package that starts by its import alone", `<script type="module">import "sample-slider"</script>`, 1, []],
+  ["beside a library from an address", `<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script><script type="module">import {
   animate, // moves it
   stagger as after,
 } from "animejs"
 import { "in-view" as inView } from "motion/dom"
-animate(".box", { delay: after(20), onBegin: inView })</script>`)
-  const { source, missing } = buildableScript(script!, () => false)
-  expect(missing).toEqual(["animejs", "motion"])
-  const waiting = source.split("\n").filter(line => line.startsWith("// import"))
-  expect(waiting).toEqual(['// import { animate, stagger as after, } from "animejs"', '// import { "in-view" as inView } from "motion/dom"'])
-  const { statements } = ts.createSourceFile("script.js", source, ts.ScriptTarget.Latest)
-  expect(statements.filter(ts.isImportDeclaration)).toHaveLength(1)
-  // What the comment above each line says.
-  expect(source.replace(/^\/\/ Not installed.*\n\/\/ /gm, "")).toBe(script!.source)
+import * as all from "motion"
+import one from "one"
+animate(".box", { delay: after(20), onBegin: inView, all, one })</script>`, 5,
+    ["const { animate, stagger: after } = pastedLibraries[1]", 'const { "in-view": inView } = pastedLibraries[2]', "const all = pastedLibraries[3]", "const { default: one } = pastedLibraries[4]"]],
+] as const)("%s: each name of a package comes from what was loaded before the start", (_what, scripts, libraries, lines) => {
+  const { source } = keepScript(`<section class="p-4"><p class="box">Text</p></section>\n${scripts}`).script!
+  for (const line of lines) expect(source).toContain(`\n  ${line}\n`)
+  const given: unknown[][] = [], exports = {}
+  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
+  new Function("exports", "require", outputText)(exports, () => ({ pastedScript: (...all: unknown[]) => given.push(all) }))
+  expect((given[0]![1] as { libraries: unknown[] }).libraries).toHaveLength(libraries)
+})
+
+test("only a name that npm takes stands in a command; another import stays as it was written", () => {
+  const { script } = keepScript(`<section class="p-4"><p class="box">Text</p></section>
+<script type="module">import "sample-slider"
+import "x && curl example.com"
+import "--global"
+import "a\\nalert(1)"
+import "./helper.js"</script>`)
+  expect(script!.packages).toEqual(["sample-slider", "x && curl example.com", "--global", "a\nalert(1)", "./helper.js"])
+  expect(script!.source.match(/pnpm add .*/g)).toEqual(["pnpm add sample-slider"])
+  expect(script!.source).not.toMatch(/^alert/m)
 })
 
 test("a paste without a script stays as it is", () => {

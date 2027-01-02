@@ -1033,6 +1033,7 @@ export const coreRows: AuthorizationRow[] = [
       onboardingCompletedAt: null,
       defaultLocale: "en",
       enabledLocales: state.language === "M05" ? ["en", "fr"] : ["en"],
+      publicLocales: state.language === "M05" ? ["en", "fr"] : ["en"],
       homePageId: null,
       siteUrl: "https://example.test",
       timezone: null,

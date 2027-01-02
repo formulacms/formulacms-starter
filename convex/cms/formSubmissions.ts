@@ -353,14 +353,14 @@ export const submitForm = mutation({
     if (address === null) return unavailable
     if (args.trap.trim()) return null
 
-    const { enabledLocales, languageVersion, timezone } = await ctx.runQuery(api.cms.settings.getSiteConfig, {})
+    const { publicLocales, languageVersion, timezone } = await ctx.runQuery(api.cms.settings.getSiteConfig, {})
     const pageId = args.menu === undefined && args.pageId ? ctx.db.normalizeId("pages", args.pageId) ?? undefined : undefined
     let blocks: readonly (Block | StoredBlock)[] = []
     if (pageId) {
       const page = await ctx.runQuery(api.cms.pages.getPublicPageById, { id: pageId, locale: args.locale, languageVersion })
       blocks = (page?.content as Record<string, { blocks?: Block[] }> | undefined)?.[args.locale]?.blocks ?? []
-    } else if (args.menu !== undefined && enabledLocales.includes(args.locale)) {
-      // The menu keeps the blocks of a language that the site does not have now, so the language is checked here.
+    } else if (args.menu !== undefined && publicLocales.includes(args.locale)) {
+      // The menu query gives the owner a hidden language too, so the language is checked here.
       const menu = await ctx.runQuery(api.cms.menus.getWithResolvedLinks, { slug: MENU_WITH_BLOCKS, locale: args.locale, languageVersion })
       blocks = panelBlocks(menu?.nav.find(({ id }) => id === args.menu)?.panel) ?? []
     }

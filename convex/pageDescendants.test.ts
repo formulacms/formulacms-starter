@@ -48,6 +48,7 @@ async function fixture(locales = ["en", "fr"], transactionLimits = false) {
       expectedReleaseGeneration: l.releaseGeneration,
     })
   }
+  for (const locale of locales) await publish(home, locale)
   const move = async (pageId: Id<"pages">, parentId: Id<"pages">) => {
     const p = await clocks(pageId)
     return owner.mutation(api.cms.publication.saveEditorDraft, {

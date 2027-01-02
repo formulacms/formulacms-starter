@@ -1,8 +1,10 @@
-import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, LINE_AXES, type ColourAxis, type LineAxis, type PictureAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, LINE_AXES, type ColourAxis, type LineAxis, type PictureAxis, type ThemeAxis } from "@/lib/blocks/visual-tweak/map-target"
 import { givesBorder } from "@/lib/blocks/visual-tweak/responsive-spacing"
 import { colourName, colourSuffix, emitScopedSpacingUtility, findExpectedSpacingUtility, heldByCondition, isColour, isLook, isRich, scopedSpacingSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
 import type { SiteColour } from "@/lib/blocks/authoring/style-values"
 import { fixedSiteMode } from "@/lib/site-mode"
+import { darkVariant } from "@/lib/site/container-theme"
+import { elementsOf, targetOn } from "./part-element"
 import { isPasted } from "./pasted-states"
 import type { EditRow, PendingEdits, PendingTweakTarget } from "./visual-tweak-reducer"
 
@@ -25,6 +27,8 @@ export type ColourRow = {
   value?: string
   /** Shown only: a pick could not change it safely. */
   locked?: boolean
+  /** The line is a ring of a part: a pick puts a border in its place, in both modes. */
+  ring?: boolean
   /** The site gives this colour to the part itself: it does not come from round it. */
   given?: boolean
   /** A border without a class for its colour: it can have the border colour of the site. */
@@ -36,7 +40,7 @@ export type ColourRow = {
   /** The sides of a border have different colours: each one, in place of one name. */
   mixed?: { name?: string; value?: string }[]
 }
-export const lookRow = (target: PendingTweakTarget, axis: ColourAxis | LineAxis | PictureAxis, suffix: string | null): EditRow =>
+export const lookRow = (target: PendingTweakTarget, axis: ThemeAxis | ColourAxis | LineAxis | PictureAxis, suffix: string | null): EditRow =>
   ({ path: target.loc, axis, edit: { suffix: suffix ?? "", valueRem: 0, target, ...(suffix === null ? { remove: true } : {}) } })
 
 /** `indigo-600`, `[#0e7490]`, `(--panel)`, `primary` or `blue-500/20`: no colour that is not one. */
@@ -47,7 +51,7 @@ const opacity = (name?: string | null) => { const match = name && NAME.exec(name
 
 /** The colour that a tag holds in the draft, null without one. Undefined: nobody
  *  can say which one shows, or the class cannot be changed safely. */
-function colourOf(target: PendingTweakTarget, axis: ColourAxis, edits: PendingEdits): string | null | undefined {
+export function colourOf(target: PendingTweakTarget, axis: ColourAxis, edits: PendingEdits): string | null | undefined {
   const edit = edits[target.loc]?.[axis]
   if (edit) return edit.remove ? null : colourName(edit.suffix)
   const important = target.sourceClassTokens.filter((token) => /(?:^|:)!|!$/.test(token)).map((token) => token.replace(/(^|:)!|!$/g, "$1"))
@@ -61,11 +65,14 @@ function colourOf(target: PendingTweakTarget, axis: ColourAxis, edits: PendingEd
 const hidesHover = (target: PendingTweakTarget, use: ColourUse, edits: PendingEdits) =>
   use === "hover:background-color" && colourOf(target, "dark:background-color", edits) !== null
 
+/** Whether a class on this tag comes in place of the one that the kit or the part itself has (tailwind-merge). */
+const replaces = ({ tag, component }: PendingTweakTarget) => component === "part" || /^[A-Z]/.test(tag)
+
 /** A colour class that the element has and its tag in the block does not: a part of the site round it gave it,
  *  and nobody can say which of the two wins. A tag of the kit puts the class of the block in place of its own. */
 const isGiven = (element: Element | undefined, target: PendingTweakTarget, use: ColourUse, edits: PendingEdits) => {
   const own = edits[target.loc]
-  return !!element && !/^[A-Z]/.test(target.tag) && !own?.[use] && !own?.[`dark:${use}`] && !element.classList.contains(`draft:${use}`) && !element.classList.contains(`draft:dark:${use}`) &&
+  return !!element && !replaces(target) && !own?.[use] && !own?.[`dark:${use}`] && !element.classList.contains(`draft:${use}`) && !element.classList.contains(`draft:dark:${use}`) &&
     [...element.classList].some((token) => !target.sourceClassTokens.includes(token) && !target.originalSourceClassTokens?.includes(token) &&
       (colourSuffix(token, use) !== null || colourSuffix(token, `dark:${use}`) !== null))
 }
@@ -74,7 +81,7 @@ const isGiven = (element: Element | undefined, target: PendingTweakTarget, use: 
 export const proseOf = (element: Element) => [...element.children].find((child) => child.classList.contains("prose"))
 /** What the variant `rich` of app/globals.css colours, for a class that has no CSS yet. */
 export const RICH_WORDS = "& > .prose, & > .prose :where(p, h1, h2, h3, h4, h5, h6, li, strong, em, a, blockquote, figcaption, th, td, code):not(:where(pre *)), & > .prose :where(li)::marker"
-const wordsOf = (element: Element) => { const prose = proseOf(element); return prose?.querySelector("p, h1, h2, h3, h4, h5, h6") ?? prose ?? element }
+export const wordsOf = (element: Element) => { const prose = proseOf(element); return prose?.querySelector("p, h1, h2, h3, h4, h5, h6") ?? prose ?? element }
 const isWords = (use: ColourUse) => use === "color" || use === "rich:color"
 
 export const UNSEEN = /^transparent$|^rgba\(.*, 0\)$|\/ 0\)$/
@@ -104,8 +111,7 @@ function lockedColour(element: Element | undefined, use: ColourUse, dark: boolea
 
 /** The colour that a tag itself shows for one use: in dark mode its `dark:` class goes first. */
 function shownColour(target: PendingTweakTarget, use: ColourUse, edits: PendingEdits, dark: boolean, element?: Element) {
-  const given = isGiven(element, target, use, edits)
-  if (given || target.component === "part") return given ? undefined : null
+  if (isGiven(element, target, use, edits)) return undefined
   const [plain, night] = [colourOf(target, use, edits), colourOf(target, `dark:${use}`, edits)]
   return plain === undefined || night === undefined ? undefined
     : dark ? night ?? (hidesHover(target, use, edits) ? null : plain) : plain
@@ -118,20 +124,27 @@ function pastedColour(element: Element | undefined, use: ColourUse): string | un
   return value === (use === "border-color" ? getComputedStyle(element).color : element.parentElement && drawnColour(element.parentElement, use === "rich:color" ? "color" : use)) ? undefined : value
 }
 
+/** The mode in which an element is drawn: the nearest container with a theme decides, or else the page. */
+export const isDark = (element: Element | undefined) => !!element?.closest(".dark, .light")?.classList.contains("dark")
+
 /** The whole block: one row for each colour with all its uses, in the order of the block.
- *  `at`: the element of a tag. `given`: also the colours that a part of the site gives to a tag. */
-export function blockRows(targets: readonly PendingTweakTarget[], edits: PendingEdits, dark: boolean, at?: (target: PendingTweakTarget) => Element | undefined, given = false, uses: readonly ColourUse[] = USES): ColourRow[] {
+ *  `dark`: the mode, or for each tag its own. `at`: the element of a tag. `given`: also the colours that a part of the site gives to a tag. */
+export function blockRows(targets: readonly PendingTweakTarget[], edits: PendingEdits, mode: boolean | ((target: PendingTweakTarget) => boolean), at?: (target: PendingTweakTarget) => Element | undefined, given = false, uses: readonly ColourUse[] = USES): ColourRow[] {
   const rows = new Map<string, ColourRow>()
   for (const use of uses)
     for (const target of targets) {
       const element = at?.(target)
+      // Without an element nobody can say what this part shows.
+      if (target.component === "part" && !element) continue
+      const dark = typeof mode === "boolean" ? mode : mode(target)
       if (!given && shownColour(target, use, edits, dark) === null) {
         // The CSS of the paste gives this colour. A pick writes a class, and that wins.
         const value = pastedColour(element, use)
         if (!value) continue
-        const row = rows.get(value) ?? { places: [], dark, name: value, value }
+        const key = `${dark} ${value}`
+        const row = rows.get(key) ?? { places: [], dark, name: value, value }
         row.places.push({ use, target })
-        rows.set(value, row)
+        rows.set(key, row)
         continue
       }
       const name = shownColour(target, use, edits, dark, element)
@@ -141,10 +154,11 @@ export function blockRows(targets: readonly PendingTweakTarget[], edits: Pending
       // A row has the opacity only when all its tags have the same one.
       const locked = "locked" in found
       const base = locked ? `${use} ${found.name} ${name}` : withoutOpacity(found.name)
-      const row = rows.get(base) ?? { places: [], dark, ...found }
+      const key = `${dark} ${base}`
+      const row = rows.get(key) ?? { places: [], dark, ...found }
       if (row.name !== found.name) row.name = base
       row.places.push({ use, target })
-      rows.set(base, row)
+      rows.set(key, row)
     }
   return [...rows.values()]
 }
@@ -155,6 +169,24 @@ const lineOf = (target: PendingTweakTarget, axis: LineAxis, edits: PendingEdits,
   if (edit) return edit.remove ? null : edit.suffix
   const token = findExpectedSpacingUtility(tokens, axis, "desktop")
   return token && scopedSpacingSuffix(token, axis, "desktop")
+}
+/** One way of writing for one colour: `lab()`, `oklch()` and `#0a0a0a` can be the same. Nothing for a text that is no colour. */
+export function written(colour: string) {
+  const { style } = new Option()
+  style.color = colour
+  const pixel = style.color && typeof OffscreenCanvas !== "undefined" && new OffscreenCanvas(1, 1).getContext("2d")
+  if (!pixel) return style.color
+  pixel.fillStyle = colour
+  pixel.fillRect(0, 0, 1, 1)
+  const [red, green, blue, share] = pixel.getImageData(0, 0, 1, 1).data
+  return `#${[red, green, blue, ...(share < 255 ? [share] : [])].map((part) => part.toString(16).padStart(2, "0")).join("")}`
+}
+
+/** The line that a part draws with a shadow in place of a border (`ring-1`): its colour, when somebody sees it. */
+export function ringOf(element: Element, target: PendingTweakTarget) {
+  if (target.component !== "part" || ![...element.classList].some((token) => (scopedSpacingSuffix(token, "ring", "desktop") ?? "0") !== "0")) return undefined
+  const shadows = getComputedStyle(element).boxShadow.split(/,(?![^(]*\))/)
+  return shadows.map((shadow) => /^(.+?) 0px 0px 0px (?!0px)[\d.]+px(?: inset)?$/.exec(shadow.trim())?.[1]).find((colour) => colour && !UNSEEN.test(colour))
 }
 /** A class that can draw the line of the tag itself again over `border-none`, and that None cannot take out. */
 const redraws = (token: string, conditional: boolean) => {
@@ -167,7 +199,8 @@ const redraws = (token: string, conditional: boolean) => {
 function borderLine(element: Element, target: PendingTweakTarget, { sides, locked }: PartBorder, given: boolean, edits: PendingEdits) {
   const change = (axis: LineAxis, suffix: string | null) => lookRow(target, axis, suffix)
   const none = lineOf(target, "border-style", edits) === "none"
-  const styles = LINE_AXES.filter((axis) => axis !== "border-width")
+  const styles = LINE_AXES.filter((axis) => axis !== "border-width" && axis !== "ring")
+  const ring = ringOf(element, target) ? [change("ring", "0")] : []
   // What None took away comes back: from the source, or after a Save from the block as it was before.
   const back = !none ? [] : styles.flatMap((axis) => {
     const was = [target.sourceClassTokens, target.originalSourceClassTokens ?? []].map((tokens) => lineOf(target, axis, {}, tokens)).find((style) => style && style !== "none")
@@ -179,12 +212,14 @@ function borderLine(element: Element, target: PendingTweakTarget, { sides, locke
   // A border that is transparent in each mode and under the pointer is None already.
   const drawn = sides.length > 0 || SIDES.every((side) => !(parseFloat(getComputedStyle(element).getPropertyValue(`border-${side}-width`)) > 0)) ||
     [...element.classList].some((token) => COLOUR_AXES.some((axis) => axis.includes("border") && !["transparent", undefined].includes(colourSuffix(token, axis)?.replace(/^.*-/, ""))))
-  const show = [...back, ...(given || none || sides.length ? [] : [change("border-width", "1")])]
-  const hide = [change("border-style", "none"), ...styles.flatMap((axis) => axis !== "border-style" && lineOf(target, axis, edits) !== null ? change(axis, null) : [])]
+  const show = [...ring, ...back, ...(given || none || sides.length ? [] : [change("border-width", "1")])]
+  const plain = [change("border-style", "none"), ...styles.flatMap((axis) => axis !== "border-style" && lineOf(target, axis, edits) !== null ? change(axis, null) : [])]
+  const isRing = ring.length > 0 && !sides.length
+  const hide = isRing ? ring : [...ring, ...plain]
   const saves = (rows: EditRow[]) => target.editable && !rows.some(({ axis }) => heldByCondition(conditionalClassTokens, axis, "desktop"))
   return {
     show: saves(show) ? show : undefined,
-    hide: none || (!given && !sides.length) || (sure && !drawn) ? [] : sure && saves(hide) ? hide : undefined,
+    hide: !isRing && (none || (!given && !sides.length) || (sure && !drawn)) ? [] : (sure || isRing) && saves(hide) ? hide : undefined,
   }
 }
 
@@ -195,6 +230,7 @@ function borderRow(element: Element, target: PendingTweakTarget, border: PartBor
   const given = BORDER_AXES.flatMap((axis, index) => widths.some((token) => givesBorder(token, axis)) ? sideUse(SIDES[index]) : [])
   const { hide, show } = borderLine(element, target, border, given.length > 0, edits)
   const none = lineOf(target, "border-style", edits) === "none" || !border.sides.length
+  const ring = ringOf(element, target)
   const sides = !none ? border.sides : given.length ? given : SIDES.map(sideUse)
   // In dark mode a `dark:` class of all sides draws over the plain class of one side. After None each side takes the new colour.
   const useOf = (side: SideUse): ColourUse =>
@@ -207,7 +243,7 @@ function borderRow(element: Element, target: PendingTweakTarget, border: PartBor
       return rows.length ? rows : [{ places: [{ use: "border-color", target }], dark, locked: true }]
     }
     return uses.some((use) => shownColour(target, use, edits, dark, element) === undefined) ? []
-      : [{ places: uses.map((use) => ({ use, target })), dark, hide, show, given: given.length > 0 && !show.length }]
+      : [{ places: uses.map((use) => ({ use, target })), dark, hide, show, given: given.length > 0 && !show.length, ...(ring && { name: ring, value: ring, ring: true }) }]
   }
   const drawn = sides.map((side) => drawnColour(element, side))
   const one = new Set(drawn).size === 1
@@ -219,7 +255,7 @@ function borderRow(element: Element, target: PendingTweakTarget, border: PartBor
   const usual = one && !row && uses[0] === "border-color"
   return [{ places: [{ use: "border-color", target }], dark, ...lockedColour(element, "border-color", dark), given: true, usual, hide, mixed,
     // On a card of a list the class would colour the line of the list too.
-    locked: border.locked || (!isPasted(element) && (!usual || !(/^[A-Z]/.test(target.tag) || drawnColour(element, "border-color") === getComputedStyle(element).color))) }]
+    locked: border.locked || (!isPasted(element) && (!usual || !(replaces(target) || drawnColour(element, "border-color") === getComputedStyle(element).color))) }]
 }
 
 /** A part selected: its own colours, and the text colour that it gets from round it, as the browser draws it. `rich`: a formatted text.
@@ -227,16 +263,15 @@ function borderRow(element: Element, target: PendingTweakTarget, border: PartBor
 export function partRows(element: Element, targets: readonly PendingTweakTarget[], edits: PendingEdits, dark: boolean, link?: string, border?: PartBorder, rich = false): ColourRow[] {
   const chain: { element: Element; target: PendingTweakTarget }[] = []
   for (let node: Element | null = element; node; node = node.parentElement) {
-    const loc = node.getAttribute("data-tweak-loc")
-    const target = loc && targets.find((target) => target.loc === loc)
+    const target = targetOn(node, targets)
     if (target) chain.push({ element: node, target })
   }
   if (!chain.length) return []
-  const read = (index: number, use: ColourUse) => shownColour(chain[index].target, use, edits, dark, chain[index].element)
+  const read = (index: number, use: ColourUse) => shownColour(chain[index].target, use, edits, isDark(chain[index].element), chain[index].element)
   const rows: ColourRow[] = []
   const holder = chain.findIndex((_, index) => !["current", "inherit", null].includes(read(index, "color") as string | null))
   const name = holder < 0 ? null : read(holder, "color")
-  const { tag } = chain[0].target
+  const { tag, component } = chain[0].target
   // The words of a link or a button are the link: its class changes, not the label's.
   const label = tag === "Text" ? chain.findIndex(({ element }) => element.matches("a,button")) : -1
   const part = holder >= 0 && holder <= label ? holder : Math.max(label, 0)
@@ -257,17 +292,17 @@ export function partRows(element: Element, targets: readonly PendingTweakTarget[
       : picked && NAME.test(picked) ? { name: picked } : name && NAME.test(name) && words === shown(holder) ? { name, given } : { name: words, value: words, given }) })
   } else if (name && NAME.test(name) && (holder === 0 || shown(0) === shown(holder))) rows.push({ ...row, name })
   // A long formatted text of the kit can draw a colour that no class of the block sets.
-  else if (value && isText && (isShort || isInput || !/^[A-Z]/.test(tag)))
+  else if (value && isText && (isShort || isInput || component === "part" || !/^[A-Z]/.test(tag)))
     rows.push({ ...row, ...(read(part, "color") === undefined ? lockedColour(chain[part].element, "color", dark)! :
       { name: value, value, given: value !== drawnColour(chain[part].element.parentElement!, "color") }) })
   const own = chain.filter(({ target }, index) => !index || target.loc === link)
   const box = own.at(-1)!
-  const others = USES.slice(2).flatMap((use) => use === "border-color" && border && box.target.component !== "part" ? borderRow(box.element, box.target, border, edits, dark) : blockRows(own.map(({ target }) => target), edits, dark, (target) => own.find((part) => part.target === target)?.element, true, [use]))
-  if (box.target.component !== "part" && !others.some(({ places }) => places[0].use === "background-color") && ["transparent", null].includes(read(chain.indexOf(box), "background-color") as string | null)) {
+  const others = USES.slice(2).flatMap((use) => use === "border-color" && border ? borderRow(box.element, box.target, border, edits, dark) : blockRows(own.map(({ target }) => target), edits, dark, (target) => own.find((part) => part.target === target)?.element, true, [use]))
+  if (!others.some(({ places }) => places[0].use === "background-color") && ["transparent", null].includes(read(chain.indexOf(box), "background-color") as string | null)) {
     // A tag of the kit puts the class of the block in place of its own; over the CSS of the block no pick is sure to win,
     // but over the CSS of a pasted section it is.
     const drawn = drawnColour(box.element, "background-color") === around(box.element, "background-color") ? undefined : lockedColour(box.element, "background-color", dark)
-    others.unshift({ places: [{ use: "background-color", target: box.target }], dark, ...drawn, ...(drawn && { given: true, locked: !isPasted(box.element) && !/^[A-Z]/.test(box.target.tag) }) })
+    others.unshift({ places: [{ use: "background-color", target: box.target }], dark, ...drawn, ...(drawn && { given: true, locked: !isPasted(box.element) && !replaces(box.target) }) })
   }
   return [...rows, ...others]
 }
@@ -312,8 +347,8 @@ export const takesOwn = ({ places, dark, given, name }: ColourRow, edits: Pendin
   })
 })
 
-/** A tag that puts the class of the block in place of its own. */
-const KIT = /^(?:Button|KitIcon)$/
+/** A tag that puts the class of the block in place of its own, and would draw its own again without one. */
+const isKit = ({ tag, component }: PendingTweakTarget) => component === "part" || /^(?:Button|KitIcon)$/.test(tag)
 /** The changes of one pick: one step for Undo. The site's colour follows light and dark
  *  itself, so the `dark:` class leaves. It stays with the new name for an opacity of its own, or to show at all.
  *  `own`, a colour of the block: only the mode that is seen changes. Without a name the colour leaves, in both modes. */
@@ -323,7 +358,7 @@ export function pickColour({ places, name: shown, dark, given, hide, show = [] }
     const change = (axis: ColourAxis, suffix: string | null) => lookRow(target, axis, suffix)
     const night = `dark:${use}` as const
     const [plain, other] = [use, night].map((axis) => colourOf(target, axis, edits))
-    const both = fixedSiteMode() !== "light"
+    const both = dark || fixedSiteMode() !== "light"
     const siteAtNight = at(target).some(({ classList }) => [...classList].some((token) => colourSuffix(token, night) !== null))
     // In dark mode a class of all sides draws over the plain class of one side.
     const wide = isSide(use) ? colourOf(target, "dark:border-color", edits) : null
@@ -334,7 +369,7 @@ export function pickColour({ places, name: shown, dark, given, hide, show = [] }
     })
     if (name === null) {
       // Without a class the site's part would draw its own background again after Save, also the one it has in dark mode only.
-      if (KIT.test(target.tag)) {
+      if (isKit(target)) {
         const givenAtNight = other !== null || (both && siteAtNight)
         return [...(plain !== "transparent" ? [change(use, "transparent")] : []), ...(givenAtNight && other !== "transparent" ? [change(night, "transparent")] : [])]
       }
@@ -362,7 +397,7 @@ export function pickColour({ places, name: shown, dark, given, hide, show = [] }
     const rest = sides(dark ? "" : "dark:").map((side) => change(side.axis, name + opacity(side.name)))
     if (dark && !show.length && opacity(plain) === undefined && opacity(other) !== undefined) return [change(night, name + opacity(other)), ...rest]
     // A dark class that the site gives, or one of all sides, would draw over the plain one.
-    const over = both && (wide !== null || siteAtNight && other === null || KIT.test(target.tag) && other !== null)
+    const over = both && (wide !== null || siteAtNight && other === null || isKit(target) && other !== null)
     const last = opacity(other) ?? opacity(wide) ?? kept
     return [change(use, name + kept), ...rest, ...(other || over ? [change(night, last === kept && !over && !hidesHover(target, use, edits) ? null : name + last)] : [])]
   })]
@@ -387,11 +422,15 @@ export function colourValue(name: string, site: readonly SiteColour[]): string {
   return site.find((colour) => colour.name === name)?.value ?? `var(--color-${name})`
 }
 
+/** The classes of a part's own that a change pushed out, for each time that it is drawn and each kind of change. The
+ *  browser no longer has them once the change is saved, so the editor keeps them as long as its history, for Undo. */
+export type PushedOut = Map<string, string[]>
+
 /** Draws the colours of the draft in the canvas as they will be after Save: the class itself
  *  changes, so `hover:`, `dark:` and screen sizes of the paste still win. A site colour that the
  *  block did not use before has no CSS yet, so it gets a rule here. It stands after all of Tailwind's:
  *  its weight gives it the rank of the class. The answer takes all of it away. */
-export function paintColours(doc: Document, rows: readonly EditRow[], site: readonly SiteColour[]): () => void {
+export function paintColours(doc: Document, rows: readonly EditRow[], site: readonly SiteColour[], pushedOut: PushedOut = new Map()): () => void {
   const undo: (() => void)[] = []
   const rules = new Set<string>()
   const order = (row: EditRow) => (COLOUR_AXES as readonly string[]).indexOf(row.axis)
@@ -401,29 +440,34 @@ export function paintColours(doc: Document, rows: readonly EditRow[], site: read
     const next = edit.remove ? [] : [emitScopedSpacingUtility(axis, edit.suffix, "desktop")]
     // The two classes that None and a first border add can have no CSS yet either.
     if (next[0] === "border") rules.add(":where(.border) { border-width: 1px; border-style: solid; }")
+    if (next[0] === "ring-0") rules.add(".ring-0 { --tw-ring-shadow: 0 0 #0000; }")
     if (next[0] === "border-none") rules.add(".border-none { --tw-border-style: none; border-style: none; }")
     if (axis === "opacity" && next.length) rules.add(`.${next[0]} { opacity: ${edit.suffix}%; }`)
     if (isColour(axis) && next.length && (KEPT.test(colour) || site.some(({ name }) => name === withoutOpacity(colour)))) {
       const name = `.${next[0].replace(/[^\w-]/g, "\\$&")}`
       const [dark, hover] = [axis.startsWith("dark:"), axis.includes("hover:")]
       // Over a normal background, under the `dark:` and `focus:` that Tailwind ranks after `hover:`.
-      const selector = dark ? `${name}:is(.dark *)${hover ? ":where(:hover)" : ""}` : hover ? `${name}:where(:hover)`
+      const selector = dark ? `${name}${darkVariant()}${hover ? ":where(:hover)" : ""}` : hover ? `${name}:where(:hover)`
         // In `.prose` the rule needs the weight of a class: `.prose` sets a colour itself.
         : `:where(${name}), .prose:where(${name})`
       const colours = `${axis.replace(/^.*:/, "")}: ${colourValue(colour, site)};`
       const rule = isRich(axis) ? `${dark ? selector : name} { ${RICH_WORDS} { ${colours} } }` : `${selector} { ${colours} }`
       rules.add(hover ? `@media (hover: hover) { ${rule} }` : rule)
     }
-    for (const element of doc.querySelectorAll("[data-tweak-loc]")) {
-      if (element.getAttribute("data-tweak-loc") !== edit.target.loc) continue
-      const replaced = [...element.classList].filter((token) => scopedSpacingSuffix(token, axis, "desktop") !== null)
+    const isOwn = (token: string) => edit.target.component === "part" && !edit.target.sourceClassTokens.includes(token)
+    for (const [index, element] of elementsOf(doc, edit.target).entries()) {
+      const key = `${edit.target.sourcePath ?? edit.target.loc} ${index} ${axis}`
+      // A removal takes only what stands on the tag: a class of the part's own stays after Save too.
+      const replaced = [...element.classList].filter((token) => scopedSpacingSuffix(token, axis, "desktop") !== null && !(edit.remove && isOwn(token)))
+      if (replaced.some(isOwn)) pushedOut.set(key, replaced.filter(isOwn))
       // React writes the whole list: once it has drawn the saved source the mark is gone, and the new class stays.
       const mark = `draft:${axis}`
       element.classList.remove(...replaced)
-      element.classList.add(...next, mark)
+      const drawn = edit.remove ? (pushedOut.get(key) ?? []).filter((token) => !element.classList.contains(token)) : next
+      element.classList.add(...drawn, mark)
       undo.push(() => {
         if (!element.classList.contains(mark)) return
-        element.classList.remove(...next, mark)
+        element.classList.remove(...drawn, mark)
         element.classList.add(...replaced)
       })
     }

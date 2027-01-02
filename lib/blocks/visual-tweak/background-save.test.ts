@@ -12,6 +12,7 @@ import { blockTypeToCurrentSpecs, loadCurrentBlockDefinition } from "../authorin
 import { parseBlockSpecJson, persistBlockSpec, setBlockArchived, updateBlockType } from "../authoring/persist"
 import { readManifest } from "../authoring/registration"
 import { saveBackground, undoBackground } from "./background-save"
+import { applyClassOperationFileBatch } from "./class-operation-files"
 import { hashTweakSource } from "./class-operations"
 import { enumerateTweakLocations } from "./tweak-loc-core.cjs"
 
@@ -72,6 +73,32 @@ test("Save adds the picture and its field together, and Undo gives both files ba
   expect(gate).toHaveBeenCalledOnce()
   const { checkpointId } = saved as { checkpointId: string }
   expect(await undoBackground({ root, type, checkpointId }, backend)).toMatchObject({ ok: true })
+  expect(await read()).toEqual(before)
+}, 60_000)
+
+test("a picture that takes the place of a Save without one is refused before anything is written", async () => {
+  const [source] = await read()
+  const edit = (next: string) => {
+    const target = enumerateTweakLocations(source!, files.renderer).find(({ tag }) => tag === "section")!.loc
+    return { target, sourceHash: hashTweakSource(source!), operation: { kind: "class.replace" as const, target, tag: "section", scope: "desktop" as const,
+      group: "line:border-width" as const, expected: null, next, sourceHash: hashTweakSource(source!), postcondition: { kind: "class-token" as const, value: next } } }
+  }
+  const { target, sourceHash, operation } = edit("border")
+  const saved = await applyClassOperationFileBatch({ root, type, operations: [operation] })
+  expect(saved).toMatchObject({ ok: true })
+  const before = await read()
+  const { checkpointId } = saved as { checkpointId: string }
+  const background = { target, sourceHash, strength: "50" }
+  expect(await applyClassOperationFileBatch({ root, type, operations: [operation], background, instead: checkpointId })).toMatchObject({ ok: false, code: "invalid-operation" })
+  expect(await read()).toEqual(before)
+}, 60_000)
+
+test("a Save without the picture cannot take the place of the Save that brought it", async () => {
+  const saved = await save()
+  expect(saved).toMatchObject({ ok: true })
+  const before = await read()
+  const { checkpointId } = saved as { checkpointId: string }
+  expect(await applyClassOperationFileBatch({ root, type, operations: [], instead: checkpointId })).toMatchObject({ ok: false, code: "invalid-operation" })
   expect(await read()).toEqual(before)
 }, 60_000)
 

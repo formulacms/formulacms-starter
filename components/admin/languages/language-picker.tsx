@@ -1,6 +1,6 @@
 "use client"
 
-import { useTranslations } from "next-intl"
+import { useLocale, useTranslations } from "next-intl"
 import { SearchListPicker } from "@/components/admin/search-list-picker"
 import { languageName } from "./tokens"
 
@@ -17,13 +17,15 @@ export function LanguagePicker({ value, options, onChange, disabled }: {
   disabled?: boolean
 }) {
   const t = useTranslations("settings.multilingualLanguages")
+  // An owner also looks for "German" or "allemand", not only for "Deutsch".
+  const names = [useLocale(), "en"].map((locale) => new Intl.DisplayNames([locale], { type: "language" }))
   return <SearchListPicker
     value={value}
     options={options.map((code) => ({ value: code, label: languageName(code), hint: code }))}
     onChange={onChange}
     match={(option, query) => {
       const needle = fold(query.trim())
-      return needle === "" || fold(option.label).includes(needle) || fold(option.value).includes(needle)
+      return [option.label, option.value, ...names.map((name) => name.of(option.value) ?? "")].some((text) => fold(text).includes(needle))
     }}
     triggerText={value === "" ? t("list.addPlaceholder") : languageName(value)}
     placeholder={value === ""}

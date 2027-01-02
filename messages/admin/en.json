@@ -883,7 +883,9 @@
         "addWaitOperation": "Finish the language change in progress first.",
         "allAdded": "All supported languages are added.",
         "defaultNow": "{language} is now the default language.",
-        "menuTextMissing": "Menu text missing ({count, plural, one {# item} other {# items}})"
+        "menuTextMissing": "Menu text missing ({count, plural, one {# item} other {# items}})",
+        "hidden": "Hidden from visitors until you publish its home page",
+        "openHome": "Open home page"
       },
       "resume": {
         "defaultChange": "Making {language} the default is not finished.",
@@ -902,7 +904,7 @@
         "reviewIncomplete": "Check every item before you confirm.",
         "scheduledWork": "A page publication is scheduled or on hold. Nothing was changed. Scheduled publishing isn’t available in this version, so reload the page and try again; if this message stays, report code LANGUAGE_LOCALE_OBLIGATIONS_PRESENT.",
         "homeMissing": "The new default language needs a published home page first.",
-        "homeNotPublished": "The home page couldn’t be published in this language, so the language wasn’t added.",
+        "homeNotPublished": "The home page couldn’t be created in this language, so the language wasn’t added.",
         "menuText": "A menu has no text in the new default language yet.",
         "addressTooLong": "An address would be too long after this change. Shorten it first.",
         "alreadyAdded": "That language is already added.",
@@ -918,6 +920,7 @@
         "review": "Check what changes",
         "confirm": "Add {language}",
         "added": "{language} was added.",
+        "addedHidden": "{language} was added. Visitors see it once you publish its home page.",
         "conflict": "{language} wasn’t added. Existing addresses already use /{locale}. Change those addresses first.",
         "conflictPage": "{path} (page)",
         "conflictFormerAddress": "{path} (former address)",
@@ -2093,7 +2096,11 @@
       "copyOverwrite": "Replace existing {locale} text with {source} text?",
       "copyOverwriteBlocks": "Replace existing {locale} text and blocks with {source} text and blocks?",
       "invalidFields": "Correct the marked fields before saving.",
-      "deleteItemConfirm": "Delete the item?"
+      "warningsTitle": "Save the menu with warnings?",
+      "saveAnyway": "Save anyway",
+      "deleteItemConfirm": "Delete the item?",
+      "blocksDeleted": "Its blocks are also deleted when you save the menu.",
+      "blocksDeletedIn": "Its blocks ({languages}) are also deleted when you save the menu."
     },
     "navigationItem": {
       "moveUp": "Move item up",
@@ -2674,6 +2681,7 @@
       "cropped": "Cropped",
       "focal": "Focal {position}",
       "remove": "Remove image",
+      "removed": "Removed: visitors see nothing here.",
       "altText": "Alt text",
       "editFraming": "Edit crop & focal",
       "replace": "Replace image",
@@ -2705,6 +2713,7 @@
       "choose": "Choose icon",
       "change": "Change",
       "remove": "Remove",
+      "removed": "Removed: visitors see nothing here.",
       "count": "{count, plural, one {# icon} other {# icons}}",
       "noMatch": "No icons match \"{query}\".",
       "tileSelected": "{name}, selected",
@@ -2866,6 +2875,7 @@
         "listNotFillable": "{block}: posts cannot fill {field}, because its rows hold buttons or a list.",
         "listWithoutTitle": "{block}: {field} has no place for the title of a post.",
         "listPlaceEmpty": "{block}: {field} stays empty on the cards of posts.",
+        "scriptPackages": "{block}: {sentence}",
         "missingLinkAddress": "{label}: missing link address."
       },
       "goToField": "Go to field",
@@ -3556,6 +3566,7 @@
       "saveFailed": "This page couldn't be saved. Try again.",
       "saveBeforePublish": "Your latest changes aren't saved yet. Save, then publish again.",
       "published": "Page published",
+      "publishedHiddenLanguage": "Published. Visitors see it once the {language} home page is published.",
       "publishFailed": "This page couldn't be published. Try again.",
       "allContentRemoved": "All content for this page has been removed",
       "revertedToPublished": "Reverted to the published version",
@@ -3606,12 +3617,19 @@
     "ready": {
       "waiting": "The block was created. FormulaCMS is getting it ready. This can take a minute.",
       "failed": "The block is saved, but it is not ready yet. FormulaCMS could not reach Convex.",
-      "again": "Try again"
+      "again": "Try again",
+      "package": "“{name}”",
+      "packages": "The script of this block needs the {count, plural, one {package} other {packages}} {names}. Run “pnpm add {all}” in your project folder. Until then the script does not run.",
+      "packagesWithoutCommand": "The script of this block needs the {count, plural, one {package} other {packages}} {names}. Without {count, plural, one {it} other {them}}, the script does not run.",
+      "packageStart": "Some packages also need a start line in the pasted script."
     },
     "nameReserved": "The name “{name}” was used by a block on your pages. Choose another name.",
     "nameUnverified": "Could not check whether “{name}” was used before. Check your connection and sign-in, then try again.",
     "parts": {
-      "noSample": "No sample for this part"
+      "noSample": "No sample for this part",
+      "list": "This changes every {name} of the list.",
+      "unseen": "This change is not visible on this part.",
+      "undo": "Undo?"
     },
     "corners": {
       "title": "Rounded corners",
@@ -3635,6 +3653,10 @@
     "colours": {
       "block": "Block colours",
       "part": "Colours",
+      "theme": "Theme",
+      "theme-page": "As the page",
+      "theme-light": "Light",
+      "theme-dark": "Dark",
       "color": "Text",
       "background-color": "Background",
       "border-color": "Border",
@@ -3707,7 +3729,6 @@
       "inStarter": "Included in new sites",
       "open": "Open",
       "noMatch": "No blocks match “{query}”.",
-      "noArchivedMatch": "No archived blocks match “{query}”.",
       "previewAlt": "{label} preview",
       "title": "Blocks",
       "intro": "The reusable blocks your pages are built from. Open a block to edit its fields and how it looks.",
@@ -3950,6 +3971,9 @@
         "pasteLimit": "This section is too large to send to the server. Paste a smaller section.",
         "valuesElsewhere": "The following values of {section} come from another file: {names}. Copy the lines {tag} from that file, then press Paste to add them below.",
         "unreadLine": "FormulaCMS can't read the code on line {line}. Paste the HTML version of this section instead.",
+        "missingParts": "{count, plural, one {Your site does not have the part {names} (line {lines}). Add it to your site, then paste again.} other {Your site does not have the parts {names} (lines {lines}). Add them to your site, then paste again.}}",
+        "partNotKept": "FormulaCMS can't keep the part {name} as it is used on line {line}. Take it out of the section, or write the block by hand.",
+        "partInSeveral": "Your site has the part {name} in several files: {files}. Write the one you want in the import of {name}, then paste again.",
         "syntax": "Check the syntax of this section before creating the block.",
         "cannotAdapt": "This section could not be adapted. Paste a static section with text or images.",
         "emptyLabel": "Invalid BlockSpec: label must be a non-empty string",
@@ -4001,7 +4025,6 @@
           "script-file": "Script",
           "script-error": "Script with an error",
           "script-part": "Part that the script looks for",
-          "script-package": "Package for the script",
           "script-button": "Button",
           "script-reveal": "Part shown by a script",
           "title-format": "Line break or style in a title",
@@ -4022,7 +4045,6 @@
             "script-file": "Script “{value}”",
             "script-error": "Script with an error: “{value}”",
             "script-part": "Part that the script looks for: “{value}”",
-            "script-package": "Package for the script. Run “pnpm add {value}” before you press Create.",
             "script-button": "Button “{value}”",
             "picture-part": "Code of “{value}” (replaced by an image field)",
             "picture-file": "Picture in the CSS “{value}”: it cannot become a picture field",

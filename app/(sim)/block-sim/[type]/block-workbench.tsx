@@ -576,7 +576,7 @@ export function BlockWorkbench({
           <VisualTweakSaveBar duplicate={duplicate} />
           </EditControls>
         </header>
-        <EditControls><VisualTweakStatus /></EditControls>
+        <EditControls><VisualTweakStatus selected={selected} /></EditControls>
         </div>
         <WorkbenchBody snapshotView={snapshotView}>
           <div

@@ -6,7 +6,7 @@ import { blockWriteProblem } from "../write-messages"
 export type Reason = {
   key: "code.referenceExists" | "code.labelLimit" | "code.nameLimit"
     | "code.pasteLimit" | "code.syntax" | "code.cannotAdapt" | "code.invalidType" | "code.emptyLabel"
-    | "code.protectedBlock" | "code.registered" | keyof typeof pasteRefusals | "code.noAnswer" | "code.valuesElsewhere" | "code.unreadLine" | "code.descriptorExists"
+    | "code.protectedBlock" | "code.registered" | keyof typeof pasteRefusals | "code.noAnswer" | "code.valuesElsewhere" | "code.unreadLine" | "code.missingParts" | "code.partNotKept" | "code.partInSeveral" | "code.descriptorExists"
     | "code.rendererExists" | "code.styleExists" | "code.tooLargeToPublish"
     | `prompt.refused.${PromptRefusal | "notCreated"}`
   values?: Record<string, string | number>

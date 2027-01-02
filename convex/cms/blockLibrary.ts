@@ -6,11 +6,16 @@ import { requireInstallationOwner, requireOperationAccess } from "../lib/access/
 import { readOwnerState } from "../lib/access/owner"
 import { pageJobOutputContractSupported } from "../lib/ai/pageJobEligibility"
 import { ARCHIVED_BLOCK_TYPES, INSTALLED_BLOCK_TYPES, REGISTERED_BLOCK_TYPES, readBlockDefinition } from "../lib/blocks"
+import { isBlockModuleRendered } from "../lib/blocks/identity"
 import { isPlaceholderImage } from "../lib/blocks/primitives"
 import { requireBlockTypeRetirementPermission } from "../lib/blocks/permissions"
+import { switchedOn } from "../lib/menu"
 import { itemsWithBlocks } from "../lib/menu/references"
+import { readBlockModuleAvailability } from "../lib/modules/state"
 import { BLOCK_BACKGROUND_PROOF, BLOCK_DELETE_PROOF, verifyLocalAiAuditProof } from "../lib/localAiAuditProof"
+import { readPublicLocales } from "../lib/language/state"
 import { readPagePurgeMarker } from "../lib/publishing/pagePurge"
+import { readPublicationAuthority } from "../lib/publishing/snapshots"
 import {
   readBlockOccurrenceCounter,
   readBlockOccurrenceState,
@@ -144,6 +149,8 @@ type LiveUse = {
   locale: string
   kind: LiveUseKind
   count: number
+  /** A draft whose published version has the block too. It stays one use. */
+  alsoPublished?: true
 }
 type PageScan = { uses: LiveUse[]; complete: boolean }
 /** One item of a menu that holds the block. */
@@ -335,8 +342,10 @@ async function scanPages(
   for (const row of published.slice(0, BLOCK_USAGE_SCAN_CAP)) {
     if (row.sourceKind !== "current_public") continue
     const key = `${row.pageId}|${row.locale}`
-    if (uses.has(key)) {
+    const draft = uses.get(key)
+    if (draft) {
       safeCount(row.count)
+      draft.alsoPublished = true
       continue
     }
     if (
@@ -611,7 +620,7 @@ async function statusOf(
   if (context.lifecycle === "archived") return "archived"
   if (!enabledLocales.has(use.locale)) return "language_off"
   if (use.kind === "withdrawn") return "withdrawn"
-  if (use.kind === "draft") return "draft"
+  if (use.kind === "draft") return use.alsoPublished ? "published" : "draft"
   // The current published version holds the block. With no language draft row
   // the working copy is that version, so the page shows as "Published"; with a
   // draft row that no longer holds the block, only a publish removes it.
@@ -692,6 +701,58 @@ async function pageTitleAndSlug(
   }
   return { title: fallbackSlug || "Untitled", slug: fallbackSlug }
 }
+
+/** More pages than this are "more than 100". */
+const PUBLIC_USE_PAGES = 100
+/** Published versions that one answer reads. Each can be large. */
+const PUBLIC_USE_READS = 200
+
+/**
+ * Where visitors see the block now, for the sentence after Save: pages and menus
+ * that are public, without a block, a menu item or a module that is off. Null: not
+ * known. Delete never reads it: a hidden block also holds its type (the scan above).
+ */
+export const getBlockPublicUse = query({
+  args: { type: v.string() },
+  returns: v.union(v.null(), v.object({ pages: v.number(), inMenu: v.boolean() })),
+  handler: async (ctx, { type }) => {
+    await requireOperationAccess(ctx)
+    const [settings, authority, moduleAvailability, menus] = await Promise.all([
+      ctx.db.query("siteSettings").first(),
+      readPublicationAuthority(ctx),
+      readBlockModuleAvailability(ctx),
+      ctx.db.query("menus").take(MENU_SCAN_CAP + 1),
+    ])
+    if (menus.length > MENU_SCAN_CAP) return null
+    if (!isBlockModuleRendered(readBlockDefinition(type), { moduleAvailability })) return { pages: 0, inMenu: false }
+    const isShown = (blocks: unknown) => Array.isArray(blocks) &&
+      blocks.some((block: { type?: unknown; enabled?: unknown } | null) => block?.type === type && block.enabled !== false)
+    const defaultLocale = settings?.defaultLocale
+    const publicLocales = new Set(defaultLocale === undefined ? settings?.enabledLocales : await readPublicLocales(
+      ctx,
+      { enabledLocales: settings?.enabledLocales ?? [defaultLocale], defaultLocale, homePageId: settings?.homePageId },
+      authority
+    ))
+    const inMenu = menus.some(({ nav, deletedAt }) => deletedAt === undefined && itemsWithBlocks(switchedOn(nav)).some(({ blocks }) =>
+      Object.entries(blocks).some(([locale, list]) => publicLocales.has(locale) && isShown(list))))
+    const pages = new Set<Id<"pages">>()
+    let reads = 0
+    for await (const row of ctx.db.query("pagePublicationBlockReferences")
+      .withIndex("by_blockType_and_sourceKind", (q) => q.eq("blockType", type).eq("sourceKind", "current_public"))) {
+      if (row.sourceKind !== "current_public" || !publicLocales.has(row.locale) || pages.has(row.pageId)) continue
+      if (pages.size > PUBLIC_USE_PAGES) break
+      if (++reads > PUBLIC_USE_READS) return null
+      const { page, lifecycle, marker } = await readPageContext(ctx, row.pageId)
+      if (!page || marker || lifecycle === "trashed" || lifecycle === "archived") continue
+      const snapshot = await ctx.db.get("pagePublishedSnapshots", row.sourceId)
+      const candidate = snapshot && await ctx.db.get("pageLocalePublicationCandidates", snapshot.candidateId)
+      if (!candidate) return null
+      const { localized } = JSON.parse(candidate.payloadJson) as { localized?: { content?: { blocks?: unknown } } }
+      if (isShown(localized?.content?.blocks)) pages.add(row.pageId)
+    }
+    return { pages: pages.size, inMenu }
+  },
+})
 
 export const getBlockUsageSummary = query({
   args: {

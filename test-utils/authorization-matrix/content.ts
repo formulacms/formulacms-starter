@@ -4,6 +4,7 @@ import rateLimiterTest from "@convex-dev/rate-limiter/test"
 import { makeFunctionReference } from "convex/server"
 import { api } from "../../convex/_generated/api"
 import { finishMediaUsageBackfill } from "../media-usage-backfill"
+import { openEveryLanguage } from "../public-languages"
 import type { Id } from "../../convex/_generated/dataModel"
 import { readBlockPresentationCatalog } from "../../convex/lib/blocks/presentations"
 import {
@@ -65,6 +66,9 @@ const optional = {
     getBlockUsageSummary: makeFunctionReference<"query">(
       "cms/blockLibrary:getBlockUsageSummary"
     ),
+    getBlockPublicUse: makeFunctionReference<"query">(
+      "cms/blockLibrary:getBlockPublicUse"
+    ),
     getBlockPresentationUsageSummary: makeFunctionReference<"query">(
       "cms/blockLibrary:getBlockPresentationUsageSummary"
     ),
@@ -98,6 +102,13 @@ async function setupContent(
     languageVersion,
     state.language === "M05" ? ["en", "fr"] : ["en"]
   )
+}
+
+/** The same content on a site where visitors can open every language. */
+async function setupOpenContent(t: Site, state: MatrixState): Promise<ContentFixture> {
+  const fixture = await setupContent(t, state)
+  if (state.language === "M05") await t.run(openEveryLanguage)
+  return fixture
 }
 
 /** One published Page, created and published by the owner commands, so every
@@ -534,7 +545,7 @@ const publicByState = (
     kind: "query",
     scenarios: MATRIX_STATES.map((state) => ({
       label: stateLabel(state),
-      setup: (t: Site) => setupContent(t, state),
+      setup: (t: Site) => setupOpenContent(t, state),
       call,
       outcomes: {
         owner: outcome(state),
@@ -2186,6 +2197,15 @@ export const contentRows: AuthorizationRow[] = [
       check: (value) =>
         expect(value).toMatchObject({ pageCount: 0, usageCount: 0 }),
     }
+  ),
+  ownerOnly(
+    "cms/blockLibrary:getBlockPublicUse",
+    "query",
+    (actor) =>
+      actor.query(optional.blockLibrary.getBlockPublicUse, {
+        type: "fixture-hero",
+      }),
+    { value: { pages: 0, inMenu: false } }
   ),
   ownerOnly(
     "cms/relations:searchTargets",

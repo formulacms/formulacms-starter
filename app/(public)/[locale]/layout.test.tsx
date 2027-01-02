@@ -1,10 +1,12 @@
-import { render, screen } from "@testing-library/react"
+import { cleanup, render, screen } from "@testing-library/react"
 import { getFunctionName } from "convex/server"
+import { ConvexError } from "convex/values"
 import { beforeEach, describe, expect, test, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   cacheReads: [] as Array<{ key: string[]; tags: string[] }>,
   fetchQuery: vi.fn(),
+  fetchAuthQuery: vi.fn(),
   isPreview: false,
   siteScripts: (): React.ReactNode => null,
 }))
@@ -13,6 +15,7 @@ vi.mock("next/headers", () => ({
   draftMode: async () => ({ isEnabled: mocks.isPreview }),
 }))
 vi.mock("convex/nextjs", () => ({ fetchQuery: mocks.fetchQuery }))
+vi.mock("@/lib/auth/server", () => ({ fetchAuthQuery: mocks.fetchAuthQuery }))
 vi.mock("@/components/providers", () => ({
   Providers: ({ children }: { children: React.ReactNode }) => children,
 }))
@@ -63,6 +66,7 @@ vi.mock("@/lib/site/chrome.generated", () => ({
 
 vi.mock("@/lib/site/scripts.generated", () => ({ siteScripts: { SiteScripts: () => mocks.siteScripts() } }))
 
+import { loadPublicSiteShell } from "@/lib/blocks/public-site-shell.server"
 import PublicLayout, { generateMetadata } from "./layout"
 import NotFound from "./not-found"
 
@@ -77,6 +81,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.cacheReads.length = 0
   mocks.isPreview = false
+  mocks.fetchAuthQuery.mockReset().mockImplementation(async (reference, args) => mocks.fetchQuery(reference, args))
   mocks.siteScripts = () => null
   mocks.fetchQuery.mockImplementation(async (reference, args) => {
     const name = getFunctionName(reference)
@@ -84,6 +89,7 @@ beforeEach(() => {
       return {
         defaultLocale: "en",
         enabledLocales: ["en", "fr"],
+        publicLocales: ["en", "fr"],
         languageVersion: 7,
       }
     }
@@ -227,6 +233,36 @@ test("hydrates each unique dynamic source through a locale-and-limit cache key",
   expect(menuReads.every(({ tags }) => tags.join() === "cms:menus")).toBe(true)
 })
 
+test("the pages of an update are built against the backend of the version before, where every language is public", async () => {
+  const base = mocks.fetchQuery.getMockImplementation()!
+  mocks.fetchQuery.mockImplementation(async (reference, args) =>
+    getFunctionName(reference) === "cms/settings:getSiteConfig"
+      ? { defaultLocale: "en", enabledLocales: ["en", "fr"], languageVersion: 7 }
+      : base(reference, args))
+  const html = await PublicLayout({ children: <div>Page</div>, params: Promise.resolve({ locale: "fr" }) })
+  expect((html as React.ReactElement<{ lang: string }>).props.lang).toBe("fr")
+  render(html)
+  expect(screen.getByTestId("header-sources")).toHaveTextContent("page:4")
+})
+
+test.each([["a visitor", false], ["the preview of the owner", true]])("the menus for %s: with the login only in a preview, and then past the shared cache", async (_who, preview) => {
+  mocks.isPreview = preview
+  render(await PublicLayout({ children: <div>Page</div>, params: Promise.resolve({ locale: "fr" }) }))
+  expect(screen.getByTestId("header-sources")).toHaveTextContent("page:4")
+  expect(mocks.cacheReads.filter(({ key }) => key[0] === "cms-menu")).toHaveLength(preview ? 0 : 2)
+  expect(mocks.fetchAuthQuery.mock.calls.map(([reference, args]) => [getFunctionName(reference), args.slug, args.locale])).toEqual(
+    preview ? ["primary", "footer"].map((slug) => ["cms/menus:getWithResolvedLinks", slug, "fr"]) : [])
+})
+
+test("a preview whose menus cannot be read is shown without them, and a change of the languages is passed on", async () => {
+  mocks.isPreview = true
+  const config = { defaultLocale: "en", enabledLocales: ["en", "fr"], publicLocales: ["en"], languageVersion: 7 }
+  mocks.fetchAuthQuery.mockRejectedValue(new Error("Convex is away"))
+  expect((await loadPublicSiteShell("fr", config, true)).header.menu.items).toEqual([])
+  mocks.fetchAuthQuery.mockRejectedValue(new ConvexError("SITE_LANGUAGE_VERSION_CHANGED"))
+  await expect(loadPublicSiteShell("fr", config, true)).rejects.toMatchObject({ data: "SITE_LANGUAGE_VERSION_CHANGED" })
+})
+
 test("the header gets the published Homes from one cached read for every locale", async () => {
   render(
     await PublicLayout({
@@ -245,7 +281,7 @@ test("a site with one language makes no Home read", async () => {
   const base = mocks.fetchQuery.getMockImplementation()!
   mocks.fetchQuery.mockImplementation(async (reference, args) =>
     getFunctionName(reference) === "cms/settings:getSiteConfig"
-      ? { defaultLocale: "en", enabledLocales: ["en"], languageVersion: 7 }
+      ? { defaultLocale: "en", enabledLocales: ["en"], publicLocales: ["en"], languageVersion: 7 }
       : base(reference, args)
   )
   render(
@@ -266,7 +302,7 @@ test("a site with one language makes no Home read", async () => {
 describe("M05 P21 404 presentation", () => {
   async function renderNotFound(
     requestedLocale: string,
-    site: { defaultLocale: string; enabledLocales: string[] }
+    site: { defaultLocale: string; enabledLocales: string[]; publicLocales: string[] }
   ) {
     const base = mocks.fetchQuery.getMockImplementation()!
     mocks.fetchQuery.mockImplementation(async (reference, args) =>
@@ -299,6 +335,7 @@ describe("M05 P21 404 presentation", () => {
     const result = await renderNotFound("fr", {
       defaultLocale: "en",
       enabledLocales: ["en", "nl"],
+      publicLocales: ["en", "nl"],
     })
 
     expect(result).toEqual({
@@ -309,10 +346,20 @@ describe("M05 P21 404 presentation", () => {
     expectPresentation("Page not found", "/", "Return home")
   })
 
+  test("a language that waits for its home page is presented as one that is off; the preview of the owner shows it", async () => {
+    const waiting = { defaultLocale: "en", enabledLocales: ["en", "fr"], publicLocales: ["en"] }
+    expect((await renderNotFound("fr", waiting)).lang).toBe("en")
+    expectPresentation("Page not found", "/", "Return home")
+    cleanup()
+    mocks.isPreview = true
+    expect((await renderNotFound("fr", waiting)).lang).toBe("fr")
+  })
+
   test("an enabled nl path is presented in Dutch with the /nl home", async () => {
     const result = await renderNotFound("nl", {
       defaultLocale: "en",
       enabledLocales: ["en", "nl"],
+      publicLocales: ["en", "nl"],
     })
 
     expect(result.lang).toBe("nl")
@@ -328,6 +375,7 @@ describe("M05 P21 404 presentation", () => {
     const result = await renderNotFound("fr", {
       defaultLocale: "en",
       enabledLocales: ["en", "fr"],
+      publicLocales: ["en", "fr"],
     })
 
     expect(result.lang).toBe("fr")
@@ -339,6 +387,7 @@ describe("M05 P21 404 presentation", () => {
     const result = await renderNotFound("en", {
       defaultLocale: "fr",
       enabledLocales: ["fr", "nl"],
+      publicLocales: ["fr", "nl"],
     })
 
     expect(result.lang).toBe("fr")

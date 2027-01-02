@@ -883,7 +883,9 @@
         "addWaitOperation": "Terminez d’abord le changement de langue en cours.",
         "allAdded": "Toutes les langues disponibles sont ajoutées.",
         "defaultNow": "{language} est maintenant la langue par défaut.",
-        "menuTextMissing": "Texte de menu manquant ({count, plural, one {# élément} other {# éléments}})"
+        "menuTextMissing": "Texte de menu manquant ({count, plural, one {# élément} other {# éléments}})",
+        "hidden": "Masquée aux visiteurs tant que sa page d’accueil n’est pas publiée",
+        "openHome": "Ouvrir la page d’accueil"
       },
       "resume": {
         "defaultChange": "Le passage de {language} en langue par défaut n’est pas terminé.",
@@ -902,7 +904,7 @@
         "reviewIncomplete": "Vérifiez chaque élément avant de confirmer.",
         "scheduledWork": "Une publication est programmée ou en attente. Rien n’a été modifié. La publication programmée n’existe pas dans cette version : rechargez la page et réessayez ; si ce message reste, signalez le code LANGUAGE_LOCALE_OBLIGATIONS_PRESENT.",
         "homeMissing": "La nouvelle langue par défaut doit d’abord avoir une page d’accueil publiée.",
-        "homeNotPublished": "La page d’accueil n’a pas pu être publiée dans cette langue : la langue n’a pas été ajoutée.",
+        "homeNotPublished": "La page d’accueil n’a pas pu être créée dans cette langue : la langue n’a pas été ajoutée.",
         "menuText": "Il manque encore le texte d’un menu dans la nouvelle langue par défaut.",
         "addressTooLong": "Une adresse serait trop longue après ce changement. Raccourcissez-la d’abord.",
         "alreadyAdded": "Cette langue est déjà ajoutée.",
@@ -918,6 +920,7 @@
         "review": "Vérifier ce qui change",
         "confirm": "Ajouter {language}",
         "added": "{language} a été ajouté.",
+        "addedHidden": "{language} a été ajouté. Les visiteurs le verront quand vous publierez sa page d’accueil.",
         "conflict": "{language} n’a pas été ajouté. Des adresses existantes utilisent déjà /{locale}. Modifiez d’abord ces adresses.",
         "conflictPage": "{path} (page)",
         "conflictFormerAddress": "{path} (ancienne adresse)",
@@ -2093,7 +2096,11 @@
       "copyOverwrite": "Remplacer le texte {locale} existant par le texte {source} ?",
       "copyOverwriteBlocks": "Remplacer le texte et les blocs {locale} existants par le texte et les blocs {source} ?",
       "invalidFields": "Corrigez les champs signalés avant d’enregistrer.",
-      "deleteItemConfirm": "Supprimer l’élément ?"
+      "warningsTitle": "Enregistrer le menu malgré les avertissements ?",
+      "saveAnyway": "Enregistrer quand même",
+      "deleteItemConfirm": "Supprimer l’élément ?",
+      "blocksDeleted": "Ses blocs seront aussi supprimés quand vous enregistrez le menu.",
+      "blocksDeletedIn": "Ses blocs ({languages}) seront aussi supprimés quand vous enregistrez le menu."
     },
     "navigationItem": {
       "moveUp": "Monter l’élément",
@@ -2674,6 +2681,7 @@
       "cropped": "Recadrée",
       "focal": "Point focal {position}",
       "remove": "Supprimer l’image",
+      "removed": "Retirée : les visiteurs ne voient rien ici.",
       "altText": "Texte de remplacement",
       "editFraming": "Modifier le recadrage et le point focal",
       "replace": "Remplacer l’image",
@@ -2705,6 +2713,7 @@
       "choose": "Choisir une icône",
       "change": "Changer",
       "remove": "Retirer",
+      "removed": "Retirée : les visiteurs ne voient rien ici.",
       "count": "{count, plural, one {# icône} other {# icônes}}",
       "noMatch": "Aucune icône ne correspond à « {query} ».",
       "tileSelected": "{name}, sélectionnée",
@@ -2866,6 +2875,7 @@
         "listNotFillable": "{block} : les articles ne peuvent pas remplir {field}, car ses lignes contiennent des boutons ou une liste.",
         "listWithoutTitle": "{block} : {field} n’a pas de place pour le titre d’un article.",
         "listPlaceEmpty": "{block} : {field} reste vide sur les cartes des articles.",
+        "scriptPackages": "{block} : {sentence}",
         "missingLinkAddress": "{label} : adresse de lien manquante."
       },
       "goToField": "Aller au champ",
@@ -3556,6 +3566,7 @@
       "saveFailed": "Impossible d’enregistrer cette page. Réessayez.",
       "saveBeforePublish": "Vos dernières modifications ne sont pas encore enregistrées. Enregistrez-les, puis publiez à nouveau.",
       "published": "Page publiée",
+      "publishedHiddenLanguage": "Publiée. Les visiteurs la verront quand la page d’accueil en {language} sera publiée.",
       "publishFailed": "Impossible de publier cette page. Réessayez.",
       "allContentRemoved": "Tout le contenu de cette page a été supprimé",
       "revertedToPublished": "Retour à la version publiée",
@@ -3606,12 +3617,19 @@
     "ready": {
       "waiting": "Le bloc a été créé. FormulaCMS le prépare. Cela peut prendre une minute.",
       "failed": "Le bloc est enregistré, mais il n’est pas encore prêt. FormulaCMS n’a pas pu joindre Convex.",
-      "again": "Réessayer"
+      "again": "Réessayer",
+      "package": "« {name} »",
+      "packages": "Le script de ce bloc a besoin {count, plural, one {du paquet} other {des paquets}} {names}. Lancez « pnpm add {all} » dans le dossier du projet. En attendant, le script ne s’exécute pas.",
+      "packagesWithoutCommand": "Le script de ce bloc a besoin {count, plural, one {du paquet} other {des paquets}} {names}. Sans {count, plural, one {lui} other {eux}}, le script ne s’exécute pas.",
+      "packageStart": "Certains paquets ont aussi besoin d’une ligne de démarrage dans le script collé."
     },
     "nameReserved": "Le nom « {name} » a déjà été utilisé par un bloc de vos pages. Choisissez un autre nom.",
     "nameUnverified": "Impossible de vérifier si le nom « {name} » a déjà été utilisé. Vérifiez votre connexion et votre session, puis réessayez.",
     "parts": {
-      "noSample": "Aucun exemple pour cette partie"
+      "noSample": "Aucun exemple pour cette partie",
+      "list": "Cette modification s’applique à tous les éléments « {name} » de la liste.",
+      "unseen": "Cette modification n’est pas visible sur cet élément.",
+      "undo": "Annuler ?"
     },
     "corners": {
       "title": "Coins arrondis",
@@ -3635,6 +3653,10 @@
     "colours": {
       "block": "Couleurs du bloc",
       "part": "Couleurs",
+      "theme": "Thème",
+      "theme-page": "Comme la page",
+      "theme-light": "Clair",
+      "theme-dark": "Sombre",
       "color": "Texte",
       "background-color": "Fond",
       "border-color": "Bordure",
@@ -3707,7 +3729,6 @@
       "inStarter": "Inclus dans les nouveaux sites",
       "open": "Ouvrir",
       "noMatch": "Aucun bloc ne correspond à « {query} ».",
-      "noArchivedMatch": "Aucun bloc archivé ne correspond à « {query} ».",
       "previewAlt": "Aperçu de {label}",
       "title": "Blocs",
       "intro": "Les blocs réutilisables qui composent vos pages. Ouvrez un bloc pour modifier ses champs et son apparence.",
@@ -3950,6 +3971,9 @@
         "pasteLimit": "Cette section est trop grande pour être envoyée au serveur. Collez une section plus petite.",
         "valuesElsewhere": "Les valeurs suivantes de {section} viennent d’un autre fichier : {names}. Copiez-y les lignes {tag}, puis appuyez sur Coller pour les ajouter dessous.",
         "unreadLine": "FormulaCMS ne peut pas lire le code à la ligne {line}. Collez plutôt la version HTML de cette section.",
+        "missingParts": "{count, plural, one {Votre site n’a pas le composant {names} (ligne {lines}). Ajoutez-le à votre site, puis collez de nouveau.} other {Votre site n’a pas les composants {names} (lignes {lines}). Ajoutez-les à votre site, puis collez de nouveau.}}",
+        "partNotKept": "FormulaCMS ne peut pas garder le composant {name} tel qu’il est utilisé à la ligne {line}. Retirez-le de la section, ou écrivez le bloc à la main.",
+        "partInSeveral": "Votre site a le composant {name} dans plusieurs fichiers : {files}. Écrivez celui que vous voulez dans l’import de {name}, puis collez de nouveau.",
         "syntax": "Vérifiez la syntaxe de cette section avant de créer le bloc.",
         "cannotAdapt": "Impossible d'adapter cette section. Collez une section statique avec du texte ou des images.",
         "emptyLabel": "Impossible de créer ce bloc. Saisissez un nom de bloc.",
@@ -4001,7 +4025,6 @@
           "script-file": "Script",
           "script-error": "Script avec une erreur",
           "script-part": "Partie que le script cherche",
-          "script-package": "Paquet pour le script",
           "script-button": "Bouton",
           "script-reveal": "Partie affichée par un script",
           "title-format": "Saut de ligne ou style dans un titre",
@@ -4022,7 +4045,6 @@
             "script-file": "Script « {value} »",
             "script-error": "Script avec une erreur : « {value} »",
             "script-part": "Partie que le script cherche : « {value} »",
-            "script-package": "Paquet pour le script. Lancez « pnpm add {value} » avant d’appuyer sur Créer.",
             "script-button": "Bouton « {value} »",
             "picture-part": "Code de « {value} » (remplacé par un champ d’image)",
             "picture-file": "Image dans le CSS « {value} » : elle ne peut pas devenir un champ d’image",

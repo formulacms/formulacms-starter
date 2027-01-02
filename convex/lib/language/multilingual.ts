@@ -658,6 +658,30 @@ export async function addLanguageSilentlyInTransaction(
 }
 
 /**
+ * The first publication of the home page in a language makes that language
+ * public (`readPublicLocales`). Same version raise and refresh as a returning
+ * language, in the publishing transaction, so that no visitor read pinned to
+ * the version before it stays in use.
+ */
+export async function openLanguageToVisitorsInTransaction(
+  ctx: MutationCtx,
+  state: Extract<SiteLanguageState, { kind: "multilingual" }>,
+  locale: string
+): Promise<void> {
+  const version = state.version + 1
+  await ctx.db.patch("siteLanguageAuthority", state.authority._id, {
+    version,
+    updatedAt: Date.now(),
+  })
+  await insertLanguageLifecycleIntent(ctx, {
+    operationId: `reveal:v${version}`,
+    operationKind: "reveal",
+    locales: [locale],
+    capturedAuthorityVersion: version,
+  })
+}
+
+/**
  * Remove (contract Sequences › Remove), in the caller's transaction. The
  * command names no locale: it removes the language of the submitted preview,
  * and every captured token is the preview's (ledger C2b.2b). Refusals, in

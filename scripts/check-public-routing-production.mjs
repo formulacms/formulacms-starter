@@ -292,6 +292,7 @@ export default {
         onboardingCompletedAt: 1,
         defaultLocale: site.defaultLocale,
         enabledLocales: site.enabledLocales,
+        publicLocales: site.enabledLocales,
         languageVersion: 0,
       } }
     }

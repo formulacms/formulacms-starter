@@ -34,7 +34,9 @@ import {
   requiredCmsRead,
   strictPushBuildReadError,
   CMS_TAGS,
+  CONFIG_KEY,
 } from "@/lib/cms/cache"
+import { readPublicConfig } from "@/lib/cms/public-config"
 import {
   PublicLanguageVersionUnavailableError,
   readFreshConfig,
@@ -63,6 +65,7 @@ const LOCALE_FALLBACK = {
   onboardingCompletedAt: null as number | null,
   defaultLocale: "en",
   enabledLocales: ["en"],
+  publicLocales: ["en"],
   homePageId: null as Id<"pages"> | null,
   siteUrl: "",
   timezone: null,
@@ -74,17 +77,18 @@ const LOCALE_FALLBACK = {
 // the cross-request Data Cache that lets these no-store Convex reads prerender
 // (see lib/cms/cache.ts).
 const loadConfig = cache((preview = false) => {
-  const run = () => fetchQuery(api.cms.settings.getSiteConfig, {})
   return preview
-    ? cachedCmsRead(run, ["cms-config"], LOCALE_FALLBACK, [CMS_TAGS.settings])
-    : requiredCmsRead(run, ["cms-config"], [CMS_TAGS.settings])
+    ? cachedCmsRead(readPublicConfig, CONFIG_KEY, LOCALE_FALLBACK, [CMS_TAGS.settings])
+    : requiredCmsRead(readPublicConfig, CONFIG_KEY, [CMS_TAGS.settings])
 })
 const loadFreshConfig = cache((staleVersion: number) =>
-  readFreshConfig(
-    () => fetchQuery(api.cms.settings.getSiteConfig, {}),
-    staleVersion
-  )
+  readFreshConfig(readPublicConfig, staleVersion)
 )
+// Visitors open the public languages; a private preview opens a hidden one too.
+const openLocales = (
+  config: Awaited<ReturnType<typeof loadConfig>>,
+  preview: boolean
+) => (preview ? config.enabledLocales : config.publicLocales)
 // Content-path reads: in Draft Mode (`preview`) bypass the cache so editors see
 // the live draft, never a stale published copy. Otherwise cache by path/id.
 const loadPageId = cache(
@@ -129,7 +133,7 @@ const loadPreviewPage = cache(
       .catch(() => null)
 )
 const loadPublicPage = cache(readPublicPage)
-// Navigation alternates (M05 C5): one entry per enabled locale with a current
+// Navigation alternates (M05 C5): one entry per public locale with a current
 // routable version; `indexable` marks the SEO alternates.
 const loadLocaleAlternates = cache(
   (pageId: Id<"pages">, languageVersion: number, preview = false) => {
@@ -244,7 +248,7 @@ async function generateMetadataForConfig(
   { locale, path }: Awaited<CmsPageProps["params"]>,
   config: Awaited<ReturnType<typeof loadConfig>>
 ): Promise<Metadata> {
-  if (!config.enabledLocales.includes(locale)) return {}
+  if (!config.publicLocales.includes(locale)) return {}
 
   const routePath = normalizeRoutePath(path, locale, config.defaultLocale)
   const fullPath =
@@ -296,7 +300,7 @@ async function generateMetadataForConfig(
   const canonicalPath = alternates.find((entry) => entry.locale === locale)?.url
   if (!canonicalPath) return {}
   const languages: Record<string, string> = {}
-  if (config.enabledLocales.length > 1 && !(page.seo?.noIndex ?? false)) {
+  if (config.publicLocales.length > 1 && !(page.seo?.noIndex ?? false)) {
     for (const entry of alternates) {
       if (entry.indexable) languages[entry.locale] = entry.url
     }
@@ -349,8 +353,7 @@ export async function generateMetadata({
   return withVersionPinnedConfig({
     loadConfig: () => loadConfig(false),
     loadFreshConfig,
-    refreshWhen: (config) =>
-      !config.enabledLocales.includes(routeParams.locale),
+    refreshWhen: (config) => !config.publicLocales.includes(routeParams.locale),
     run: (config) => generateMetadataForConfig(routeParams, config),
   })
 }
@@ -359,8 +362,12 @@ async function renderCmsPage(
   { locale, path }: Awaited<CmsPageProps["params"]>,
   config: Awaited<ReturnType<typeof loadConfig>>
 ) {
+  // Authenticated editors can preview drafts via /api/preview (Draft Mode).
+  // Everyone else only ever sees published pages. Read it first so the page
+  // lookups below can bypass the published-content cache in preview.
+  const isPreview = (await draftMode()).isEnabled
   // Middleware normally guarantees a valid locale; guard defensively.
-  if (!config.enabledLocales.includes(locale)) {
+  if (!openLocales(config, isPreview).includes(locale)) {
     notFound()
   }
 
@@ -380,10 +387,6 @@ async function renderCmsPage(
   // old copy and the answering page must ask React for the same permalink key.
   const formPath = `/${locale}${fullPath === "/" ? "" : fullPath}`
 
-  // Authenticated editors can preview drafts via /api/preview (Draft Mode).
-  // Everyone else only ever sees published pages. Read it first so the page
-  // lookups below can bypass the published-content cache in preview.
-  const isPreview = (await draftMode()).isEnabled
   const previewSessionToken = isPreview
     ? (await cookies()).get(PREVIEW_SESSION_COOKIE)?.value
     : undefined
@@ -617,7 +620,7 @@ export default async function CmsPage({ params }: CmsPageProps) {
     loadConfig: () => loadConfig(isPreview),
     loadFreshConfig,
     refreshWhen: (config) =>
-      !config.enabledLocales.includes(routeParams.locale),
+      !openLocales(config, isPreview).includes(routeParams.locale),
     run: (config) => renderCmsPage(routeParams, config),
   })
 }

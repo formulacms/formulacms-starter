@@ -470,7 +470,8 @@ describe("phone-width editor panel navigation", () => {
     const scroller = mountPanels().container.querySelector("[data-preview-scroller]")
     // The bar sticks below the scroller's own top padding (p-4, md:p-6).
     // `relative` keeps the hidden labels of the open form in here.
-    expect(scroller).toHaveClass("relative", "overflow-y-auto", "p-4", "md:p-6",
+    // Its scroll bar keeps its place, or the preview's width and height change without end.
+    expect(scroller).toHaveClass("relative", "overflow-y-auto", "[scrollbar-gutter:stable]", "p-4", "md:p-6",
       "scroll-pt-[calc(var(--preview-bar-height,0px)+1.5rem)]",
       "md:scroll-pt-[calc(var(--preview-bar-height,0px)+2rem)]")
   })

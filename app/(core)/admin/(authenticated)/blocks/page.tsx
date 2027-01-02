@@ -105,7 +105,7 @@ export default async function AdminBlocksPage({
           `setStarterShippedAction` enforces. */}
       <BlockCatalogGrid
         items={tiles}
-        initialTab={query?.tab === "archived" || query?.tab === "user" ? query.tab : "system"}
+        initialTab={query?.tab === "archived" || query?.tab === "user" || query?.tab === "system" ? query.tab : undefined}
         canShip={shipList !== null && isLocalDevelopment()}
         isEngine={shipList !== null}
       />

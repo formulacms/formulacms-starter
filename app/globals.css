@@ -30,7 +30,8 @@
 
 @plugin "@tailwindcss/typography";
 
-@custom-variant dark (&:is(.dark *));
+/* The nearest container with the class `dark` or `light` decides, or else the page: lib/site/container-theme.ts. */
+@custom-variant dark (&:is(.dark, .dark *):not(:where(.dark .light, .dark .light *):not(:where(.dark .light .dark, .dark .light .dark *):not(:where(.dark .light .dark .light, .dark .light .dark .light *)))));
 
 /* The words of a formatted text stand in a `.prose` inside the tag, with colours
  * of their own. `rich:text-primary` on the tag colours all of them; a code sample
@@ -420,6 +421,11 @@
  * Tailwind declares `base` before `utilities`; the formulacms layers declared
  * at the top also precede `utilities`, except `motion` and `site-blocks`. */
 @layer base {
+  /* A word that is longer than its line breaks; no other text moves. Titles keep
+   * their own rule below. */
+  [data-block] {
+    overflow-wrap: break-word;
+  }
   /* Mark defaults live in base so block utilities win on the same element.
    * Exception to ADR-0025 until Ownership boundary C4. */
   :root {
@@ -649,6 +655,19 @@ input[type="checkbox"][aria-invalid="true"][aria-describedby$="-problem"]:not(:f
   overflow-wrap: normal;
   word-break: normal;
   hyphens: none;
+}
+
+/* On a phone a word of 16 letters or more may divide, with a hyphen, so that no
+ * letter is cut at the edge (ADR-0055, owner 2027-01-01). The browser divides only
+ * by its dictionary of the page language. Without the limit it would also divide
+ * short words, so older browsers keep the rule above. */
+@supports (hyphenate-limit-chars: 16) {
+  @media (width < 40rem) {
+    :is([data-title-lines], [data-title-lines] .ProseMirror) {
+      hyphens: auto;
+      hyphenate-limit-chars: 16;
+    }
+  }
 }
 
 /* Unlayered on purpose: beats unlayered library CSS (Sonner) */

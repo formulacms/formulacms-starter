@@ -1,16 +1,20 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join, relative } from "node:path"
+import type TypeScript from "typescript"
 import { BlockWriteRefusal } from "../../place"
 import { localStateDirectory } from "../../local-state/directory"
+import { blockScriptPaths } from "../../site/paths"
 import { loadCurrentBlockDefinition } from "./despec"
+import { isPackageName, packageOf } from "./package-name"
 import { rootFile } from "./paths"
 import { readManifestSync } from "./registration"
 import { backendQuestions, blockWriterWorks, pendingBlockChange, withBlockLock } from "./write-lock"
 
 /** What a screen may say of a block. Not in the answer: not known, so never "ready". */
 export type BlockState = "ready" | "waiting" | "failed"
-/** `writing`: a block whose files are being changed now. `away`: Convex cannot be reached. */
-export type BlockStates = { states: Record<string, BlockState>; writing: string | null; away: boolean }
+/** `writing`: a block whose files are being changed now. `away`: Convex cannot be reached.
+ * `packages`: what the script of a block needs from npm and the project does not have, for each block that misses one. */
+export type BlockStates = { states: Record<string, BlockState>; writing: string | null; away: boolean; packages?: Record<string, string[]> }
 /** `getBlockAuthoringState`, or null when Convex cannot be reached. */
 export type BackendBlocks = { installedTypes: string[]; archivedTypes: string[]; contracts: string } | null
 
@@ -61,6 +65,27 @@ async function fieldsOf(root: string, type: string) {
   return entry ? JSON.stringify(await loadCurrentBlockDefinition(root, entry)) : null
 }
 
+/** The packages that the script of a block loads before it starts (`libraries` in `script.js`) and that are not in the project. */
+async function missingPackages(root: string, type: string): Promise<string[]> {
+  let source: string
+  try {
+    source = readFileSync(rootFile(root, blockScriptPaths(type, root).script), "utf8")
+  } catch {
+    return []
+  }
+  if (!/\bimport\s*\(/.test(source)) return []
+  const { default: ts } = await import("typescript")
+  const needed = new Set<string>()
+  const look = (node: TypeScript.Node, isLoaded: boolean): void => {
+    if (isLoaded && ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword)
+      for (const from of node.arguments.slice(0, 1)) if (ts.isStringLiteralLike(from)) needed.add(packageOf(from.text))
+    const loads = isLoaded || (ts.isPropertyAssignment(node) && node.name.getText() === "libraries")
+    ts.forEachChild(node, (child) => look(child, loads))
+  }
+  look(ts.createSourceFile("script.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS), false)
+  return [...needed].filter((name) => !isPackageName(name) || !existsSync(join(root, "node_modules", name, "package.json")))
+}
+
 const isInstalled = (answer: BackendBlocks, type: string) =>
   !!answer?.installedTypes.includes(type) && !answer.archivedTypes.includes(type)
 
@@ -97,7 +122,8 @@ export async function blockStates(root: string, answer: BackendBlocks): Promise<
   // Read again: a block can be made while the states are read.
   const now = activeBlocks(root).map(({ type }) => type)
   for (const type of kept) if (type !== writing && !now.includes(type)) endTries(root, type)
-  return { states, writing, away: !answer }
+  const packages = Object.fromEntries((await Promise.all(active.map(async (type) => [type, await missingPackages(root, type)] as const))).filter(([, names]) => names.length))
+  return { states, writing, away: !answer, ...(Object.keys(packages).length ? { packages } : {}) }
 }
 
 const isFresh = () => Date.now() - shared.answer.at <= ANSWER_MS

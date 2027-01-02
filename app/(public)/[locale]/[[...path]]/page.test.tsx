@@ -139,6 +139,11 @@ const config = {
   onboardingCompletedAt: 1,
   defaultLocale: "en",
   enabledLocales: ["en", "fr"],
+  /** Languages that wait for their home page. */
+  hidden: [] as string[],
+  get publicLocales() {
+    return this.enabledLocales.filter((locale) => !this.hidden.includes(locale))
+  },
   homePageId: null as string | null,
   siteUrl: "https://example.com",
   timezone: "America/Montreal",
@@ -192,6 +197,7 @@ describe("public localized Page route", () => {
     mocks.isPreview = false
     mocks.realConsumers = false
     config.enabledLocales = ["en", "fr"]
+    config.hidden = []
     config.defaultLocale = "en"
     config.languageVersion = 1
     config.homePageId = null
@@ -506,8 +512,12 @@ describe("public localized Page route", () => {
     })
   })
 
-  test("a disabled locale on a single-locale site reaches not-found before page lookup", async () => {
-    config.enabledLocales = ["en"]
+  test.each([
+    ["a disabled locale on a single-locale site", ["en"], []],
+    ["a language that waits for its home page", ["en", "fr"], ["fr"]],
+  ])("%s reaches not-found before page lookup", async (_case, enabledLocales, hidden) => {
+    config.enabledLocales = enabledLocales
+    config.hidden = hidden
 
     await expect(
       CmsPage({

@@ -697,6 +697,26 @@ uses, in any language: remove the block from these pages first. You can delete a
 block without archiving it before. An archived block cannot be changed until you
 restore it.
 
+### The look of a part
+
+A card, a badge, a button and every other part from `site/parts/` can have another
+look in one block. In the Block editor, select the part. Change its colours, its
+space, its corners or its border, and the size of the text when it holds one. Then
+select **Save**. **None** under **Border** also takes away the thin ring that some
+parts draw as a line. The shadow stays.
+
+The change is in this block only: the file of the part stays as it is, and so do the
+other blocks. To change a part on the whole site, change its file in
+`site/parts/ui/`. When a part stands in a list, the change is for each row, and the
+Block editor says so.
+
+Some parts have a rule of their own that is stronger than your change. The Block
+editor looks at the new picture after Save. When the change does not show there, it
+says "This change is not visible on this part", with an Undo for that change. A part
+that gives its classes to no element, or to more than one, offers no change. The
+same is true for a part that has its own look only as long as it gets no class, such
+as `className ?? "rounded-xl p-6"`: use `cn("rounded-xl p-6", className)` there.
+
 ### A background picture
 
 In the Block editor, select a part of the block, for example the section. Under

@@ -92,8 +92,11 @@ function readTyped(axis: CellAxis, typed: string): number | null {
     const suffix = textSuffix(axis, Number(number.replace(",", ".")))
     return suffix === null ? null : Number(suffix)
   }
-  const n = Math.round(Number.parseFloat(typed))
-  return Number.isFinite(n) && (n >= 0 || canAxisGoNegative(axis)) ? n : null
+  // Here too the whole text counts: the 2 of "2rem" and the 50 of "50%" are no pixels.
+  const [, number, unit] = /^(-?(?:\d+[.,]?\d*|[.,]\d+))\s*(px|rem)?$/i.exec(typed.trim()) ?? []
+  if (!number) return null
+  const n = Math.round(Number(number.replace(",", ".")) * (unit?.toLowerCase() === "rem" ? 16 : 1))
+  return n >= 0 || canAxisGoNegative(axis) ? n : null
 }
 
 interface SideInputProps<A extends CellAxis> {

@@ -17,6 +17,13 @@ export { CMS_TAGS, ALL_CMS_TAGS } from "./tags"
 
 const CMS_CACHE_REVALIDATE_SECONDS = 300
 
+/**
+ * The key of the stored site configuration. Change its second part when public
+ * code starts to need a new field: entries can outlive a build, and one from
+ * before the update has no such field.
+ */
+export const CONFIG_KEY = ["cms-config", "public-languages"]
+
 // Next 16 Turbopack has a known `performance.measure` bug that fires *inside*
 // `unstable_cache` and gets swallowed by callers' try/catch as a silent 404.
 // In dev we skip the cache entirely (correctness > caching) — the prod-only
@@ -101,7 +108,7 @@ export async function cachedCmsRead<T>(
       throw strictPushBuildReadError(keyLabel, error)
     }
     if (isDev) {
-      if (keyLabel === "cms-config") {
+      if (key[0] === CONFIG_KEY[0]) {
         console.warn(
           `CMS read failed in development (using fallback): ${keyLabel}`
         )

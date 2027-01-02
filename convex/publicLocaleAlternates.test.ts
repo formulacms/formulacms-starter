@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import { openEveryLanguage } from "@/test-utils/public-languages"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
@@ -116,6 +117,7 @@ async function snapshotSite(locales: readonly string[]): Promise<Site> {
     })
   )
   await publish(site, homeId, locales[0]!)
+  await t.run(openEveryLanguage)
   await drain(t)
   return site
 }
@@ -217,7 +219,7 @@ describe("M05 C5 getPublicLocaleAlternates (P13a, P20)", () => {
       expectedAuthorityVersion: commandTokens.authorityVersion,
     })
     expect(added.ok).toBe(true)
-    const { homePageId, languageVersion } = await t.query(
+    const { homePageId } = await t.query(
       api.cms.settings.getSiteConfig,
       {}
     )
@@ -256,7 +258,8 @@ describe("M05 C5 getPublicLocaleAlternates (P13a, P20)", () => {
     await expect(
       t.query(api.cms.pages.getPublicLocaleAlternates, {
         pageId: homeId,
-        languageVersion,
+        // The first publication of the English home opened the language: a new version.
+        languageVersion: (await t.query(api.cms.settings.getSiteConfig, {})).languageVersion,
       })
     ).resolves.toEqual([
       { locale: "fr", url: "/", indexable: true },
@@ -412,6 +415,7 @@ describe("M05 C5 getPublicLocaleAlternates (P13a, P20)", () => {
       await ctx.db.patch("siteSettings", settings._id, {
         enabledLocales: [...SUPPORTED_LOCALES, "xx"],
       })
+      await openEveryLanguage(ctx)
     })
     const homeId = await site.t.run(
       async (ctx) => (await ctx.db.query("siteSettings").unique())!.homePageId!

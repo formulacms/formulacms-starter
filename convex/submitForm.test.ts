@@ -12,6 +12,7 @@ import { writeMarks } from "@/lib/forms/answers"
 import { FIXTURE_INPUTS_TYPE, FIXTURE_KINDS_TYPE, FIXTURE_TICKS_TYPE, fixtureInputs, fixtureInputsDef, fixtureKinds, fixtureKindsDef, fixtureTicks, fixtureTicksDef, sentenceOf } from "@/test-utils/fixture-blocks"
 import { blockProfile } from "@/test-utils/block-profile"
 import { convexTest } from "../convexTestWithExplicitAdmin"
+import { openEveryLanguage } from "@/test-utils/public-languages"
 import { api } from "./_generated/api"
 import type { Doc, Id } from "./_generated/dataModel"
 import type { Block } from "./lib/blocks"
@@ -52,6 +53,7 @@ async function site(languages: ("en" | "fr")[] = ["en"], { type = FIXTURE_INPUTS
     await ctx.db.patch("siteSettings", (await ctx.db.query("siteSettings").first())!._id, { enabledLocales: languages })
     const authority = (await ctx.db.query("siteLanguageAuthority").first())!
     await ctx.db.patch("siteLanguageAuthority", authority._id, { mode: "multilingual", enabledLocales: languages })
+    await openEveryLanguage(ctx)
   })
   const pageId = await owner.mutation(api.cms.pages.create, {
     pageType: "page", status: "draft", slug: "contact", title: "Contact",
@@ -365,6 +367,18 @@ describe("a form in a panel of the main menu", () => {
       made.send(answers, { pageId: undefined, menu: "quote", blockId: "menu-form", ...more })
     return { ...made, save, sendMenu }
   }
+
+  test("a language that waits for its home page takes no message, of a page or of the menu", async () => {
+    const { t, send, sendMenu, stored } = await menuSite(["en", "fr"])
+    await t.run(async (ctx) => {
+      const pageId = (await ctx.db.query("siteSettings").first())!.homePageId!
+      const home = await ctx.db.query("pageLocalePublicationStates").withIndex("by_pageId_and_locale", (q) => q.eq("pageId", pageId).eq("locale", "fr")).unique()
+      await ctx.db.patch("pageLocalePublicationStates", home!._id, { hasCurrentSnapshot: false, currentSnapshotId: undefined })
+    })
+    expect([await send(ANSWERS, { locale: "fr" }), await sendMenu(ANSWERS, { locale: "fr" })]).toEqual([unavailable, unavailable])
+    expect(await stored()).toEqual([])
+    expect([await send(), await sendMenu()]).toEqual([null, null])
+  })
 
   test("is stored in both languages under its form, and the Inbox and the email say that it came from the menu", async () => {
     const { t, owner, sendMenu, stored } = await menuSite(["en", "fr"])

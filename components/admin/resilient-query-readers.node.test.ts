@@ -45,7 +45,7 @@ const KNOWN = Object.entries({
   "components/admin/email-settings.tsx": ["api.cms.owner.getOwnerSession"],
   "components/admin/language-transition.tsx": ["api.cms.settings.getSettings"],
   "components/admin/menu/menu-editor.tsx": ["api.cms.owner.getOwnerSession", "api.cms.settings.getSiteConfig"],
-  "components/admin/multilingual-languages-settings.tsx": ["api.cms.settings.getSettings"],
+  "components/admin/multilingual-languages-settings.tsx": ["api.cms.settings.getSettings", "api.cms.settings.getSiteConfig"],
   "components/admin/new-page-ai-wizard.tsx": ["api.cms.owner.getOwnerSession", "api.cms.settings.getSettings", "api.cms.settings.getSiteConfig"],
   "components/admin/new-page-form.tsx": ["api.cms.owner.getOwnerSession", "api.cms.settings.getSiteConfig"],
   "components/admin/pages-list-client.tsx": ["api.cms.owner.getOwnerSession", "api.cms.revalidate.getRevalidationHealth", "api.cms.settings.getSiteConfig"],

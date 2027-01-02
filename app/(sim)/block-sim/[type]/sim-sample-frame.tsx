@@ -380,6 +380,8 @@ export function SimSampleFrame({
               const current = activeRef.current
               if (current?.id !== active.id) return
               controller.current = next
+              // A part that closes takes the editor away. What was typed is in the values: the session ends, or the part would open with the old words.
+              if (!next) queueMicrotask(() => { if (activeRef.current?.id === active.id && !controller.current) commit() })
               if (next)
                 callbacks.current?.selection?.({
                   path: current.field.path,

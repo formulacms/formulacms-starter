@@ -7,6 +7,137 @@ Fixed and Known limits. The format follows Keep a Changelog 1.1.0.
 The known limits of each release are also on its release page:
 https://github.com/formulacms/formulacms-starter/releases
 
+## 0.8.0
+
+Run `pnpm site:update` in a site of 0.7.0 to get this version. The data needs no step. Your
+blocks, your styles and your header files belong to you, and an update never changes them. If a
+block of yours has the class `dark` or `light`, first read "Changed".
+
+### Added
+
+- **Light or dark for one section.** In the Block editor, select a section or another container
+  and choose **Theme**: **As the page**, **Light** or **Dark**. With **Light** or **Dark** it gets
+  the background and the text colour of your site in that mode. A colour that you chose yourself
+  stays. There is one exception, when you go back to **As the page**: see "Known limits". A pasted
+  section that keeps its own CSS does not have this choice.
+- **A new language stays hidden until you publish its home page.** You can write, preview and
+  publish its other pages first. Until then its addresses answer "not found", and the language
+  switcher and the sitemap leave it out. **Settings**, **Languages** says that the language is hidden
+  and has a link to its home page. **Make default** opens a hidden language to visitors at once, also
+  when its home page is not published: publish that home page first.
+- **The look of a part.** In the Block editor, select a card, a badge, a button or another part
+  from `site/parts/`, and change its colours, space, corners or border. The change is for this
+  block only. In a list it is for every row. A part that does not pass on its classes (`className`)
+  offers no change. When a saved change does not show, because the part has a stronger rule of its
+  own, the Block editor says so and offers an Undo for it.
+- **A pasted React section keeps the parts of your site.** When the section uses a part that your
+  site has in `site/parts/`, such as a card, a button or questions that open and close, **From
+  code** keeps it, with the look of your site. The words, pictures and icons in it become fields. A
+  part that is only a picture, such as `AvatarImage`, becomes a picture field, and the part itself
+  is not kept. A part that your site does not have is named, with its line: add it, then paste
+  again. See "A React section that uses parts of your site" in `docs/starter/site-folder.md`.
+- When the script of a newly pasted section needs a package from npm, FormulaCMS names the package
+  and the command that adds it. You read it in the admin on your own computer: before you press
+  **Create**, on the page of the block, and before you publish a page with it. The site works
+  without the package; only that script does not run. For a section that you pasted before 0.8.0,
+  the admin does not name the package.
+- After **Save**, the Block editor says on how many published pages the block is, and if it is in
+  the menu. For a block on very many pages it says "more than 100", or it says nothing about this.
+- **Save menu** asks first when a block in a panel still has a grey picture, a missing icon, an
+  empty field or a sample address. Visitors see a saved menu at once. **Save anyway** saves it. It
+  looks only at the language that you edit. Before you show a menu item again that was disabled,
+  look at its panel in your other languages: the item comes back in all of them.
+
+### Changed
+
+- **`dark:` now also works on the container that has the class `dark` itself.** Before, it worked
+  only on what stands inside that container. Inside a container with the class `light`, `dark:`
+  does not work any more, and the colours of your site are the light ones. When one of these
+  containers stands in the other, the nearest one counts. If a block of yours has these classes,
+  its look can change: check it after the update.
+- **A second language without a published home page is hidden from visitors**, with all its pages.
+  Versions 0.6.0 to 0.7.0 publish the home page when you add a language, so the languages that you
+  have normally stay public. Look at your live site in each language after `pnpm site:prod`; if its
+  pages are not there, publish its home page. Nothing is deleted. The default language is always
+  public.
+- **Remove** on a picture or an icon that a block must have now removes it for visitors too.
+  Before, they saw a grey place.
+- On a phone, a word of 16 letters or more in a title can divide, with a hyphen, when the browser
+  knows the language of the page. In the other text of a block, a word that is longer than its line
+  breaks.
+- **Blocks** opens on your own blocks when your site has no core block. Its search looks in every
+  block, also in the archived ones.
+
+### Fixed
+
+- A field that you emptied stays empty after you load the page editor again and select **Restore**.
+- The preview in the page editor does not tremble any more at some window sizes.
+- A space or corner field in the Block editor reads all that you type: `1,5` gives 2 and `2rem`
+  gives 32. With `50%` the old value comes back.
+- The question before you delete a menu item or its panel names the languages that lose blocks.
+- The list of languages also finds a language by its English name, such as "German" for "Deutsch".
+
+### Known limits
+
+- **From code** refuses a React section, and names the part and its line, when a part gets code or
+  another part in a prop other than `onClick`, such as `onValueChange={…}` or `icon={<Star />}`;
+  when a part draws an input, a table or a list of choices; and when a button of a part cannot be a
+  link.
+- **From code** keeps a `Button` with `onClick`, but not what the click did in your code.
+- A word in a prop of a part, such as `title="New"`, is not a field. Change it in
+  `site/blocks/<type>/renderer.tsx`.
+- The words of a part that is closed until a visitor opens it, such as the second tab, are fields,
+  but a search engine may not find them. The accordion that a new site has keeps its words in the
+  page.
+- **Theme**, **As the page** can take away a colour that you chose yourself. It takes away the class
+  `dark` or `light` and the two classes that **Light** and **Dark** write behind it:
+  `bg-background` when it stands directly behind `dark` or `light`, and `text-foreground` when it
+  stands directly behind `dark`, `light` or that `bg-background`. In a `cn()` it takes them only from
+  the string that holds `dark` or `light`. It cannot know if you wrote them yourself. All other
+  colours stay. When a condition in the `cn()` also sets the colour that one of these two classes
+  sets, both classes stay. Without them the section or container can have no background or text
+  colour of its own, and its words can be hard to read, for example over a picture. **Undo** gives
+  the classes back in one step. Or choose the colours again: **Background** for the container, and
+  **Text** for the container or, when it does not offer **Text**, for each text in it.
+- A hidden language is hidden on your site, but it is not a secret. Somebody who asks the public
+  functions of your Convex backend directly can read the titles, short texts, addresses, pictures,
+  dates and tags of the pages that you published in it, and its site description. Keep what must
+  stay secret as a draft.
+- When a pasted section with the script of a package stands twice on one page, one copy may not
+  work. For example, the first copy of an accordion may not open.
+
+#### Go back to 0.7.0
+
+Today's pages and messages stay. Your folder keeps 0.8.0 and your changes. On your live site each
+block gets its look of the earlier version back. Steps 2 and 3 are for blocks that you made after
+that version. If you made none, and only changed the look of blocks that were there before, leave
+these two steps out. Do the steps in this order, while your live site still has 0.8.0:
+
+1. Find the number of the last version that you put online before the update. `pnpm site:prod`
+   printed it. It is also in the list of your versions; `docs/starter/put-online.md` says where that
+   list is. `git show <its commitSha>:starter.release-lock.json` shows `"recipeVersion": "0.7.0"`.
+2. Copy the texts and settings of the blocks that you made after that version. Step 3 deletes them.
+3. Remove these blocks in the admin of your live site, in every language: from each page, also one
+   in **Trash** or **Archive**, and from each panel of a menu. First read "Deleted and archived
+   blocks" in `docs/starter/put-online.md`: it says when **Save** is enough, and how to keep
+   unfinished changes private when you must publish. Leave the files in `site/blocks/` as they are.
+4. **0.7.0 cannot hide a language.** After step 5, visitors see all published pages and the menus of
+   a language that **Settings**, **Languages** shows as hidden. If they may see it, publish its
+   home page first. If they must not see it, remove the language there first. Its texts are kept.
+   0.7.0 cannot add it again as long as its home page was never published; 0.8.0 can.
+5. Run `pnpm site:rollback <number>` with the number of step 1. The command shows the date, the
+   number and the commit message of that version and asks `Continue? [y/N]`. Answer `y` when it is
+   the right one. When a block is still there, the command stops before this question and names the
+   block and its pages, and the live site stays as it is. Then do step 3 again for that block, and
+   this step again.
+
+A picture that you removed in 0.8.0 shows a grey place to visitors again, when the block must have a
+picture there. Choose a picture before you publish that page again.
+
+An icon that you removed in 0.8.0 stays away. But when the block must have an icon there, 0.7.0 can
+refuse to save the page after you move the row of that icon in its list, or add or delete a row
+before it. Choose an icon in that row first.
+
 ## 0.7.0
 
 Run `pnpm site:update` in a site of 0.6.8 to get this version. The data needs no

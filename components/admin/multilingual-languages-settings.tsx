@@ -65,6 +65,10 @@ function useNeedsReviewToAddLanguage(locale: string | null) {
   )
 }
 
+function usePublicLanguages() {
+  return useQuery(api.cms.settings.getSiteConfig, {})
+}
+
 function useMenuTextMissing(locales: string[]) {
   return useQuery(
     api.cms.menus.countMenuTextMissing,
@@ -79,6 +83,7 @@ const queries: LanguagesQueries = {
   useDefaultRoutes,
   useMigrationDisclosure,
   useDefaultReadiness,
+  usePublicLanguages,
 }
 
 // ─── Writes ─────────────────────────────────────────────────────────────────

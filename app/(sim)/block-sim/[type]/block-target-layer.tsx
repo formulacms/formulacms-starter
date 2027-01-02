@@ -6,6 +6,7 @@ import { borderProperties, isBorder, isRich } from "@/lib/blocks/visual-tweak/sp
 import { CLOSED_PART } from "./block-preview-frame"
 import { proseOf, UNSEEN } from "./colour-rows"
 import { gapAxesForElement } from "./gap-layout"
+import { drawnBy, isSameTag, MARK, targetOn, elementsOf } from "./part-element"
 import {
   currentSimBridge,
   postSimMessage,
@@ -63,20 +64,6 @@ function closedControl(at: Element) {
   const control = at.closest<HTMLElement>("a,button,summary,[role=tab],[aria-expanded]")
   const sends = control instanceof HTMLButtonElement && control.form && control.type !== "button"
   return control?.matches(CLOSED_PART) && !control.closest("a") && !sends ? control : null
-}
-
-type Fiber = { return: Fiber | null; alternate: Fiber | null; memoizedProps: Record<string, unknown> | null }
-/** The component tag in the code that put its mark on this element, one for each
- *  time that it is drawn. Only React's own tree knows it; without it, null. */
-function drawnBy(el: HTMLElement): Fiber | null {
-  const name = Object.keys(el).find((key) => key.startsWith("__reactFiber$"))
-  let top: Fiber | null = null
-  for (let fiber = name ? (el as unknown as Record<string, Fiber>)[name] : null; fiber; fiber = fiber.return) {
-    const loc = fiber.memoizedProps?.["data-tweak-loc"]
-    if (loc === el.dataset.tweakLoc) top = fiber
-    else if (loc) break
-  }
-  return top
 }
 
 /** A background or a border of its own. */
@@ -142,7 +129,7 @@ function measureBorder(el: Element, sizes?: SpacingScreenSizes) {
     return /^(?:none|hidden)$/.test(style.getPropertyValue(property.replace("width", "style"))) || UNSEEN.test(style.getPropertyValue(property.replace("width", "color"))) || lines.includes(axis) ? "0px" : style.getPropertyValue(property)
   })
   // All the cards of a list share their classes, also the last one, which has no line.
-  const cards = [...(list?.children ?? [])].filter((part) => part.getAttribute("data-tweak-loc") === el.getAttribute("data-tweak-loc"))
+  const cards = [...(list?.children ?? [])].filter((part) => isSameTag(part, el))
   const locked = cards.some((part) => read(part).lines.length > 0)
   // A colour and None are for all screen sizes, a width is for one.
   return { top, right, bottom, left, locked, divided: locked || cards.some((part) => part !== list!.lastElementChild && dividesAt(list!, part, sizes)) }
@@ -321,16 +308,27 @@ export function BlockTargetLayer({
       postSimMessage(message)
     }
 
+    /** The tag that an element shows. A part without an element that takes its classes has nothing to change. */
+    function targetOf(el: HTMLElement) {
+      const own = targetOn(el, latest.current.targets)
+      const target = own ?? targetFor(el.dataset.tweakLoc ?? "")
+      return own || !target ? target : { ...target, editable: false }
+    }
     function locElement(el: Element | null): HTMLElement | null {
-      const located = el?.closest<HTMLElement>("[data-tweak-loc]") ?? null
+      const located = el?.closest<HTMLElement>(MARK) ?? null
+      const own = located && targetOn(located, latest.current.targets)
+      if (located && own?.component === "part") return located.isConnected ? located : null
       const target = located?.dataset.tweakLoc
         ? targetFor(located.dataset.tweakLoc)
         : undefined
+      // The classes of this part go to another element, which is the part.
+      if (located && target?.component === "part" && elementsOf(document, target).length) return locElement(located.parentElement)
       // One tag that is drawn on two elements is no part: what stands round it is.
+      if (located && !located.dataset.tweakLoc) return locElement(located.parentElement)
       if (located && target?.component) {
-        const drawn = drawnBy(located)
+        const drawn = drawnBy(located, target.loc)
         if (drawn && [...document.querySelectorAll<HTMLElement>("[data-tweak-loc]")].some((other) => {
-          const by = other !== located && other.dataset.tweakLoc === target.loc && drawnBy(other)
+          const by = other !== located && other.dataset.tweakLoc === target.loc && drawnBy(other, target.loc)
           return by && (by === drawn || by === drawn.alternate)
         })) return locElement(located.parentElement)
       }
@@ -341,10 +339,10 @@ export function BlockTargetLayer({
 
     function elementsForLoc(loc: string): HTMLElement[] {
       return [
-        ...document.querySelectorAll<HTMLElement>("[data-tweak-loc]"),
+        ...document.querySelectorAll<HTMLElement>(MARK),
       ].filter(
         (element) =>
-          element.dataset.tweakLoc === loc && locElement(element) === element
+          targetOf(element)?.loc === loc && locElement(element) === element
       )
     }
 
@@ -391,11 +389,11 @@ export function BlockTargetLayer({
     function resolveLoc(hit: Element | null): Part | null {
       // The background picture covers its part and is no part itself.
       const picture = hit?.closest<HTMLElement>("[data-tweak-loc]")
-      if (picture && targetFor(picture.dataset.tweakLoc!)?.background === "picture") return resolveLoc(picture.parentElement)
+      if (picture && targetOf(picture)?.background === "picture") return resolveLoc(picture.parentElement)
       const el = locElement(hit)
-      const loc = el?.dataset.tweakLoc
-      const target = loc ? targetFor(loc) : undefined
-      if (!hit || !el || !loc || !target) return null
+      const target = el ? targetOf(el) : undefined
+      if (!hit || !el || !target) return null
+      const { loc } = target
       if (target.tag === "Buttons" && !target.component)
         return { el, target, path: structuralPath(target, el)!, key: loc }
       const field = hit.closest<HTMLElement>(FIELD)
@@ -413,7 +411,7 @@ export function BlockTargetLayer({
       const content =
         entry && findElementForEntry(entry) === stamped ? entry : undefined
       if (words && host) {
-        const own = marked ? targetFor(host.dataset.tweakLoc!)! : { ...target, editable: false, component: "part" as const }
+        const own = marked ? targetOf(host)! : { ...target, editable: false, component: "part" as const }
         return {
           el: host, target: own, content, words,
           path: content?.path ?? locPath(marked ? host : el, own.loc),
@@ -425,7 +423,7 @@ export function BlockTargetLayer({
     }
 
     function outer() {
-      const marked = [...document.querySelectorAll<HTMLElement>("[data-tweak-loc]")].filter((el) => locElement(el) === el)
+      const marked = [...document.querySelectorAll<HTMLElement>(MARK)].filter((el) => locElement(el) === el)
       return marked.find(visible) ?? marked[0]
     }
     const above = (part: Part) => resolveLoc(part.el.parentElement)
@@ -438,21 +436,22 @@ export function BlockTargetLayer({
     }
     /** The list whose item this element is, as a field path. */
     function itemOf(el: HTMLElement) {
-      const row = targetFor(el.dataset.tweakLoc ?? "")?.templateWide ? rowOf(el) : undefined
+      const row = targetOf(el)?.templateWide ? rowOf(el) : undefined
       const parent = locElement(el.parentElement)
-      const outermost = parent && (rowOf(parent) !== row || !targetFor(parent.dataset.tweakLoc!)?.templateWide)
+      const outermost = parent && (rowOf(parent) !== row || !targetOf(parent)?.templateWide)
       return row && outermost ? row.replace(/\.\d+$/, "") : undefined
     }
     /** The list that this element lays out. */
     function listOf(el: HTMLElement) {
-      const lists = new Set([...el.querySelectorAll<HTMLElement>("[data-tweak-loc]")]
+      const lists = new Set([...el.querySelectorAll<HTMLElement>(MARK)]
         .filter((child) => locElement(child.parentElement) === el).map(itemOf).filter((list) => list !== undefined))
       return lists.size === 1 ? [...lists][0] : undefined
     }
 
+    const partLabel = ({ tag }: TweakTargetMetadata) => humanize(tag.replaceAll(".", " "))
     /** The name of a part, before its translation: the field goes first. */
     function nameOf({ el, target, content, words }: Part): { label: string; field?: string; item?: boolean; words?: string } {
-      if (words) return { label: el.localName === "a" && !isKitButton(target) ? "Link" : "Button" }
+      if (words) return { label: el.localName !== "a" || isKitButton(target) ? "Button" : target.component === "part" ? partLabel(target) : "Link" }
       if (content) return { label: content.fieldLabel, field: content.path }
       const own = fieldPath(el)
       if (target.tag === "Buttons" && !target.component) return { label: "Buttons", field: own === "items" ? undefined : own }
@@ -460,7 +459,7 @@ export function BlockTargetLayer({
       if (el === outer()) return { label: "Section" }
       const list = listOf(el)
       if (list) return { label: "Container", field: list }
-      const label = target.component === "part" ? { label: humanize(target.tag.replaceAll(".", " ")) }
+      const label = target.component === "part" ? { label: partLabel(target) }
         : el.localName === "svg" || target.tag === "KitIcon" ? { label: "Icon" }
         : el.localName === "a" ? { label: "Link" }
         : el.localName === "button" ? { label: "Button" } : el.matches(INPUT) ? { label: "Input" } : boxLabel(el)
@@ -469,7 +468,7 @@ export function BlockTargetLayer({
     }
 
     /** The parts that the marks in an element belong to, also a link round it. */
-    function partsIn(el: Element, marks = `[data-tweak-loc],${FIELD}`) {
+    function partsIn(el: Element, marks = `${MARK},${FIELD}`) {
       const parts = [...el.querySelectorAll<HTMLElement>(marks)].map(resolveLoc).filter((part) => part !== null && part.el !== el)
       return [...new Map(parts.map((part) => [part!.el, part!])).values()]
     }
@@ -508,8 +507,8 @@ export function BlockTargetLayer({
     // Font size and line height count on the element that carries the words: a
     // title, a short text, a label. A box would change other parts. A basic or
     // full text is drawn in a `.prose` inside its tag, which carries the words.
-    function hasOwnText(el: HTMLElement, { tag, component }: TweakTargetMetadata, path: string) {
-      if (component === "part" || (tag === "Buttons" && !component)) return false
+    function hasOwnText(el: HTMLElement, { tag, component, editable }: TweakTargetMetadata, path: string) {
+      if ((component === "part" && !editable) || (tag === "Buttons" && !component)) return false
       const own = canonicalPath(path)
       const holdsOthers = [...el.querySelectorAll<HTMLElement>("[data-tweak-loc],[data-tweak-path],[data-sim-field]")]
         .some(({ dataset }) => dataset.tweakLoc || canonicalPath(dataset.tweakPath ?? dataset.simField ?? "") !== own)
@@ -538,10 +537,15 @@ export function BlockTargetLayer({
       }
       const { el, words, target } = resolved
       // The size of a label stands on the tag of its words, when it has one.
-      const textEl = words && locElement(words) === words && target.component !== "part" ? words : el
-      const textTarget = targetFor(textEl.dataset.tweakLoc ?? "") ?? target
+      const isLocked = target.component === "part" && !target.editable
+      // So do the words of a part of the site that holds one text and nothing else to name it by.
+      const texts = target.component === "part" && !words ? textsIn(el) : []
+      const line = words ?? (texts.length === 1 && entryFor(fieldPath(texts[0])!)!.kind !== "richText" ? texts[0] : undefined)
+      const textEl = line && locElement(line) === line && !isLocked ? line : el
+      const textTarget = (textEl === el ? undefined : targetOf(textEl)) ?? target
+      const textPath = line && !words ? fieldPath(line)! : resolved.path
       const name = nameOf(resolved)
-      const rich = isFormatted(textEl, textTarget.tag, resolved.path)
+      const rich = isFormatted(textEl, textTarget.tag, textPath)
       const box = measured(el)
       const inner = rich ? measureTarget(proseOf(textEl)!).metrics : undefined
       post({
@@ -561,7 +565,7 @@ export function BlockTargetLayer({
         ...box,
         rich,
         native: el.matches(CHOICE) && window.getComputedStyle(el).appearance !== "none",
-        ownText: hasOwnText(textEl, target.component === "part" ? target : textTarget, resolved.path),
+        ownText: hasOwnText(textEl, textTarget, textPath),
         ...(inner ? { textPart: { rich, metrics: { ...box.metrics, fontSize: inner.fontSize, lineHeight: inner.lineHeight } } }
           : textEl === el ? {} : { textPart: { ...textTarget, ...measured(textEl) } }),
         parentLoc: above(resolved)?.path ?? null,
@@ -598,7 +602,7 @@ export function BlockTargetLayer({
         if (!listed.has(part.el)) listed.set(part.el, isListed(part))
         return listed.get(part.el)!
       }
-      for (const node of document.querySelectorAll(`[data-tweak-loc],${FIELD}`)) {
+      for (const node of document.querySelectorAll(`${MARK},${FIELD}`)) {
         const part = resolveLoc(node)
         if (!part || !visible(part.el)) continue
         const known = parts.get(part.key)

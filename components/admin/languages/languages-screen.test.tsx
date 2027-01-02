@@ -169,12 +169,13 @@ function makeProps(
     impactPage?: ImpactPageResult | undefined
     disclosurePage?: unknown
     menuTextMissing?: Record<string, number>
+    visitors?: ReturnType<LanguagesQueries["usePublicLanguages"]>
   } = {}
 ): Setup {
   const resolved = (value: unknown = null) => vi.fn().mockResolvedValue(value)
   return {
     actions: {
-      addSiteLanguage: resolved({ ok: true, operationKind: "add" }),
+      addSiteLanguage: resolved({ ok: true, operationKind: "add", isPublic: true }),
       setDefaultLanguage: resolved({ ok: true, authorityVersion: 5 }),
       prepareLanguageReview: resolved({ cancelReturnsToOneLanguage: true }),
       prepareLanguageChange: resolved({
@@ -198,6 +199,7 @@ function makeProps(
     },
     queries: {
       useMenuTextMissing: vi.fn().mockReturnValue(options.menuTextMissing),
+      usePublicLanguages: vi.fn().mockReturnValue(options.visitors),
       useNeedsReviewToAddLanguage: vi
         .fn()
         .mockReturnValue(
@@ -594,8 +596,8 @@ const deferred = <T,>() => {
   return { promise, resolve }
 }
 
-async function pickLanguage(label: string) {
-  fireEvent.keyDown(screen.getByRole("button", { name: "Language to add" }), { key: "ArrowDown" })
+async function pickLanguage(label: string, admin: "en" | "fr" = "en") {
+  fireEvent.keyDown(screen.getByRole("button", { name: admin === "fr" ? "Langue à ajouter" : "Language to add" }), { key: "ArrowDown" })
   fireEvent.click(await screen.findByRole("option", { name: new RegExp(label) }))
 }
 
@@ -618,6 +620,33 @@ describe("add a language, silently", () => {
     expect(view.actions.prepareLanguageReview).not.toHaveBeenCalled()
     expect(view.queries.useNeedsReviewToAddLanguage).not.toHaveBeenCalled()
     expect(toast.success).toHaveBeenCalledWith("Français was added.")
+  })
+
+  test.each([
+    ["en", "Add", "Français was added. Visitors see it once you publish its home page."],
+    ["fr", "Ajouter", "Français a été ajouté. Les visiteurs le verront quand vous publierez sa page d’accueil."],
+  ] as const)("a new language that waits for its home page says so (%s)", async (admin, button, message) => {
+    const setup = makeProps()
+    setup.actions.addSiteLanguage.mockResolvedValue({ ok: true, operationKind: "add", isPublic: false })
+    renderScreen(oneLanguageOn(), setup, admin)
+
+    await pickLanguage("Français", admin)
+    fireEvent.click(screen.getByRole("button", { name: button }))
+    await flush()
+
+    expect(toast.success).toHaveBeenCalledWith(message)
+  })
+
+  test.each([
+    ["en", "Hidden from visitors until you publish its home page", "Open home page"],
+    ["fr", "Masquée aux visiteurs tant que sa page d’accueil n’est pas publiée", "Ouvrir la page d’accueil"],
+  ] as const)("only the row of a hidden language says so, with the way to its home page (%s)", (admin, note, link) => {
+    const enabledLocales = ["en", "fr", "es"]
+    renderScreen(oneLanguageOn({ lifecycleState: "S4", enabledLocales }),
+      makeProps({ visitors: { publicLocales: ["en", "es"], homePageId: "home" } }), admin)
+    const status = screen.getByTestId("hidden-status")
+    expect(status).toHaveTextContent(note)
+    expect(within(status).getByRole("link", { name: link })).toHaveAttribute("href", "/admin/pages/home?locale=fr")
   })
 
   test("passes a null authority version when no authority row exists yet", async () => {
@@ -644,7 +673,7 @@ describe("add a language, silently", () => {
 
   test("a re-added language is silent too: one plain toast, no page list, no dialog", async () => {
     const setup = makeProps()
-    setup.actions.addSiteLanguage.mockResolvedValue({ ok: true, operationKind: "reveal" })
+    setup.actions.addSiteLanguage.mockResolvedValue({ ok: true, operationKind: "reveal", isPublic: true })
     renderScreen(oneLanguageOn(), setup)
 
     await pickLanguage("Français")
@@ -792,8 +821,8 @@ describe("add a language, silently", () => {
     fireEvent.click(screen.getByRole("button", { name: french ? "Ajouter" : "Add" }))
     await flush()
     expect(toast.error).toHaveBeenCalledWith(french
-      ? "La page d’accueil n’a pas pu être publiée dans cette langue : la langue n’a pas été ajoutée."
-      : "The home page couldn’t be published in this language, so the language wasn’t added.")
+      ? "La page d’accueil n’a pas pu être créée dans cette langue : la langue n’a pas été ajoutée."
+      : "The home page couldn’t be created in this language, so the language wasn’t added.")
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
   })
 

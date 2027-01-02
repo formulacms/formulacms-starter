@@ -261,6 +261,7 @@ async function checkBlockSmoke(page: Page, label: string, hasText: boolean) {
       }
       const styles = getComputedStyle(active)
       // An input often shows its focus by the colour of its line only.
+      const ownStyle = active.getAttribute("style")
       active.style.transition = "none"
       const focusedLine = styles.borderColor
       active.blur()
@@ -271,6 +272,9 @@ async function checkBlockSmoke(page: Page, label: string, hasText: boolean) {
         styles.outlineStyle !== "none" ||
         styles.boxShadow !== "none" ||
         styles.textDecorationLine.includes("underline")
+      // React can still start on this page: it must find its element as it was.
+      if (ownStyle === null) active.removeAttribute("style")
+      else active.setAttribute("style", ownStyle)
       return {
         ok: hasFocusIndicator,
         detail: `${active.tagName.toLowerCase()} ${active.getAttribute("aria-label") ?? active.textContent?.trim().slice(0, 40) ?? ""}`,

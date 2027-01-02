@@ -69,7 +69,10 @@ import {
   readFirstPublishedAt,
 } from "../lib/publishing/snapshots"
 import { isHiddenByTranslationSwitch } from "../lib/publishing/translationSwitch"
-import { assertPublicLanguageVersion } from "../lib/language/state"
+import {
+  assertPublicLanguageVersion,
+  readPublicLocales,
+} from "../lib/language/state"
 import { recordPublicChange } from "../lib/language/freshness"
 import {
   initializeSuccessorPage,
@@ -456,6 +459,9 @@ type LocaleConfig = {
   enabledLocales: string[]
   homePageId: Id<"pages"> | null
 }
+type PublicLocaleConfig = Pick<LocaleConfig, "defaultLocale" | "homePageId"> & {
+  publicLocales: readonly string[]
+}
 type LocalizedPageUrlRow = {
   pageId: Id<"pages">
   locale: string
@@ -751,7 +757,8 @@ export const getPublicPageById = query({
     const authority = await readPublicationAuthority(ctx)
     if (authority === "snapshot_active") {
       const cfg = await getLocaleConfig(ctx)
-      if (!cfg.enabledLocales.includes(locale)) return null
+      const publicLocales = await readPublicLocales(ctx, cfg, authority)
+      if (!publicLocales.includes(locale)) return null
       const projection = await readCurrentSnapshotProjection(ctx, id, locale)
       // Logged here and not in the reader: menus and lists use the reader too.
       if (projection?.unknownBlockTypes)
@@ -1883,9 +1890,9 @@ export async function renderSitemapRows(
   ctx: QueryCtx,
   rows: readonly Doc<"pageLocalePublicationStates">[],
   locale: string,
-  cfg: LocaleConfig
+  cfg: PublicLocaleConfig
 ): Promise<SitemapEntry[] | "read_budget"> {
-  if (cfg.enabledLocales.length > SITEMAP_MAX_ALTERNATES) {
+  if (cfg.publicLocales.length > SITEMAP_MAX_ALTERNATES) {
     throw new ConvexError("SITEMAP_LOCALE_BOUND_EXCEEDED")
   }
   const project = await createPublicSnapshotProjectionReader(ctx)
@@ -1900,8 +1907,8 @@ export async function renderSitemapRows(
         : null
     if (url !== null) {
       const alternates: SitemapEntry["alternates"] = []
-      if (cfg.enabledLocales.length > 1) {
-        for (const target of cfg.enabledLocales) {
+      if (cfg.publicLocales.length > 1) {
+        for (const target of cfg.publicLocales) {
           if (target === locale) {
             alternates.push({ locale, url })
             continue
@@ -1964,7 +1971,7 @@ export function readSitemapRange(
 async function readLegacySitemapChild(
   ctx: QueryCtx,
   locale: string,
-  cfg: LocaleConfig
+  cfg: LocaleConfig & PublicLocaleConfig
 ): Promise<SitemapChild> {
   const pages = await ctx.db
     .query("pages")
@@ -1985,8 +1992,8 @@ async function readLegacySitemapChild(
       lastModified: page.updatedAt,
       priority: cfg.homePageId === page._id ? 1.0 : 0.5,
       alternates:
-        cfg.enabledLocales.length > 1
-          ? cfg.enabledLocales.flatMap((target) =>
+        cfg.publicLocales.length > 1
+          ? cfg.publicLocales.flatMap((target) =>
               urls[target] === undefined
                 ? []
                 : [{ locale: target, url: urls[target]! }]
@@ -2013,8 +2020,8 @@ async function readReadySitemapManifest(
 
 /**
  * The sitemap index for one pinned language version: the ready manifest's
- * partition count per enabled locale, or manifest version 0 with one child
- * per enabled locale. Ordinals are contiguous, so one descending read per
+ * partition count per public locale, or manifest version 0 with one child
+ * per public locale. Ordinals are contiguous, so one descending read per
  * locale counts its partitions.
  */
 export const getSitemapIndex = query({
@@ -2023,17 +2030,21 @@ export const getSitemapIndex = query({
   handler: async (ctx, { languageVersion }) => {
     await assertPublicLanguageVersion(ctx, languageVersion)
     const authority = await readPublicationAuthority(ctx)
-    const cfg = await getLocaleConfig(ctx)
+    const publicLocales = await readPublicLocales(
+      ctx,
+      await getLocaleConfig(ctx),
+      authority
+    )
     const versionZero = {
       manifestVersion: 0,
-      locales: cfg.enabledLocales.map((locale) => ({ locale, partitions: 1 })),
+      locales: publicLocales.map((locale) => ({ locale, partitions: 1 })),
     }
     if (authority === "invalid") return { manifestVersion: 0, locales: [] }
     if (authority !== "snapshot_active") return versionZero
     const manifest = await readReadySitemapManifest(ctx, languageVersion)
     if (!manifest) return versionZero
     const locales = []
-    for (const locale of cfg.enabledLocales) {
+    for (const locale of publicLocales) {
       const last = await ctx.db
         .query("siteSitemapPartitions")
         .withIndex("by_manifestVersion_and_locale_and_ordinal", (q) =>
@@ -2055,7 +2066,7 @@ export const getSitemapIndex = query({
 
 /**
  * One sitemap child (contract "Child handler"). `not_found` covers a locale
- * not enabled at the pinned version, version 0 once a ready manifest exists,
+ * that visitors cannot open at the pinned version, version 0 once a ready manifest exists,
  * and a collected or unknown manifest or partition; the route answers each
  * with a no-store 404 so the crawler refetches the index.
  */
@@ -2073,11 +2084,15 @@ export const getSitemapChild = query({
   ): Promise<SitemapChild> => {
     await assertPublicLanguageVersion(ctx, languageVersion)
     const notFound = { status: "not_found" } as const
-    const cfg = await getLocaleConfig(ctx)
-    if (!cfg.enabledLocales.includes(locale)) return notFound
     if (!Number.isSafeInteger(ordinal) || ordinal < 0) return notFound
     const authority = await readPublicationAuthority(ctx)
     if (authority === "invalid") return notFound
+    const siteLocales = await getLocaleConfig(ctx)
+    const cfg = {
+      ...siteLocales,
+      publicLocales: await readPublicLocales(ctx, siteLocales, authority),
+    }
+    if (!cfg.publicLocales.includes(locale)) return notFound
     if (authority !== "snapshot_active") {
       return manifestVersion === 0 && ordinal === 0
         ? readLegacySitemapChild(ctx, locale, cfg)
@@ -2613,7 +2628,8 @@ export const getLocalizedBreadcrumb = query({
     if (authority === "invalid") return []
     if (authority === "snapshot_active") {
       const cfg = await getLocaleConfig(ctx)
-      if (!cfg.enabledLocales.includes(locale)) return []
+      const publicLocales = await readPublicLocales(ctx, cfg, authority)
+      if (!publicLocales.includes(locale)) return []
       const projection = await readCurrentSnapshotProjection(
         ctx,
         pageId,
@@ -2779,14 +2795,15 @@ async function readPublicLocaleAlternates(
   const authority = await readPublicationAuthority(ctx)
   if (authority === "invalid") return []
   const cfg = await getLocaleConfig(ctx)
-  if (cfg.enabledLocales.length > PUBLIC_LOCALE_ALTERNATE_LIMIT) {
+  const publicLocales = await readPublicLocales(ctx, cfg, authority)
+  if (publicLocales.length > PUBLIC_LOCALE_ALTERNATE_LIMIT) {
     throw new ConvexError("PUBLIC_LOCALE_ALTERNATE_BOUND_EXCEEDED")
   }
   if (authority === "snapshot_active") {
     const alternates = await readPublicSnapshotLocaleAlternates(
       ctx,
       pageId,
-      cfg.enabledLocales
+      publicLocales
     )
     return alternates.map(({ locale, path, noIndex }) => ({
       locale,
@@ -2799,7 +2816,7 @@ async function readPublicLocaleAlternates(
   if (!isRoutableContentType(page.pageType)) return []
   const urls = localizedUrlsForPage(page, cfg)
   const indexable = page.seo?.noIndex !== true
-  return cfg.enabledLocales.flatMap((locale) => {
+  return publicLocales.flatMap((locale) => {
     const url = urls[locale]
     return url ? [{ locale, url, indexable }] : []
   })
@@ -2807,7 +2824,7 @@ async function readPublicLocaleAlternates(
 
 /**
  * Anonymous per-locale alternates of one routable Page (M05 C5, N11). One
- * entry per enabled locale whose current Published Snapshot is routable, in
+ * entry per public locale whose current Published Snapshot is routable, in
  * configured locale order. Every entry is a navigation alternate (switcher,
  * revalidation); `indexable` entries are the SEO alternates (hreflang,
  * `x-default`). Drafts and non-routable records are invisible.
@@ -2860,7 +2877,7 @@ export const getAllLocalizedPageUrls = query({
         .query("pagePublicationPageStates")
         .withIndex("by_lifecycleState", (q) => q.eq("lifecycleState", "active")))
         activePageIds.add(row.pageId)
-      for (const locale of cfg.enabledLocales) {
+      for (const locale of await readPublicLocales(ctx, cfg, authority)) {
         const states = await ctx.db
           .query("pageLocalePublicationStates")
           .withIndex("by_hasCurrentSnapshot_and_locale", (q) =>
@@ -3205,12 +3222,6 @@ export const resolveHistoricalPublishedPath = query({
       ctx,
       languageVersion
     )
-    // The settings order of the enabled languages, from the state this query
-    // already read (the tie-break order of the self-heal candidate).
-    const siteLocales: readonly string[] =
-      "settings" in languageState
-        ? (languageState.settings.enabledLocales ?? [])
-        : []
     const authority = await readPublicationAuthority(ctx)
     if (authority === "legacy") return { authority: "legacy" as const }
     if (authority !== "snapshot_active") {
@@ -3219,6 +3230,20 @@ export const resolveHistoricalPublishedPath = query({
         disposition: "historical_unavailable" as const,
       }
     }
+    // The settings order of the public languages, from the state this query
+    // already read (the tie-break order of the self-heal candidate): a visitor
+    // is never sent to a language that cannot be opened.
+    const siteLocales: readonly string[] =
+      "settings" in languageState
+        ? await readPublicLocales(
+            ctx,
+            {
+              ...languageState.settings,
+              enabledLocales: languageState.settings.enabledLocales ?? [],
+            },
+            authority
+          )
+        : []
     const addressCache = new Map<string, Promise<unknown>>()
     const normalizedPath = path.startsWith("/") ? path : `/${path}`
     const current = await readCurrentPublishedAddress(
@@ -3488,7 +3513,12 @@ export const resolveLocalizedPathQuery = query({
       const cfg = await getLocaleConfig(ctx)
       if (!locale) return null
       const requestedLocale = locale
-      if (!cfg.enabledLocales.includes(requestedLocale)) return null
+      const publicLocales = await readPublicLocales(
+        ctx,
+        cfg,
+        publicationAuthority
+      )
+      if (!publicLocales.includes(requestedLocale)) return null
       const addressCache = new Map<string, Promise<unknown>>()
       const normalizedPath = path.startsWith("/") ? path : `/${path}`
       if (normalizedPath === "/" && cfg.homePageId) {

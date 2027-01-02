@@ -4,6 +4,7 @@ import { mutation, query } from "../_generated/server"
 import type { MutationCtx, QueryCtx } from "../_generated/server"
 import type { Id } from "../_generated/dataModel"
 import { internal } from "../_generated/api"
+import { resolveOwnerPrincipal } from "../lib/access/owner"
 import { requireOperationAccess } from "../lib/access/policy"
 import {
   DEFAULT_MENU_SLUGS,
@@ -49,6 +50,7 @@ import {
 import {
   assertPublicLanguageVersion,
   publicLocaleEligibility,
+  readPublicLocales,
   recordTargetMenuTextChange,
   resolveDraftLocaleEligibility,
 } from "../lib/language/state"
@@ -624,23 +626,35 @@ async function readResolvedMenu(
   ctx: QueryCtx,
   { slug, locale }: { slug: string; locale: string },
   state: Awaited<ReturnType<typeof assertPublicLanguageVersion>>,
-  parts: (nav: NavItem[]) => NavItem[] = (nav) => nav
+  isPublic = false
 ) {
-  if ((await readPublicationAuthority(ctx)) === "invalid") return null
+  const authority = await readPublicationAuthority(ctx)
+  if (authority === "invalid") return null
   const menu = await getMenuBySlug(ctx, slug)
   if (!menu || menu.deletedAt !== undefined) return null
-  const language = publicLocaleEligibility(state)
+  const eligible = publicLocaleEligibility(state)
+  const language = {
+    ...eligible,
+    // Preserve the legacy "en" fallback before language configuration.
+    defaultLocale: eligible.defaultLocale ?? "en",
+  }
+  if (isPublic && state.kind !== "unconfigured" && language.publicLocales.includes(locale)) {
+    const { homePageId } = state.settings
+    const open = await readPublicLocales(ctx, { enabledLocales: [locale], defaultLocale: language.defaultLocale, homePageId }, authority)
+    // A menu has no draft, so the menu of a hidden language is for the preview of the owner only.
+    if (open.length === 0 && !(await resolveOwnerPrincipal(ctx))) return { slug, nav: [] }
+  }
   return {
     slug,
-    nav: await resolveCanonicalNav(ctx, parts(menu.nav), locale, {
-      ...language,
-      // Preserve the legacy "en" fallback before language configuration.
-      defaultLocale: language.defaultLocale ?? "en",
-    }),
+    nav: await resolveCanonicalNav(ctx, isPublic ? switchedOn(menu.nav) : menu.nav, locale, language),
   }
 }
 
-/** The menu of the public site. Everyone can read it, so it holds nothing that is switched off. */
+/**
+ * The menu of the public site. Everyone can read it, so it holds nothing that is switched off, and for a language that
+ * is hidden until its home page is published it is empty, as for a language that the site does not have. Only the owner
+ * gets that one, for a preview: an answer that was asked with a login must never go into the shared cache.
+ */
 export const getWithResolvedLinks = query({
   args: {
     slug: v.string(),
@@ -649,7 +663,7 @@ export const getWithResolvedLinks = query({
   },
   returns: resolvedMenu,
   handler: async (ctx, { languageVersion, ...menu }) =>
-    readResolvedMenu(ctx, menu, await assertPublicLanguageVersion(ctx, languageVersion), switchedOn),
+    readResolvedMenu(ctx, menu, await assertPublicLanguageVersion(ctx, languageVersion), true),
 })
 
 /** The same menu for the preview of the menu editor, with the parts that are switched off. */

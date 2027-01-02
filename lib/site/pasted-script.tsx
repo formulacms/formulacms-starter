@@ -1,18 +1,20 @@
 import { useEffect, useRef, type ReactNode } from "react"
 import { numberIn, styleLinks, type Counter } from "./with-script"
 
-/** One library of a pasted script, from the address that stood in the paste. `script`: gives its names to the window. `module`: is imported. */
-type Library = { script: string; integrity?: string } | { module: string }
+/** One library of a pasted script, from the address that stood in the paste. `script`: gives its names to the window. `module`: is imported.
+ * `package`: one from npm. While it is not installed, the script does not start. */
+type Library = { script: string; integrity?: string } | { module: string } | { package: string; load: () => Promise<unknown> }
 type Start = (page: Record<string, unknown>, loaded: unknown[]) => unknown
 
 const loads = new Map<string, Promise<unknown>>()
+
 /** Loads a library once for the page, however many blocks ask for it. The next visit tries a failed address again. */
 function load(library: Library): Promise<unknown> {
-  const address = "module" in library ? library.module : library.script
+  const address = "module" in library ? library.module : "package" in library ? library.package : library.script
   const known = loads.get(address)
   if (known) return known
-  const loading: Promise<unknown> = "module" in library ? import(/* turbopackIgnore: true */ /* webpackIgnore: true */ address) : new Promise((done, failed) => {
-    const tag = Object.assign(document.createElement("script"), { src: address, async: false, onload: done, onerror: () => { tag.remove(); failed(new Error(`${address} did not load.`)) } })
+  const loading: Promise<unknown> = "package" in library ? Promise.resolve().then(library.load) : "module" in library ? import(/* turbopackIgnore: true */ /* webpackIgnore: true */ library.module) : new Promise((done, failed) => {
+    const tag = Object.assign(document.createElement("script"), { src: library.script, async: false, onload: done, onerror: () => { tag.remove(); failed(new Error(`${library.script} did not load.`)) } })
     if (library.integrity) Object.assign(tag, { integrity: library.integrity, crossOrigin: "anonymous" })
     document.head.append(tag)
   })

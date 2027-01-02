@@ -47,7 +47,7 @@ export const HELP_CORPUS: HelpEntry[] = [
     id: "locales-and-translation",
     title: "Work in multiple languages",
     tags: ["locale", "language", "multilingual", "i18n", "fr", "en", "ar"],
-    body: "Multilingual is a module. Turn it on in Settings › Modules to publish in more than one language. Then add languages, choose the default and remove a language in Settings › Languages. One page holds every language: use the language tabs in the page editor to write each one. With Multilingual off, the site has one language. Settings › Languages shows it, with a link to turn on Multilingual in Modules.",
+    body: "Multilingual is a module. Turn it on in Settings › Modules to publish in more than one language. Then add languages, choose the default and remove a language in Settings › Languages. Visitors see a new language once you publish its home page in that language. One page holds every language: use the language tabs in the page editor to write each one. With Multilingual off, the site has one language. Settings › Languages shows it, with a link to turn on Multilingual in Modules.",
   },
   {
     id: "write-with-ai",

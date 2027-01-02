@@ -60,6 +60,7 @@ import {
 import {
   readAuthorityRows,
   readOpenDefaultMigration,
+  readPublicLocales,
   type SiteLanguageState,
 } from "../lib/language/state"
 import { SUPPORTED_LOCALES } from "../../lib/i18n/config"
@@ -620,6 +621,8 @@ export const addSiteLanguage = mutation({
       defaultLocale: v.string(),
       enabledLocales: v.array(v.string()),
       operationKind: v.union(v.literal("add"), v.literal("reveal")),
+      /** True when visitors can open the language now: its home page is published. */
+      isPublic: v.boolean(),
     }),
     v.object({
       ok: v.literal(false),
@@ -684,6 +687,13 @@ export const addSiteLanguage = mutation({
       ...(await readSettingsAfter(ctx, entry)),
       enabledLocales: added.enabledLocales,
       operationKind: added.operationKind,
+      isPublic: (
+        await readPublicLocales(
+          ctx,
+          { ...entry.state.settings, enabledLocales: added.enabledLocales },
+          "snapshot_active"
+        )
+      ).includes(args.locale),
     }
   },
 })

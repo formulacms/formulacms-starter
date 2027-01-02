@@ -1186,7 +1186,7 @@ test.each([0, -1, 13, 1.5])("snapshot recent cards reject invalid limit %s befor
 })
 
 test("a menu link to the home page renders / and /fr", async () => {
-  const { t, owner, languageVersion } = await bootstrappedSite("en", "fr")
+  const { t, owner } = await bootstrappedSite("en", "fr")
   const config = await owner.query(api.cms.settings.getSiteConfig, {})
   const homeId = config.homePageId!
   expect(homeId).toBeTruthy()
@@ -1236,6 +1236,8 @@ test("a menu link to the home page renders / and /fr", async () => {
     nav,
   })
 
+  // The first publication of the second Home opened its language: a new version.
+  const { languageVersion } = await t.query(api.cms.settings.getSiteConfig, {})
   for (const [locale, href] of [
     ["en", "/"],
     ["fr", "/fr"],
@@ -1251,7 +1253,7 @@ test("a menu link to the home page renders / and /fr", async () => {
 })
 
 test("a French-default site menu links home to / and English home to /en", async () => {
-  const { t, owner, languageVersion } = await bootstrappedSite("fr", "en")
+  const { t, owner } = await bootstrappedSite("fr", "en")
   const config = await owner.query(api.cms.settings.getSiteConfig, {})
   const homeId = config.homePageId!
   expect(homeId).toBeTruthy()
@@ -1301,6 +1303,8 @@ test("a French-default site menu links home to / and English home to /en", async
     nav,
   })
 
+  // The first publication of the second Home opened its language: a new version.
+  const { languageVersion } = await t.query(api.cms.settings.getSiteConfig, {})
   for (const [locale, href] of [
     ["fr", "/"],
     ["en", "/en"],
@@ -1352,6 +1356,17 @@ describe("menu picker successor writer seam", () => {
       expectedAuthorityVersion: commandTokens.authorityVersion,
     })
     expect(added.ok).toBe(true)
+    // Visitors can open English once its home page is published.
+    const { homePageId } = await owner.query(api.cms.settings.getSiteConfig, {})
+    await owner.mutation(api.cms.publication.publishLocale, {
+      pageId: homePageId!,
+      locale: "en",
+      expectedDraftGeneration: 1,
+      expectedSharedDraftGeneration: 1,
+      expectedPublicGeneration: 0,
+      expectedLifecycleGeneration: 1,
+      expectedReleaseGeneration: 0,
+    })
     return { t, owner }
   }
   type PickerSite = Awaited<ReturnType<typeof pickerSite>>

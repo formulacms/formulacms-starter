@@ -7,6 +7,9 @@ import { openUpdate } from "./update-folder"
 import { parseUpdateRecord } from "./update-record"
 import { NEXT, OLD_LOCK, PACKAGE, commit, everything, folder, git, json, lockOf, lockedReleases, newSite, pnpmFolder, put, removeFolders, repository, text, withPackages } from "./update-sites.testFixtures"
 
+// Every test here starts git and pnpm. The slowest that passed in 53 full checks on a busy server took 19 s (2027-01-02); the limit is three times that.
+vi.setConfig({ testTimeout: 60_000 })
+
 const UPDATE = ".formulacms/update.json"
 const BRANCH = "formulacms-update-0.2.0"
 let bin: string

@@ -11,7 +11,9 @@ import { isBlock, isFlexBox, isInline, marksOf, standsApart } from "./content-li
 import { cssIcon } from "./css-pictures"
 import { selectorParts, type Part as SelectorPart } from "./keep-css"
 import { classParts, ownName } from "./paint-containment"
+import { partMark } from "./part-mark"
 import { readBlock } from "./read-block"
+import { innerClassesOf } from "./site-parts"
 import { hidesWords, setsSight } from "./tree"
 
 type Drawn = BlockReading["elements"][number]
@@ -36,6 +38,8 @@ const hiddenWords = (item: ContentItem) => item.screenReaderOnly ? [item.value] 
 const holdsLink = ({ id }: ContentItem, link: ContentItem) => link.linkForm === "in-sentence" && link.sentence === id
 const label = ({ tag, classes }: Tag) => [tag, ...classes].join(" ")
 const nameOf = ({ kind, value }: ContentItem | Occurrence) => value ? `${kind} "${value}"` : kind
+/** The part of the site that stands on this tag. */
+const partOn = ({ attrs }: Tag) => attrs.find(({ name }) => name === partMark)?.value
 const shared = (a: readonly string[], b: readonly string[]) => a.filter(name => b.includes(name)).length
 const sameClasses = (a: Tag, b: Tag) => a.classes.length === b.classes.length && shared(a.classes, b.classes) === a.classes.length
 /** An empty tag that says something by itself: a line break, or a dividing line. */
@@ -389,10 +393,10 @@ function mergeSizes(layers: readonly Sizes[]): Sizes {
   }
   return all
 }
-/** The classes of the pasted tag that size it, and that a block can have. With `hosts`, the tags around it from the nearest on: what they set for it. */
+/** The classes of the pasted tag that size it, and that a block can have. With `hosts`, the tags around it from the nearest on: what they set for it, a part of the site also in its own file. */
 function sizesFor(tag: ContentElement, hosts?: readonly ContentElement[]) {
   const from = hosts ?? [tag]
-  const read = from.map((host, i) => host.classes.flatMap(token => {
+  const read = from.map((host, i) => [...(hosts ? innerClassesOf(partOn(host) ?? "") : []), ...host.classes].flatMap(token => {
     const { conditions, name } = classParts(token), when = conditions.filter(one => onScreen.test(one)), rest = conditions.filter(one => !onScreen.test(one))
     if (!/^(?:size|w|h)-(?:\[.+\]|auto|full|px|screen|[\d./]+|\d?x[sl]|sm|md|lg|[dls]?v[hw])$/.test(name) || !rest.every(one => inner.test(one)) || !aiClassAllowed([...when, name.replace(/^size/, "w")].join(":"))) return []
     const parts = selectorParts(rest.reduce((all, one) => {
@@ -660,7 +664,9 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     const field = [joined.get(before)!, ...pairs.filter(({ items, eaten = [] }) => [...items, ...eaten].some(one => one === before || one === item)).flatMap(({ drawn }) => drawn)]
       .find(found => found && isText(found) && letters(found.value).includes(letters(visible(before) + visible(item))))
     if (!field) continue
-    const icons = items.filter(({ order, kind }) => order > before.order && order < item.order && /^(?:icon|drawing|image)$/.test(kind))
+    const between = items.filter(({ order }) => order > before.order && order < item.order), signs = between.filter(({ kind }) => /^(?:icon|drawing|image)$/.test(kind))
+    // A part of the site may hold words alone.
+    const icons = signs.length ? signs : between
     say("wrong-group", `${named(before)}, then ${icons.map(nameOf).join(", then ")}, then ${named(item)}: the ${icons[0]!.kind} stands between two fields`,
       `both texts in one field, ${nameOf(field)}`, { place: icons[0]!.place, path: field.path })
     for (const one of [before, ...icons, item]) joined.set(one, field)
@@ -1152,7 +1158,10 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   // A title writes a heading, which is a block. So it needs `inline` on that tag to stay on the line where the pasted name is inline.
   const runsOn = new Set<Tag | undefined>(pairs.flatMap(({ items, drawn }) => drawn.filter(({ kind, value }) => kind === "title" && items.every(item => {
     const parts = item.parts?.filter(({ words }) => squash(words).includes(squash(value))) ?? []
-    return parts.length ? parts.every(({ classes }) => isInline({ tag: "span", classes })) : pasted.has(item.element) && isInline(pasted.get(item.element)!)
+    const own = pasted.get(item.element)
+    // A heading of the paste may hold a part of the site, such as a badge. In the block that part stands beside the title.
+    return parts.length ? parts.every(({ classes }) => isInline({ tag: "span", classes })) : !!own && (isInline(own) || (/^h[1-6]$/.test(own.tag) && !isFlexBox(own) &&
+      list.elements.some(tag => tag.parent === own.id && !!partOn(tag) && isInline(tag))))
   })).map(({ element }) => drawnTags.get(element))))
   const setsDisplay = (token: string) => /\[display:/.test(token) || isDisplay(ownName(token) ?? "")
   /** A child of a flex or grid box, which makes a block of it. In the row of a list that is gone, so its height, padding and width
@@ -1168,7 +1177,8 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   const boxed = hasPastedCss(list) ? [] : pairs
   for (const { items: [item], drawn } of boxed) for (const { element } of drawn) {
     const [was, there] = [pasted.get(item!.element), drawnTags.get(element)]
-    if (was?.tag !== "button" || there?.tag !== "a") continue
+    // A part of the site brings its own box.
+    if (was?.tag !== "button" || there?.tag !== "a" || partOn(was)) continue
     const sets = (test: (name: string) => boolean) => was.classes.some(token => !classParts(token).conditions.length && test(classParts(token).name))
     const box = [...sets(name => isDisplay(name) || name.startsWith("[display:")) ? [] : [leftBox(was, there) ? "block" : "inline-block"],
       ...sets(name => meet(name, "text-center") || name.startsWith("[text-align:")) ? [] : ["text-center"], ...buttonWidth(was, pasted.get(was.parent ?? ""))]
@@ -1442,7 +1452,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     // The tag of an icon, a picture or a drawing itself. What encloses it comes first.
     const own = pasted.get(item?.element ?? "")
     const direct = own && own.holds.length === 1 && !isText(found!) && found!.kind !== "link" ? own : undefined
-    const isStyled = (tag: Tag) => tag.classes.some(name => tag.parent || name !== "contain-paint") || tag.attrs.some(({ name }) => name === "style")
+    const isStyled = (tag: Tag) => !!partOn(tag) || tag.classes.some(name => tag.parent || name !== "contain-paint") || tag.attrs.some(({ name }) => name === "style")
     let from = chain.from.filter(tag => tag !== direct)
     let to = chain.to.filter(tag => !(direct && tag.id === found!.element))
     const boxes = direct && found!.kind === "icon" ? from.filter(({ classes, holds }) => classes.length && holds.length === 1) : []
@@ -1451,7 +1461,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     if (from.length !== to.length) [from, to] = [from.filter(isStyled), to.filter(isStyled)]
     if (from.length !== to.length) {
       for (const tag of [...from]) {
-        const twin = to.find(other => sameClasses(tag, other))
+        const twin = to.find(other => sameClasses(tag, other) && partOn(tag) === partOn(other))
         if (twin) compare(from.splice(from.indexOf(tag), 1)[0]!, to.splice(to.indexOf(twin), 1)[0]!)
       }
       if (to.length > from.length) to = to.filter(tag => !tag.classes.length || !tag.classes.every(name => (tag.classes.length === 1 && mayHave(name, tag)) || takesBack(name, tag, chain)))
@@ -1489,7 +1499,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
   const empty = <T extends Tag>(tags: readonly T[], all: Map<string, T>, of: Map<string, Pair>, other?: Map<string, Tag[]>) => {
     const groups = new Map<string, T[]>()
     for (const tag of tags) {
-      if (tag.holds.length || (!tag.classes.length && !ownTag(tag))) continue
+      if (tag.holds.length || (!tag.classes.length && !ownTag(tag) && !partOn(tag))) continue
       const host = boxOf(tag, all, of)
       // A hand-written list may leave out the parent.
       const key = host ? keyOf(host.holds, of) : [...other ?? []].find(([, tags]) => tags.some(one => sameClasses(one, tag)))?.[0] ?? ""
@@ -1527,7 +1537,7 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     const oddAt = key ? oddRow(key.split(",").flatMap(i => [...live.keys()][Number(i)]!.items.map(({ id }) => id))) : undefined
     // First those at the same place, so that of two equal lines the right one is lost.
     for (const like of [sameClasses, (a: Tag, b: Tag) => shared(a.classes, b.classes) * 2 >= Math.max(1, a.classes.length)]) for (const anywhere of [false, true]) for (const tag of [...had]) {
-      const twin = has.find(other => ownTag(other) === ownTag(tag) && like(tag, other) && (anywhere || !movedTo(tag, other)))
+      const twin = has.find(other => ownTag(other) === ownTag(tag) && partOn(other) === partOn(tag) && like(tag, other) && (anywhere || !movedTo(tag, other)))
       if (!twin) continue
       compare(had.splice(had.indexOf(tag), 1)[0]!, has.splice(has.indexOf(twin), 1)[0]!)
       const moved = anywhere && movedTo(tag, twin)
@@ -1589,7 +1599,15 @@ export function compareBlock(paste: ContentList, block: BlockToCheck): CompareRe
     for (const tag of elements.filter(tag => tag.parent === host.id && blank(tag)).slice(had))
       say("added", "nothing", `an empty ${tag.tag}, a child of the ${arranges(host)}`, { place: was?.place, offset: tag.offset })
   }
+  // A part of the site stays on its tag, and stands nowhere else. No loss of it is allowed.
+  const partAt = new Map([...twins].map(([tag, there]) => [there.id, partOn(tag)]))
+  for (const tag of list.elements) {
+    const [part, there] = [partOn(tag), twins.get(tag)]
+    if (part && part !== (there && partOn(there))) say("lost", `${partMark}="${part}" on the tag with the same contents and classes`, (there && partOn(there)) ?? "nothing", { place: tag.place, offset: there?.offset, row: oddRowOf(tag) })
+  }
+  for (const tag of written) if (partOn(tag) && !partAt.get(tag.id)) say("added", "no part of the site on this tag", `${partMark}="${partOn(tag)}" on ${label(tag)}`, { offset: tag.offset })
   for (const tag of list.elements) for (const { name, value } of tag.attrs) {
+    if (name === partMark) continue
     const there = twins.get(tag)
     // The product writes it on the icon of an icon field.
     if (name === "aria-hidden" && value === "true" && there?.tag === "KitIcon") continue

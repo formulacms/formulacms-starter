@@ -8,7 +8,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { readBlockPresentationCatalog } from "@/convex/lib/blocks/presentations"
 import { loadCurrentBlockDefinition } from "./despec"
 import { saveBlock } from "@/test-utils/link-blocks"
-import { blockPaths } from "../../site/paths"
+import { blockPaths, blockScriptPaths } from "../../site/paths"
+import { keepScript } from "./code/keep-script"
 import { duplicateBlock, duplicateRevision } from "./duplicate"
 import { blockStates, bringBlockToConvex, type BackendBlocks } from "./readiness"
 import { readManifest } from "./registration"
@@ -258,4 +259,29 @@ test("Duplicate says that Convex does not have the block to copy yet, and writes
     { root, catalog: () => readBlockPresentationCatalog(), unused: async () => true })
   expect(result).toEqual({ reason: "unconfirmed" })
   expect((await readManifest(root)).at(-1)).toMatchObject({ type: TYPE })
+})
+
+test("the packages that the script of a block needs and the project does not have are named", async () => {
+  const needs = async (...names: string[]) => {
+    const { script } = keepScript(`<section><p>Text</p></section><script type="module">${names.map((name) => `import "${name}"`).join("\n")}</script>`)
+    writeFileSync(join(root, blockScriptPaths(TYPE, root).script), script!.source)
+    return (await blockStates(root, whole)).packages
+  }
+  expect(await blockStates(root, whole)).not.toHaveProperty("packages")
+  expect(await needs("sample-slider", "react", "@scope/kit/part", "@scope/kit")).toEqual({ [TYPE]: ["sample-slider", "@scope/kit"] })
+  expect(await needs("react", "react-dom/client")).toBeUndefined()
+  // Only what the script loads: no comment and no text names a package.
+  const file = join(root, blockScriptPaths(TYPE, root).script)
+  writeFileSync(file, `import { pastedScript } from "@/lib/site/pasted-script"
+export const BlockScript = pastedScript(start, {
+  libraries: [
+    // { package: "commented", load: () => import(/* turbopackOptional: true */ "commented") },
+    { package: "sample-slider", load: () => import("sample-slider") },
+  ],
+})
+function start() {
+  const text = 'import(/* turbopackOptional: true */ "in-a-text")'
+}
+`)
+  expect((await blockStates(root, whole)).packages).toEqual({ [TYPE]: ["sample-slider"] })
 })

@@ -11,6 +11,7 @@ import { SiteFonts } from "../site-fonts"
 import { SiteLook } from "../site-look"
 import type { Block } from "@/convex/lib/blocks"
 import { group } from "@/convex/lib/blocks/primitives"
+import { withSiteParts } from "@/lib/blocks/authoring/code/site-parts"
 import { specToPrimitive } from "@/lib/blocks/authoring/scaffold"
 import { aiRendererResult } from "@/lib/blocks/authoring/renderer-expression-rule"
 import { styleLinks, withWiring } from "@/lib/site/with-script"
@@ -36,6 +37,13 @@ async function previewUtilities(sourcePath: string, nonce: string) {
   const result = await postcss([tailwind({ optimize: false })])
     .process(css, { from: join(app, `preview-${nonce}.css`) })
   return result.css as string
+}
+
+/** The files of the parts stand in one folder: that of the site, or that of the templates in this repository.
+ * `site/parts` may be missing: `turbopackOptional` then keeps the production build from failing. */
+const loadPart = async (module: string, file: string): Promise<Record<string, unknown>> => {
+  const template = file.split("/").at(-1)
+  return module.startsWith("@/site/") ? import(/* turbopackOptional: true */ `@/site/parts/${file}.tsx`) : import(`@/lib/site/templates/ui/${template}.tsx`)
 }
 
 export async function renderPreview(nonce: string) {
@@ -64,16 +72,19 @@ export async function renderPreview(nonce: string) {
   // Compile only checked JSX: the rules for the code of an AI answer. Field values stay data, passed
   // separately to the same kit components as a created block.
   if (aiRendererResult(rendererBody, spec.primary.fields).refused.length) notFound()
-  const { outputText } = ts.transpileModule(`const view = (${rendererBody})`, {
+  // The marked tags are the parts of the site, as in the file of the created block.
+  const { code, used } = withSiteParts(`const view = (${rendererBody})`)
+  const parts = await Promise.all(used.map(async ({ file, name, module }) => (await loadPart(module, file))[name]))
+  const { outputText } = ts.transpileModule(code, {
     fileName: "preview.tsx",
     compilerOptions: { jsx: ts.JsxEmit.React, target: ts.ScriptTarget.ES2022 },
   })
-  const view = new Function("React", "Text", "RichText", "KitImage", "KitIcon", "KitForm", "KitInput", "fields", "ctx", "blockLinkAttrs", "block", "primary",
+  const view = new Function("React", "Text", "RichText", "KitImage", "KitIcon", "KitForm", "KitInput", "fields", "ctx", "blockLinkAttrs", "block", "primary", ...used.map(({ local }) => local),
     `"use strict";\n${outputText}\nreturn view`)
   const registry = {
     [type]: (_block: Block, ctx: BlockRenderContext) =>
       // With its attributes, but without its script: that starts in the created block.
-      withWiring(view(React, Text, RichText, KitImage, KitIcon, KitForm, KitInput, fields, ctx, blockLinkAttrs, sample, sample.primary),
+      withWiring(view(React, Text, RichText, KitImage, KitIcon, KitForm, KitInput, fields, ctx, blockLinkAttrs, sample, sample.primary, ...parts),
         held.source === "paste" && held.script ? held.script.wiring : {}),
   }
   return (

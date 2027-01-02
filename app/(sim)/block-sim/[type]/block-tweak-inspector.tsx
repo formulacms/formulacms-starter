@@ -60,13 +60,14 @@ export function BlockTweakInspector({
   const [cornersLinked, setCornersLinked] = useState(false)
   const [bordersLinked, setBordersLinked] = useState(false)
   const corners = useTranslations("blocks.corners")
+  const parts = useTranslations("blocks.parts")
   const fr = useLocale() === "fr"
   const store = useVisualTweak()
   const tweak = useBlockTweak({ target, onPreview, linked, cornersLinked, bordersLinked })
   // A link or a button keeps the size of its words on the tag of the words.
-  const words = useBlockTweak({ target: { ...target, ...target.textPart }, onPreview })
+  const words = useBlockTweak({ target: { ...target, ...(target.textPart?.loc ? { component: undefined } : {}), ...target.textPart }, onPreview })
   if (!target.metrics) return null
-  if (target.component === "part")
+  if (target.component === "part" && !target.editable)
     return (
       <div className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">
@@ -78,6 +79,7 @@ export function BlockTweakInspector({
     )
   return (
     <div className="flex flex-col gap-3 [&>section:first-child]:border-t-0 [&>section:first-child]:pt-0">
+      {target.component === "part" && target.templateWide && <p className="text-xs text-muted-foreground">{parts("list", { name: fr ? target.label : target.label.toLowerCase() })}</p>}
       {!target.native && <ColourPanel target={target} width={tweak.border.shown && (
         <BorderToolbar
           key={`${target.loc}|${store.scope}`}

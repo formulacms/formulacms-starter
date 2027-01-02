@@ -85,7 +85,7 @@ import { assertSnapshotPageDismissAllowed } from "./publication"
 import { pageTypeValidator } from "../lib/pages/types"
 import { fieldPath } from "../lib/blocks/requiredFields"
 import { contentTypeDefs } from "../lib/contentTypes"
-import { isPrimitiveValueEmpty } from "../lib/blocks/primitives"
+import { isPrimitiveValueEmpty, isRemovedValue } from "../lib/blocks/primitives"
 import { collectTranslatableLeaves } from "../../components/admin/page-editor/lib/descriptor-values"
 import {
   parseFieldPath,
@@ -1780,13 +1780,15 @@ async function acceptTranslation(
     ? await currentLocaleSource(ctx, page, targetStates[0])
     : null
   // A title-first version owns its saved title and other authored fields.
-  // Only empty values take the reviewed translation; a newer generation
-  // still refuses above, and nothing is written before the atomic save.
+  // Only empty values take the reviewed translation, and a removed picture is
+  // the owner's choice; a newer generation still refuses above, and nothing is
+  // written before the atomic save.
   for (const [key, def] of Object.entries(
     contentTypeDefs[page.pageType].localizedFields
   )) {
     const value = target?.content[key]
-    if (!isPrimitiveValueEmpty(def, value)) localized[key] = structuredClone(value)
+    if (!isPrimitiveValueEmpty(def, value) || isRemovedValue(def, value))
+      localized[key] = structuredClone(value)
   }
   const translatedFields = perLanguageDraftFields(
     pinned as unknown as Record<string, unknown>

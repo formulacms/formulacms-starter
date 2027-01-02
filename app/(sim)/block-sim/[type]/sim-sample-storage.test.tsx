@@ -519,11 +519,28 @@ test.each(["en", "fr"] as const)("%s text-only Review Save clears its draft, cap
   expect(captureBlockThumbnail).toHaveBeenCalledExactlyOnceWith(bannerType, "text-only")
   expect(current.editCount).toBe(0)
   expect(window.localStorage.getItem(sampleStorageKey(bannerType,"default",locale,"default"))).toBeNull()
-  await act(async()=>{await current.undoSaved()})
+  // Words that are not saved keep the file: this Undo would take them away.
+  const type=(revision:number,value:string)=>act(()=>expect(callbacks.change({generation:bridge.generation,sessionId:bridge.sessionId,editorSessionId:"text-only",revision,path:"primary.eyebrow",value,selection:null})).toBe(true))
+  const whole=()=>screen.getByRole("button",{name:"Undo saved appearance changes"})
+  type(2,"Newer words")
+  expect(whole()).toBeDisabled()
+  type(3,"Sample changed")
+  expect(whole()).toBeEnabled()
+  // Words typed while the file goes back stay, as unsaved words.
+  let answer!:()=>void
+  const undone=await undoSpacingBatchAction({type:bannerType,checkpointId:"text-only"})
+  vi.mocked(undoSpacingBatchAction).mockImplementationOnce(()=>new Promise((resolve)=>{answer=()=>resolve(undone)}))
+  let undoing!:Promise<unknown>
+  act(()=>{undoing=Promise.resolve(current.undoSaved())})
+  type(4,"Typed meanwhile")
+  await act(async()=>{answer();await undoing})
+  expect(current.samples["primary.eyebrow"]).toBe("Typed meanwhile")
+  expect(current.editCount).toBe(1)
+  type(5,before)
   expect(current.samples["primary.eyebrow"]).toBe(before)
   expect(current.editCount).toBe(0)
   document.documentElement.lang=locale
-  act(()=>expect(callbacks.change({generation:bridge.generation,sessionId:bridge.sessionId,editorSessionId:"text-only",revision:2,path:"primary.eyebrow",value:"Refused sample",selection:null})).toBe(true))
+  act(()=>expect(callbacks.change({generation:bridge.generation,sessionId:bridge.sessionId,editorSessionId:"text-only",revision:6,path:"primary.eyebrow",value:"Refused sample",selection:null})).toBe(true))
   vi.mocked(applySpacingBatchAction).mockResolvedValueOnce({ok:false,error:"Internal sample diagnostic"})
   await act(async()=>{await current.save()})
   expect(current.status?.message).toBe(locale==="fr"?"Impossible d’enregistrer les modifications. Rechargez la page avant de réessayer.":"Your changes could not be saved. Reload the page before trying again.")
@@ -627,7 +644,7 @@ test.each(["success", "failure", "rejection"] as const)("combined Save stays bus
   expect(current.edits).toEqual({})
   expect(current.samples["primary.eyebrow"]).toBe("Newer sample")
   expect(current.editCount).toBe(1)
-  expect(screen.getByRole("button",{name:"Undo saved appearance changes"})).toBeEnabled()
+  expect(screen.getByRole("button",{name:"Undo saved appearance changes"})).toBeDisabled()
   mounted.unmount()
 })
 

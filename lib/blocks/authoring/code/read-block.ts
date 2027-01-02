@@ -7,6 +7,7 @@ import { isWhitespaceChild, jsxProps, linklessFallback, linkRead, partForm } fro
 import { looksStructured, type FieldSpec } from "../scaffold"
 import type { BlockReading, BlockToCheck, Mark, Occurrence } from "./check-types"
 import { lookOf, settleParts, spaceBetween, type Box, type Shape, type Step } from "./content-list"
+import { partMark, partMarkInRow } from "./part-mark"
 import { containers, linkWrappers } from "./tree"
 
 type Element = BlockReading["elements"][number]
@@ -171,7 +172,7 @@ export function readBlock({ fields, sample, body }: BlockToCheck): BlockReading 
       if (form && name === "open") element.part!.open = !form.index || host.names.get(form.index.text) === "0"
       else if (form) element.part!.group = form.group
       else if (name === "className" && text !== undefined) element.classes = text.split(/\s+/).filter(Boolean)
-      else if (kept.test(name) && text !== undefined) element.attrs.push({ name, value: decoded(text) })
+      else if (kept.test(name) && text !== undefined) element.attrs.push({ name, value: name === partMark ? partMarkInRow(decoded(text), host.rows.at(-1)?.row ?? 0) : decoded(text) })
       else if (tag !== "svg" && !known.test(name)) skip(value, `${name} of ${tag}`)
     }
     elements.push(element)

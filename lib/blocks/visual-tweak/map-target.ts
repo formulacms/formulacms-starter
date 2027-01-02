@@ -111,17 +111,21 @@ export const COLOUR_PREFIX = Object.fromEntries([...COLOUR_VARIANTS.flatMap((var
   Object.entries(COLOURS).map(([property, prefix]) => [variant + property, variant + prefix])), ...Object.entries(RICH_COLOURS)]) as Record<ColourAxis, string>
 export const COLOUR_AXES = Object.keys(COLOUR_PREFIX) as ColourAxis[]
 /** The plain classes of a border for all screen sizes: `border` gives a box its first one, `border-none` takes each one away.
+ *  `ring`: the line that a part draws with a shadow in place of a border; `ring-0` leaves its real shadow.
  *  Each condition has an axis of its own: a line style there would show the border again. Kept under "desktop", as a colour. */
 const LINE_CONDITIONS = ["", "sm:", "md:", "lg:", "xl:", "2xl:", "hover:", "focus:", "focus-visible:", "group-hover:", "dark:", "dark:hover:"] as const
-export type LineAxis = "border-width" | `${(typeof LINE_CONDITIONS)[number]}border-style`
-export const LINE_AXES: readonly LineAxis[] = ["border-width", ...LINE_CONDITIONS.map((condition) => `${condition}border-style` as const)]
+export type LineAxis = "border-width" | "ring" | `${(typeof LINE_CONDITIONS)[number]}border-style`
+export const LINE_AXES: readonly LineAxis[] = ["border-width", "ring", ...LINE_CONDITIONS.map((condition) => `${condition}border-style` as const)]
 /** How strong the background picture is drawn, in percent. 100 has no class. */
 export const PICTURE_STRENGTHS = ["100", "75", "50", "25"] as const
 /** `picture`: a part gets the background picture at the next Save, with this strength; no class of the part says it.
  *  `opacity`: the strength of a picture that the block has. */
 export const PICTURE_AXES = ["picture", "opacity"] as const
 export type PictureAxis = (typeof PICTURE_AXES)[number]
-export type StyleAxis = SpacingAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis | PictureAxis
+/** The theme of a container: the class `dark` or `light`, kept under "desktop" as a colour. */
+export const THEME_AXIS = "theme" as const
+export type ThemeAxis = typeof THEME_AXIS
+export type StyleAxis = ThemeAxis | SpacingAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis | PictureAxis
 
 export type SpacingAxis = (typeof SPACING_AXES)[number]
 

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { scanCss } from "../design-system/css-scan"
 import { readPlace } from "../place"
+import { darkVariantAfter } from "./container-theme"
 
 /**
  * The generated files through which formulacms code reaches what the site owner
@@ -108,11 +109,15 @@ export function renderSiteStyles(root: string): string {
     const folder = join(root, "site", name)
     return existsSync(folder) ? readdirSync(folder).filter((file) => file.endsWith(".css")).sort().map((file) => `${name}/${file}`) : []
   })
+  const shadcn = join(root, SHADCN_CSS)
+  const ownShadcn = readPlace(root) === "child" && existsSync(shadcn) ? readFileSync(shadcn, "utf8") : undefined
+  const dark = darkVariantAfter(ownShadcn ?? "")
   return [
     `/* ${NOTE}: change the look in site/styles, site/header and site/footer. */`,
     // Outside a layer: the shadcn command writes at-rules here that Tailwind refuses inside one.
-    ...(readPlace(root) === "child" && existsSync(join(root, SHADCN_CSS)) ? [`@import "../${SHADCN_CSS}";`] : []),
+    ...(ownShadcn === undefined ? [] : [`@import "../${SHADCN_CSS}";`]),
     ...styles.map((path) => `@import "../site/${path}" layer(site-public);`),
+    ...(dark ? ["/* In place of the line for `dark:` of site/shadcn.css: the nearest container with a theme decides, or else the page. */", dark] : []),
     "/* A part is a class source at its place in site/. A template is one only while the site uses it. */",
     ...["ui", "post", ...replaced].map((name) => `@source not "../lib/site/templates/${name}";`),
     ...templates.map((path) => `@source "../${path}";`),

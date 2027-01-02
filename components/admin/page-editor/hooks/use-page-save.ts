@@ -20,7 +20,7 @@ import type { PerLanguageSeo } from "@/convex/lib/contentTypes/perLanguageFields
 import type { FunctionArgs } from "convex/server"
 import type { Block } from "@/convex/lib/blocks"
 import {
-  isPrimitiveValueEmpty,
+  comparableValue,
   type Primitive,
 } from "@/convex/lib/blocks/primitives"
 import {
@@ -313,6 +313,8 @@ type UsePageSaveOptions = {
   ): void
   confirmPrePublishReadiness(): Promise<boolean>
   publishRefusalMessage?(error: unknown): string | undefined
+  /** Another sentence than "Page published", when one is needed. */
+  publishedMessage?(): string | undefined
   confirmDiscard(kind: "published" | "never-published"): Promise<boolean>
   onSaveConflict(): Promise<void>
   /** The tags that the server still has to answer for; false when it refused one. */
@@ -489,6 +491,7 @@ export function usePageSave({
   setSavedSlugByLocale,
   confirmPrePublishReadiness,
   publishRefusalMessage,
+  publishedMessage,
   confirmDiscard,
   onSaveConflict,
   pendingTags,
@@ -1161,10 +1164,11 @@ export function usePageSave({
         // 2. **Order-sensitive/undef-vs-null diff.** `JSON.stringify(x ?? null)`
         //    collapsed `undefined`↔`null` into the same bucket (a clear
         //    transition never fired) and was key-order-sensitive on nested
-        //    groups. Fix: normalize by `isPrimitiveValueEmpty` first so
-        //    empty-vs-empty is always equal regardless of shape, then compare
-        //    the non-empty tail with JSON — safe for scalar/list-of-groups
-        //    today; a nested-group shape will want a structural walker.
+        //    groups. Fix: normalize by `comparableValue` first so two empty
+        //    values are equal regardless of shape when a visitor sees the same
+        //    (grey and removed are not), then compare with JSON — safe for
+        //    scalar/list-of-groups today; a nested-group shape will want a
+        //    structural walker.
         //
         // Compare with the last accepted saved draft, not route props: a user
         // can save again before router.refresh delivers the previous write.
@@ -1175,19 +1179,16 @@ export function usePageSave({
           if (SYSTEM_OWNED_SHARED_FIELDS.has(key)) continue
           const def = (sharedFieldDefs as Record<string, Primitive>)[key]
           if (!def) continue
-          const current = storedShared[key]
-          const currentEmpty = isPrimitiveValueEmpty(def, current)
-          const nextEmpty = isPrimitiveValueEmpty(def, next)
-          if (currentEmpty && nextEmpty) continue
+          const wanted = comparableValue(def, next)
           if (
-            !currentEmpty &&
-            !nextEmpty &&
-            JSON.stringify(current) === JSON.stringify(next)
+            JSON.stringify(comparableValue(def, storedShared[key])) ===
+            JSON.stringify(wanted)
           ) {
             continue
           }
           const isOptional = def.validator.isOptional === "optional"
-          changedSharedFields[key] = nextEmpty && isOptional ? null : next
+          changedSharedFields[key] =
+            wanted === undefined && isOptional ? null : next
         }
         const sharedFieldsChanged = Object.keys(changedSharedFields).length > 0
         // ADR-0037 amendment (2026-11-17): the social title and description,
@@ -1643,6 +1644,9 @@ export function usePageSave({
     return pending
   }
 
+  // Outside the try: a `?.` or `??` in it makes the React Compiler skip this hook.
+  const publishedText = () => publishedMessage?.() ?? t("published")
+
   async function publishSavedDraft() {
     const submittedScope = {
       key: currentScope,
@@ -1676,7 +1680,7 @@ export function usePageSave({
       await revalidatePagePaths(page._id)
       stale = !isCurrentScope(submittedScope)
       if (stale) return
-      toast.success(t("published"))
+      toast.success(publishedText())
       router.refresh()
     } catch (err) {
       if (!isCurrentScope(submittedScope)) return

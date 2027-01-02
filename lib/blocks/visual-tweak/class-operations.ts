@@ -1,9 +1,9 @@
 import { SPACING_SCOPES, unsafeSpacingOverride, type SpacingScreenSizes } from "./responsive-spacing"
-import { findExpectedSpacingUtility, heldByCondition, isLook, isRich, operationGroup, scopedSpacingSuffix } from "./spacing-operation"
+import { findExpectedSpacingUtility, heldByCondition, isLook, isRich, operationGroup, placeBehindTheme, scopedSpacingSuffix } from "./spacing-operation"
 import { createHash } from "node:crypto"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
 import { lintRendererSourceText } from "@/lib/blocks/authoring/renderer-source-lint"
-import { BORDER_AXES, SPACING_AXES, CORNER_AXES, SITE_CORNER, TEXT_AXES, RICH_TEXT_AXES, COLOUR_AXES, LINE_AXES, type StyleAxis } from "./map-target"
+import { BORDER_AXES, SPACING_AXES, CORNER_AXES, SITE_CORNER, TEXT_AXES, RICH_TEXT_AXES, COLOUR_AXES, LINE_AXES, THEME_AXIS, type StyleAxis } from "./map-target"
 import {
   enumerateTweakLocations,
   type TweakClassLiteral,
@@ -78,7 +78,7 @@ export function hashTweakSource(source: string): string {
 }
 
 function operationAxis(group: string): StyleAxis | null {
-  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES, ...RICH_TEXT_AXES, ...COLOUR_AXES, ...LINE_AXES, "opacity" as const].find((axis) => operationGroup(axis) === group) ?? null
+  return [...SPACING_AXES, ...CORNER_AXES, SITE_CORNER, ...BORDER_AXES, ...TEXT_AXES, ...RICH_TEXT_AXES, ...COLOUR_AXES, ...LINE_AXES, THEME_AXIS, "opacity" as const].find((axis) => operationGroup(axis) === group) ?? null
 }
 
 function scopedAxisToken(token: string, scope: TweakScope, axis: StyleAxis): boolean {
@@ -94,10 +94,11 @@ function validateOperation(
     !axis ||
     !(TWEAK_SCOPES as readonly string[]).includes(operation.scope) ||
     // Component spellings are admitted only if source enumeration later finds
-    // the exact imported, allowlisted kit host at this location.
-    !/^(?:[a-z][a-z0-9-]*|[A-Z_$][\w$]*)$/.test(operation.tag) ||
+    // the exact tag at this location: a kit host, or a part (`Menu.Item`).
+    !/^(?:[a-z][a-z0-9-]*|[A-Z_$][\w$]*|[a-zA-Z_$][\w$]*(?:\.[a-zA-Z_$][\w$]*)+)$/.test(operation.tag) ||
     (isRich(axis) && operation.tag !== "RichText") ||
     (axis === "opacity" && operation.tag !== "KitImage") ||
+    (axis === THEME_AXIS && !/^[a-z]/.test(operation.tag)) ||
     (operation.kind === "class.replace" &&
       !scopedAxisToken(operation.next, operation.scope, axis)) ||
     (operation.kind === "class.remove" &&
@@ -176,7 +177,8 @@ function lineHeightAfter(value: string, operation: ClassTweakOperation): string 
     : null
 }
 
-function patchClassValue(value: string, operation: ClassTweakOperation): string {
+/** `themed`: this batch has set the theme of the tag, so the colours that come with it stand behind it. */
+function patchClassValue(value: string, operation: ClassTweakOperation, themed: boolean): string {
   const next = operation.kind === "class.replace" ? operation.next : ""
   const find = (wanted: string) => [...value.matchAll(/\S+/g)].find((match) => match[0] === wanted)!
   if (operation.expected === null) {
@@ -184,6 +186,11 @@ function patchClassValue(value: string, operation: ClassTweakOperation): string 
     if (lineHeight) {
       const { index } = find(lineHeight)
       return `${value.slice(0, index)}${next} ${value.slice(index)}`
+    }
+    const place = themed ? placeBehindTheme(tokens(value), operationAxis(operation.group)!) : undefined
+    if (place) {
+      const { index, 0: token } = [...value.matchAll(/\S+/g)][place - 1]
+      return `${value.slice(0, index + token.length)} ${next}${value.slice(index + token.length)}`
     }
     return `${value}${/\S$/.test(value) ? " " : ""}${next}`
   }
@@ -207,6 +214,7 @@ function planLiteralSpan(
   let after = literal.value
   const before = literal.value
   const diffs: ClassTweakDiff[] = []
+  let themed = false
 
   for (const operation of operations) {
     const axis = operationAxis(operation.group)!
@@ -224,7 +232,8 @@ function planLiteralSpan(
         [operation.target]
       )
     }
-    after = patchClassValue(after, operation)
+    after = patchClassValue(after, operation, themed)
+    themed ||= axis === THEME_AXIS && operation.kind === "class.replace"
     diffs.push({
       target: operation.target,
       tag: operation.tag,
@@ -253,6 +262,7 @@ function planCnSpan(
   const before = shape.literals.map((literal) => literal.value).join(" | ")
   const appended: string[] = []
   const diffs: ClassTweakDiff[] = []
+  let themed = false
 
   for (const operation of operations) {
     const axis = operationAxis(operation.group)!
@@ -279,9 +289,9 @@ function planCnSpan(
           "expected-mismatch",
           `Removal requires an exact existing utility at ${entry.loc}.`
         )
-      const literalIndex = values.findIndex((value) => lineHeightAfter(value, operation))
+      const literalIndex = values.findIndex((value) => lineHeightAfter(value, operation) || (themed && placeBehindTheme(tokens(value), axis)))
       if (literalIndex < 0) appended.push(operation.next)
-      else values[literalIndex] = patchClassValue(values[literalIndex], operation)
+      else values[literalIndex] = patchClassValue(values[literalIndex], operation, themed)
     } else {
       if (matches.length !== 1 || matches[0].token !== operation.expected) {
         return failure(
@@ -291,8 +301,9 @@ function planCnSpan(
         )
       }
       const { literalIndex } = matches[0]
-      values[literalIndex] = patchClassValue(values[literalIndex], operation)
+      values[literalIndex] = patchClassValue(values[literalIndex], operation, themed)
     }
+    themed ||= axis === THEME_AXIS && operation.kind === "class.replace"
     diffs.push({
       target: operation.target,
       tag: operation.tag,

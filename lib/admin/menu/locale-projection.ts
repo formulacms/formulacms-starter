@@ -189,6 +189,12 @@ function withLocaleBlocks(
   return Object.keys(next).length > 0 ? { blocks: next } : {}
 }
 
+/** The languages whose blocks go with the panel of `item`: those of the saved menu, and `locale` with blocks on the screen. */
+export function panelBlockLocales(saved: NavItem | undefined, item: LocaleNavItem, locale: string): string[] {
+  const stored = Object.entries(panelBlocks(saved?.panel) ?? {}).filter(([, blocks]) => blocks.length).map(([language]) => language)
+  return [...new Set([...(panelBlocks(item.panel)?.length || stored.includes(locale) ? [locale] : []), ...stored])]
+}
+
 export function localesWithMenuText(nav: readonly NavItem[]): Set<string> {
   return new Set(
     menuTextLeaves(nav).flatMap((leaf) => Object.keys(leaf.bag ?? {}))

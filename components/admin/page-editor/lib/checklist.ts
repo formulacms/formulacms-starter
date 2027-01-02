@@ -10,6 +10,7 @@ import { contentTypeDefs, type ContentType } from "@/convex/lib/contentTypes"
 import { pageNameKind } from "@/convex/lib/contentTypes/pageHeading"
 import { countPageHeadings } from "@/lib/blocks/count-page-h1"
 import { missingFieldItem, type EntryFieldScope } from "@/convex/lib/publishing/entryFields"
+import { sampleLinkHost } from "@/convex/lib/publishing/sampleLinks"
 import { walkFieldMap } from "@/convex/lib/blocks/walk"
 import { humanize, humanizeFieldPath } from "@/lib/humanize"
 import { ConvexError } from "convex/values"
@@ -157,6 +158,8 @@ export function translateChecklistItem(
 ): string {
   // The editor already worded its own untranslated-tab item.
   if (item.absentLanguage) return item.absentLanguage.text
+  if (item.code === "script_packages")
+    return t("scriptPackages", { block: labels.blockType?.(item.params!.blockType!) ?? item.params!.blockType!, sentence: item.message })
   if (!Object.hasOwn(CHECKLIST_MESSAGE_KEYS, item.code)) return item.message
   const code = item.code as KnownChecklistCode
   let key: ChecklistMessageKey = CHECKLIST_MESSAGE_KEYS[code]
@@ -351,6 +354,30 @@ export function blockChecklistItems(
 }
 
 /**
+ * What Publish of a page warns about in one block, for a menu before its Save: a
+ * menu has no draft, so its blocks are public at once. Blockers are not here.
+ */
+export function blockWarningItems(
+  block: Pick<BlockStructure, "id" | "type" | "primary" | "items">,
+  locale: string
+): PrePublishChecklistItem[] {
+  const items = blockChecklistItems(block, locale).filter(({ severity }) => severity === "warning")
+  const definition = readBlockDefinition(block.type)
+  if (!definition) return items
+  walkFieldMap({ primary: definition.primary, ...(definition.items && { items: definition.items }) }, { primary: block.primary, items: block.items }, ({ def, value, path }) => {
+    if (sampleLinkHost(def, value)) items.push({
+      code: "sample_link",
+      severity: "warning",
+      message: "",
+      params: { blockType: block.type, blockId: block.id, fieldName: blockGapFieldName(locale, block, path) },
+      field: fieldPath(locale, block, path),
+      locales: [locale],
+    })
+  })
+  return items
+}
+
+/**
  * Where these blocks have the gap of `item` now, else nothing: also for a
  * block that is off, and for an id that two blocks share. The gap of a button
  * or a link with a label is at its link; the path is that of the empty part.
@@ -440,6 +467,27 @@ export function withCurrentBlockGaps(
   const blockers = replace(checklist.blockers, "blocker")
   const warnings = replace(checklist.warnings, "warning")
   return { ...checklist, canPublish: blockers.length === 0, blockers, warnings }
+}
+
+/** One warning for each block of this language that is on and whose script waits for a package. It never stops Publish.
+ * Only the computer of the site owner knows this, so the server never sends it. `words`: the sentence, in the admin language. */
+export function withMissingPackages(
+  checklist: PrePublishChecklist,
+  { blocks, locale, packages, words }: {
+    blocks: readonly Block[]
+    locale: string
+    packages: Readonly<Record<string, readonly string[]>>
+    words: (names: readonly string[]) => string
+  }
+): PrePublishChecklist {
+  const waiting = new Set(blocks.map((block) => readBlock(block)).filter(({ enabled, type }) => enabled && packages[type]).map(({ type }) => type))
+  return waiting.size === 0 ? checklist : {
+    ...checklist,
+    warnings: [...checklist.warnings, ...[...waiting].map((type): PrePublishChecklistItem => ({
+      code: "script_packages", severity: "warning", message: words(packages[type]!),
+      params: { blockType: type, blockId: type }, locales: [locale],
+    }))],
+  }
 }
 
 /** An item about a field of the content type itself, not of a block. */

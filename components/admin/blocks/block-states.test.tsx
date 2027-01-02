@@ -197,3 +197,32 @@ test("a live site asks nothing: its blocks come with its code", async () => {
   await wait(10_000)
   expect(read).not.toHaveBeenCalled()
 })
+
+test.each([
+  ["en", 'The script of this block needs the package “sample-slider”. Run “pnpm add sample-slider” in your project folder. Until then the script does not run. Some packages also need a start line in the pasted script.'],
+  ["fr", 'Le script de ce bloc a besoin du paquet « sample-slider ». Lancez « pnpm add sample-slider » dans le dossier du projet. En attendant, le script ne s’exécute pas. Certains paquets ont aussi besoin d’une ligne de démarrage dans le script collé.'],
+] as const)("the page of a block names the package that its script needs, until the site owner comes back from the terminal (%s)", async (locale, sentence) => {
+  const missing = { ...is("ready"), packages: { card: ["sample-slider"], other: ["sample-motion"] } }
+  read.mockResolvedValue(missing)
+  render(page(missing), { locale })
+  expect(screen.getByTestId("script-packages")).toHaveTextContent(sentence)
+  expect(screen.getByText("Created Card")).toBeVisible()
+  await wait()
+  read.mockResolvedValue(is("ready"))
+  await act(async () => { window.dispatchEvent(new Event("focus")) })
+  await wait()
+  expect(screen.queryByTestId("script-packages")).toBeNull()
+  // Nothing is missing: coming back asks nothing more.
+  const asked = read.mock.calls.length
+  await act(async () => { window.dispatchEvent(new Event("focus")) })
+  await wait()
+  expect(read).toHaveBeenCalledTimes(asked)
+})
+
+test.each([
+  ["en", "The script of this block needs the package “x && id”. Without it, the script does not run. Some packages also need a start line in the pasted script."],
+  ["fr", "Le script de ce bloc a besoin du paquet « x && id ». Sans lui, le script ne s’exécute pas. Certains paquets ont aussi besoin d’une ligne de démarrage dans le script collé."],
+] as const)("what is no name of a package comes without a command (%s)", (locale, sentence) => {
+  render(page({ ...is("ready"), packages: { card: ["x && id"] } }), { locale })
+  expect(screen.getByTestId("script-packages").textContent).toBe(sentence)
+})

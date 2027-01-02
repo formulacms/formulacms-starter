@@ -11,7 +11,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-import { cachedCmsRead, isSiteLanguageVersionChanged } from "./cache"
+import { cachedCmsRead, CONFIG_KEY, isSiteLanguageVersionChanged } from "./cache"
 
 describe("public language cache boundary", () => {
   test("recognizes native and serialized Convex version mismatches", () => {
@@ -74,10 +74,10 @@ describe("public language cache boundary", () => {
 
     try {
       await expect(
-        read(() => Promise.reject(new Error("offline")), ["cms-config"], "fallback", [])
+        read(() => Promise.reject(new Error("offline")), [...CONFIG_KEY], "fallback", [])
       ).resolves.toBe("fallback")
       expect(warn).toHaveBeenCalledWith(
-        "CMS read failed in development (using fallback): cms-config"
+        "CMS read failed in development (using fallback): cms-config:public-languages"
       )
       await expect(
         read(() => Promise.reject(new Error("offline")), ["cms", "page"], "fallback", [])

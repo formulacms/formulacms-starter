@@ -202,6 +202,14 @@ describe("KitImage keeps a required image's grey box on the public page", () => 
     expect(out).toMatch(/(?:\/|%2F)block-placeholders(?:\/|%2F)placeholder\.png/)
   })
 
+  it("a picture that the owner removed shows nothing to visitors, and its grey place in the page editor and the Block editor", () => {
+    expect(html({ photo: { url: "" } }, "primary.photo")).toBe("")
+    for (const admin of [{ isPreview: true }, { previewKitBlock: (rendered: React.ReactNode) => rendered, previewLinklessButtons: true }] as Partial<BlockRenderContext>[])
+      expect(renderToStaticMarkup(
+        <KitImage fields={bindBlockFields(descriptor, { primary: { photo: { url: "" } } })} fieldPath="primary.photo" altFallback="" ctx={{ ...publicCtx, ...admin }} />
+      )).toContain('data-placeholder-image="true"')
+  })
+
   it("an optional placeholder image still shows nothing publicly", () => {
     expect(html({ photo: { url: "/real.png" }, extra: {} }, "primary.extra")).toBe("")
     // A page from before the block got the field.
@@ -471,6 +479,13 @@ describe("KitIcon draws a system icon field", () => {
       <KitIcon fields={bindBlockFields(steps, { primary: { steps: [{ icon: "" }] } })} fieldPath="primary.steps[0].icon" place="tile" ctx={publicCtx} />
     )
     expect(html).toContain('class="block bg-[#a3a3a3] size-6 rounded-md"')
+  })
+
+  it("an icon that the owner removed shows nothing to visitors, and its grey place in the page editor and the Block editor", () => {
+    expect(step("none")).toBe("")
+    expect(step("none", { ...publicCtx, isPreview: true })).toContain("data-icon-placeholder")
+    expect(step("none", { ...publicCtx, previewKitBlock: (rendered) => rendered, previewLinklessButtons: true })).toContain("data-icon-placeholder")
+    expect(step("none", { ...publicCtx, isPreview: true, publicLinksOnly: true })).toBe("")
   })
 
   it("an empty optional icon shows its placeholder in the editor only, and an unknown name none", () => {

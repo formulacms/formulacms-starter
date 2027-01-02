@@ -149,8 +149,8 @@ async function saveHeldBlock(...input: [id: string]) {
     let script: ScriptFiles | undefined
     const css = held.source === "paste" ? held.css : undefined
     if (held.source === "paste" && (held.script || css?.fonts.length)) {
-      const { buildableScript, fontFiles, isInstalled } = await import("@/lib/blocks/authoring/code/keep-script")
-      script = held.script ? { source: buildableScript(held.script, isInstalled).source, wiring: held.script.wiring } : fontFiles(css!.fonts)
+      const { fontFiles } = await import("@/lib/blocks/authoring/code/keep-script")
+      script = held.script ? { source: held.script.source, wiring: held.script.wiring } : fontFiles(css!.fonts)
     }
     return { spec: held.spec, rendererBody: held.body, styleSource: held.styleSource, design, held: id, script, pastedCss: css?.source }
   })

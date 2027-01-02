@@ -1,5 +1,5 @@
 import { humanizeFieldPath } from "@/lib/humanize"
-import { isPlaceholderImage, isPrimitiveValueEmpty, type Primitive } from "../blocks/primitives"
+import { isPlaceholderImage, isPrimitiveValueEmpty, isRemovedValue, type Primitive } from "../blocks/primitives"
 import { isOptionalField } from "../blocks/requiredFields"
 import type { PrePublishChecklistItem } from "./checklist"
 
@@ -33,7 +33,7 @@ export function missingFieldItem(
     contentType: string
   }
 ): PrePublishChecklistItem | undefined {
-  if (isOptionalField(leaf.def) || !isPrimitiveValueEmpty(leaf.def, leaf.value)) return
+  if (isOptionalField(leaf.def) || !isPrimitiveValueEmpty(leaf.def, leaf.value) || isRemovedValue(leaf.def, leaf.value)) return
   const fieldName = leaf.path || leaf.fieldKey
   const owner = `${scope === "shared" ? "" : `${scope.locale.toUpperCase()} `}${typeLabel}`
   const label = humanizeFieldPath(fieldName)

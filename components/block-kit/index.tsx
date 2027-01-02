@@ -4,6 +4,7 @@ import type { GenericValidator, Infer } from "convex/values"
 import type { Primitive } from "@/convex/lib/blocks/primitives"
 import {
   isPrimitiveValueEmpty,
+  isRemovedValue,
   isUploadedIconValue,
   PLACEHOLDER_IMAGE_URL,
 } from "@/convex/lib/blocks/primitives"
@@ -406,6 +407,10 @@ function keepsEmptyRequiredHost<D extends BlockDescriptor>(
   // Publish still requires its value, independently of the host.
   return isRequiredHere(fields, field)
 }
+
+/** A picture or an icon that the owner removed keeps its grey place in the admin, never for visitors. */
+const showsRemovedPlace = (ctx: BlockRenderContext | undefined, { descriptor, value }: ResolvedField) =>
+  isRemovedValue(descriptor, value) && (marksEmptyPlaces(ctx) || Boolean(ctx?.previewLinklessButtons))
 
 /** A field that is not optional, outside a hidden row. */
 function isRequiredHere<D extends BlockDescriptor>(
@@ -866,7 +871,8 @@ export function KitImage<D extends BlockDescriptor>({
   // A required image that is still the placeholder shows the grey box on
   // every render: its place is part of the block's design until the owner
   // replaces it. An optional one shows it only in admin previews, so the
-  // owner sees an image to replace instead of a blank area. The Block editor
+  // owner sees an image to replace instead of a blank area, and so does one
+  // that the owner removed. The Block editor
   // shows it where the sample of the block has the grey picture.
   // A row made from a post shows it on every render where its value is the grey
   // picture: that post has no picture. Another empty place of such a row shows nothing.
@@ -880,7 +886,8 @@ export function KitImage<D extends BlockDescriptor>({
         (marksEmptyPlaces(ctx) &&
           typeof field.value === "object" &&
           field.value !== null) ||
-        isRequiredHere(fields, field))
+        showsRemovedPlace(ctx, field) ||
+        (isRequiredHere(fields, field) && !isRemovedValue(field.descriptor, field.value)))
   if (fields.isEmpty(path) && !placeholder) return null
   const rendered = BlockImage({
     ...(placeholder
@@ -962,7 +969,8 @@ export function KitIcon<D extends BlockDescriptor>({
     fields.isEmpty(path) &&
     !inMadeRow(field.fieldPath, fields.block) &&
     ((marksEmptyPlaces(ctx) && typeof field.value === "string") ||
-      isRequiredHere(fields, field))
+      showsRemovedPlace(ctx, field) ||
+      (isRequiredHere(fields, field) && !isRemovedValue(field.descriptor, field.value)))
   if (unusable && !emptyRequired && !placeholder) return null
   const size = place === "tile" ? "size-6" : "size-full"
   // #a3a3a3 is the grey of PLACEHOLDER_IMAGE_URL; 6 px corners fit the tile's 12 px.

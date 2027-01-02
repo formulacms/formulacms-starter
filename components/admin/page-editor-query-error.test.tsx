@@ -89,7 +89,7 @@ vi.mock("convex/react", () => {
     }
     if (name === "cms/owner:getOwnerSession") return { ownerId: "owner-1", role: "admin" }
     if (name === "cms/settings:getSiteConfig") {
-      return { defaultLocale: "en", enabledLocales: mocks.locales, timezone: "UTC" }
+      return { defaultLocale: "en", enabledLocales: mocks.locales, publicLocales: mocks.locales, timezone: "UTC" }
     }
     if (name === "cms/blocks:getPresentationCatalog") return mocks.catalog
     if (name === "cms/language:getSourcePublicationNotice") return null

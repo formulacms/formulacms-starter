@@ -9,8 +9,8 @@ import type {
   ToolbarSpacingAxis as SideAxis,
   ToolbarStatus,
 } from "./block-tweak-toolbar-types"
-import { SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type PictureAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
-export type ToolbarSpacingAxis = SideAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis | PictureAxis
+import { SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type PictureAxis, type RichTextAxis, type TextAxis, type ThemeAxis } from "@/lib/blocks/visual-tweak/map-target"
+export type ToolbarSpacingAxis = ThemeAxis | SideAxis | CornerAxis | typeof SITE_CORNER | BorderAxis | TextAxis | RichTextAxis | ColourAxis | LineAxis | PictureAxis
 import {
   emitScopedSpacingUtility,
   operationGroup,
@@ -41,6 +41,7 @@ export type PendingTweakTarget = {
   sourceHash: string
   sourceClassTokens: string[]
   originalSourceClassTokens?: string[]
+  stringClassCounts?: number[]
   conditionalClassTokens?: string[]
   component?: "link" | "part"
   background?: "can" | "holder" | "picture"
@@ -192,7 +193,8 @@ export type Action =
   | { kind: "undo" }
   | { kind: "redo" }
   | { kind: "saving"; value: boolean }
-  | { kind: "status"; status: ToolbarStatus | null }
+  /** `after`: only while this is still the message. */
+  | { kind: "status"; status: ToolbarStatus | null; after?: ToolbarStatus }
   | { kind: "clearReapplyWarning" }
   | {
       kind: "reconcileSave"
@@ -225,6 +227,8 @@ export type Action =
       values: Record<string, SampleValues>
       scope?: string
       preserveNewer?: boolean
+      /** An Undo: the words typed since it began stay. */
+      keepDraft?: boolean
       written?: Record<string, string[]>
     }
   | {
@@ -277,6 +281,11 @@ function snapshot(state: State): HistoryEntry {
     preset: state.preset,
     selection: state.selection,
   }
+}
+/** The step in which the owner made a change of the draft. Undefined when the history does not know it, as after a reload. */
+export function stepOf(state: State, scope: Viewport, key: string, axis: ToolbarSpacingAxis): number | undefined {
+  const values = [...state.past, state].map(({ appearance }) => appearance[scope][key]?.[axis])
+  return values.indexOf(values.at(-1)) || undefined
 }
 function remember(state: State): Pick<State, "past" | "future" | "group"> {
   return {
@@ -654,6 +663,9 @@ export function reducer(state: State, action: Action): State {
           ...Object.fromEntries((action.written[preset] ?? []).map((path) => [path, values[path]])),
         } : values,
       ]))
+      const drafts = !action.keepDraft ? {} : Object.fromEntries(Object.keys(defaults).map((preset) => [preset,
+        Object.fromEntries(Object.entries(state.samples[preset] ?? {}).filter(([path, value]) => value !== state.sampleDefaults[preset]?.[path])),
+      ]))
       const samples = action.preserveNewer
         ? Object.fromEntries(Object.entries(defaults).map(([preset, values]) => [preset, {
             ...values,
@@ -661,7 +673,7 @@ export function reducer(state: State, action: Action): State {
               value !== values[path] && (!action.written || action.written[preset]?.includes(path) || value !== state.sampleDefaults[preset]?.[path])
             )),
           }]))
-        : defaults
+        : { ...defaults, ...Object.fromEntries(Object.entries(drafts).map(([preset, words]) => [preset, { ...defaults[preset], ...words }])) }
       return {
         ...state,
         samples,
@@ -672,7 +684,7 @@ export function reducer(state: State, action: Action): State {
               !action.written || action.written[preset]?.includes(path) ? defaults[preset]?.[path] ?? before : before,
             ])),
           ])
-        ) : {},
+        ) : Object.fromEntries(Object.entries(drafts).map(([preset, words]) => [preset, Object.fromEntries(Object.keys(words).map((path) => [path, defaults[preset]?.[path] ?? ""]))])),
         past: [],
         future: [],
         group: null,
@@ -947,6 +959,8 @@ export function reducer(state: State, action: Action): State {
     }
     case "undo":
     case "redo": {
+      // Save and Undo of the file set the draft anew at their end: a step back taken meanwhile would be lost.
+      if (state.saving) return state
       const from = action.kind === "undo" ? state.past : state.future
       if (!from.length) return state
       const entry = from.at(-1)!
@@ -982,7 +996,7 @@ export function reducer(state: State, action: Action): State {
         : next
     }
     case "status":
-      return { ...state, status: action.status }
+      return action.after && state.status !== action.after ? state : { ...state, status: action.status }
     case "clearReapplyWarning":
       return state.status?.source === "reapply"
         ? { ...state, status: null }

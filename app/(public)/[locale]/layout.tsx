@@ -1,7 +1,5 @@
 import type { Metadata } from "next"
 import { draftMode } from "next/headers"
-import { fetchQuery } from "convex/nextjs"
-import { api } from "@/convex/_generated/api"
 import { PublicSiteShell } from "@/components/public/public-site-shell"
 import { renderPublicSiteChrome } from "@/lib/blocks/public-site-chrome.server"
 import { SiteScriptsPlace } from "@/lib/blocks/site-scripts.server"
@@ -10,7 +8,13 @@ import { Providers } from "@/components/providers"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/lib/site/parts.generated"
 import { fontClassName } from "@/lib/site/fonts.generated"
-import { cachedCmsRead, requiredCmsRead, CMS_TAGS } from "@/lib/cms/cache"
+import {
+  cachedCmsRead,
+  requiredCmsRead,
+  CMS_TAGS,
+  CONFIG_KEY,
+} from "@/lib/cms/cache"
+import { readPublicConfig } from "@/lib/cms/public-config"
 import {
   readFreshConfig,
   withVersionPinnedConfig,
@@ -40,6 +44,7 @@ const CONFIG_FALLBACK = {
   onboardingCompletedAt: null as number | null,
   defaultLocale: "en",
   enabledLocales: ["en"],
+  publicLocales: ["en"],
   homePageId: null,
   siteUrl: "",
   timezone: null,
@@ -55,30 +60,30 @@ export default async function PublicLayout({
 }) {
   const { locale: requestedLocale } = await params
   const isPreview = (await draftMode()).isEnabled
-  const readConfig = () => fetchQuery(api.cms.settings.getSiteConfig, {})
+  // Visitors open the public languages; a private preview opens a hidden one too.
+  const openLocales = (
+    config: Pick<typeof CONFIG_FALLBACK, "enabledLocales" | "publicLocales">
+  ) => (isPreview ? config.enabledLocales : config.publicLocales)
 
   return withVersionPinnedConfig({
     // A public shell must use real locale authority too; preview retains its
     // existing graceful config policy alongside the route's private reads.
     loadConfig: () =>
       isPreview
-        ? cachedCmsRead(readConfig, ["cms-config"], CONFIG_FALLBACK, [
+        ? cachedCmsRead(readPublicConfig, CONFIG_KEY, CONFIG_FALLBACK, [
             CMS_TAGS.settings,
           ])
-        : requiredCmsRead(readConfig, ["cms-config"], [CMS_TAGS.settings]),
+        : requiredCmsRead(readPublicConfig, CONFIG_KEY, [CMS_TAGS.settings]),
     loadFreshConfig: (staleVersion) =>
-      readFreshConfig(
-        () => fetchQuery(api.cms.settings.getSiteConfig, {}),
-        staleVersion
-      ),
-    refreshWhen: (config) => !config.enabledLocales.includes(requestedLocale),
+      readFreshConfig(readPublicConfig, staleVersion),
+    refreshWhen: (config) => !openLocales(config).includes(requestedLocale),
     run: async (config) => {
       // M05 M20: one presentation language for the whole document. A disabled
       // language segment (for example `/fr/x` while French is off) 404s in
       // the default language chosen in Admin → Languages.
       const locale = resolvePresentationLocale(
         requestedLocale,
-        config.enabledLocales,
+        openLocales(config),
         config.defaultLocale
       )
       const direction = getLocaleDirection(locale)

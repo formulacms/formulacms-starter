@@ -18,6 +18,7 @@ import { resolveFieldContract } from "@/convex/lib/richtext/contracts"
 import { PLAIN_PROSE } from "./code/adapt-paste"
 import { addressesIn } from "./code/css-tools"
 import { cssForCopy } from "./code/keep-css"
+import { isNoted } from "./code/part-mark"
 import { blockDefinitionToSpec, loadCurrentBlockDefinition } from "./despec"
 import { admitBlockSpec } from "./factory-policy"
 import { CODE_NAME_LIMIT, rendererComponentName, toCamel, toPascal } from "./naming"
@@ -200,7 +201,8 @@ function prepareRebind(source: string, from: string, to: string, label: string, 
       if (!ts.isStringLiteral(path)) refuse("source")
       if (renderer && definitions.includes(path.text))
         replace(path, '"@/convex/lib/blocks"')
-      else if (!mayImport(path.text)) refuse("source")
+      // In this repository the parts of a pasted section are the first version of those of a site.
+      else if (!mayImport(path.text) && !(renderer && path.text.startsWith("@/lib/site/templates/") && isNoted(source, node.end))) refuse("source")
       else if (path.text.startsWith(`./${from}-`)) replace(path, JSON.stringify(path.text.replace(`./${from}-`, `./${to}-`)))
     }
     if (ts.isExportDeclaration(node) || ts.isImportEqualsDeclaration(node) ||

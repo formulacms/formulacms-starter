@@ -316,6 +316,7 @@ export function LanguagesScreen({
   const menuTextMissing = queries.useMenuTextMissing(
     state.enabledLocales.filter((code) => code !== state.defaultLocale)
   )
+  const visitors = queries.usePublicLanguages()
 
   if (state.lifecycleState === "IX") {
     return (
@@ -460,6 +461,21 @@ export function LanguagesScreen({
                     </OptionalContribution>
                   </div>
                 </div>
+                {visitors?.homePageId &&
+                  !visitors.publicLocales.includes(code) && (
+                    <p
+                      data-testid="hidden-status"
+                      className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground"
+                    >
+                      <span>{t("list.hidden")}</span>
+                      <Link
+                        href={`/admin/pages/${visitors.homePageId}?locale=${encodeURIComponent(code)}`}
+                        className="font-medium underline underline-offset-4"
+                      >
+                        {t("list.openHome")}
+                      </Link>
+                    </p>
+                  )}
                 {code !== state.defaultLocale &&
                   (menuTextMissing?.[code] ?? 0) > 0 && (
                     <p
@@ -723,7 +739,9 @@ function LanguageAdd({
           return
         }
         setPick("")
-        toast.success(t("add.added", { language }))
+        toast.success(
+          t(result.isPublic ? "add.added" : "add.addedHidden", { language })
+        )
       } catch (caught) {
         toast.error(languagesErrorMessage(t, caught))
       }

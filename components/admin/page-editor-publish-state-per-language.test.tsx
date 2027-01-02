@@ -50,7 +50,7 @@ vi.mock("convex/react", async () => (await import("@/test-utils/convex-query-exp
     if (name === "cms/owner:getOwnerSession") return { ownerId: "owner-1", role: "admin" }
     if (name === "cms/publication:getChildMoveFailure") return null
     if (name === "cms/settings:getSiteConfig") {
-      return { defaultLocale: "en", enabledLocales: mocks.enabledLocales, timezone: "UTC" }
+      return { defaultLocale: "en", enabledLocales: mocks.enabledLocales, publicLocales: mocks.enabledLocales, timezone: "UTC" }
     }
     if (name === "cms/pages:getPrePublishChecklist") return { canPublish: true, blockers: [], warnings: [] }
     if (name === "cms/pages:listActiveEditors") return []

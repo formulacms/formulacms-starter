@@ -1,6 +1,7 @@
 import { blockProfile } from "@/test-utils/block-profile"
 import { useState, type ReactNode } from "react"
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { Editor } from "@tiptap/core"
 import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest"
 import type { Block } from "@/convex/lib/blocks"
 import type { BlockRenderContext } from "@/lib/blocks/links"
@@ -149,4 +150,24 @@ test("Edit: a link and a button that sends a form do nothing, also when they say
   window.removeEventListener("click", watch, true)
   expect(used).not.toHaveBeenCalled()
   expect(followed).toHaveLength(4)
+})
+
+// A hover card of shadcn/ui takes its content out of the page when the pointer leaves it, also in the middle of a word.
+test("Edit: a word typed in a part that closes meanwhile is still there when the part opens again", blockProfile([]), async () => {
+  const Hover = ({ title, children }: { title: ReactNode; children: ReactNode }) => {
+    const [open, setOpen] = useState(false)
+    return <div data-hover="" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>{title}{open && <div>{children}</div>}</div>
+  }
+  const view = show((rows) => rows.map(([title, body], index) => <Hover key={index} title={title}>{body}</Hover>))
+  const part = view.container.querySelectorAll("[data-hover]")[1]!
+  fireEvent.mouseEnter(part)
+  fireEvent.click(view.field("items.1.body"), { detail: 1 })
+  await waitFor(() => expect(view.editing("items.1.body")).toBe(true))
+  const host = view.field("items.1.body").querySelector<HTMLElement & { editor: Editor }>("[contenteditable]")!
+  act(() => { host.editor.chain().focus("end").insertContent(" since May").run() })
+  fireEvent.mouseLeave(part)
+  await settled()
+  expect(view.field("items.1.body")).toBeNull()
+  fireEvent.mouseEnter(part)
+  await waitFor(() => expect(view.field("items.1.body")).toHaveTextContent(/ since May$/))
 })

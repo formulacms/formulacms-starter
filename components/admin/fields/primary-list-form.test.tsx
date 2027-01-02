@@ -127,8 +127,8 @@ describe("primary-list FieldsEditor writer seam", () => {
       expect(cards[1]).toEqual(initial.cards[1])
       const images = emitted.images as Array<Record<string, unknown>>
       const links = emitted.links as Array<Record<string, unknown>>
-      // A required image row's Remove puts back the grey box (Q5).
-      expect(images[0]).toEqual({ ...image().default, itemId: expect.any(String) })
+      // A required image row's Remove stores that it is removed.
+      expect(images[0]).toEqual({ url: "", itemId: expect.any(String) })
       expect(links[0]).toMatchObject({
         type: "none",
         itemId: expect.any(String),

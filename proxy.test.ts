@@ -27,11 +27,18 @@ vi.mock("@/lib/auth/convexAuth", () => ({
     (request: unknown) =>
       handler(request, { getToken: mocks.getToken }),
 }))
-vi.mock("@/lib/i18n/site-config", () => ({
-  getCachedSiteConfig: mocks.getCachedSiteConfig,
-  getSiteConfigState: mocks.getSiteConfigState,
-  refreshSiteConfigState: mocks.refreshSiteConfigState,
-}))
+vi.mock("@/lib/i18n/site-config", () => {
+  // Every enabled language is public here, unless a test gives `publicLocales`.
+  const allPublic = (read: () => Promise<{ value?: { enabledLocales: string[] } }>) => async () => {
+    const state = await read()
+    return state?.value ? { ...state, value: { publicLocales: state.value.enabledLocales, ...state.value } } : state
+  }
+  return {
+    getCachedSiteConfig: mocks.getCachedSiteConfig,
+    getSiteConfigState: allPublic(mocks.getSiteConfigState),
+    refreshSiteConfigState: allPublic(mocks.refreshSiteConfigState),
+  }
+})
 vi.mock("@/lib/i18n/redirect-keys", () => ({
   getCachedRedirectKeySet: mocks.getCachedRedirectKeySet,
   hasRedirectKey: vi.fn(() => false),
@@ -603,6 +610,36 @@ describe("public locale proxy", () => {
     expect(response.headers.get("location")).toBeNull()
     expect(response.headers.get("x-middleware-rewrite")).toBeNull()
     expect(response.headers.get("x-middleware-next")).toBe("1")
+  })
+
+  test("a language that waits for its home page answers as one that is off, and opens with the next read", async () => {
+    const waiting = {
+      onboardingCompletedAt: 1, enabledLocales: ["en", "fr"], publicLocales: ["en"],
+      defaultLocale: "en", languageVersion: 1,
+    }
+    mocks.getCachedSiteConfig.mockResolvedValue(waiting)
+    mocks.intlOptions.length = 0
+    const hidden = await proxy(new NextRequest("http://localhost:3000/fr/services"))
+    expect(hidden.headers.get("x-middleware-next")).toBe("1")
+    expect(hidden.headers.get("location")).toBeNull()
+    expect(hidden.headers.get("x-middleware-rewrite")).toBeNull()
+    expect(mocks.fetchQuery).not.toHaveBeenCalled()
+
+    // next-intl gives the links between languages: it knows the public ones only.
+    await proxy(new NextRequest("http://localhost:3000/services"))
+    expect(mocks.intlOptions.at(-1)).toMatchObject({ locales: ["en"] })
+
+    // The stored config is old; the read that a closed address forces is not.
+    mocks.refreshSiteConfigState.mockImplementation(async () => {
+      const value = { ...waiting, publicLocales: ["en", "fr"], languageVersion: 2 }
+      mocks.getCachedSiteConfig.mockResolvedValue(value)
+      return { status: "ready", value }
+    })
+    mocks.fetchQuery.mockResolvedValue({ authority: "snapshot_active", disposition: "unclaimed" })
+    await proxy(new NextRequest("http://localhost:3000/fr/services"))
+    expect(mocks.fetchQuery).toHaveBeenLastCalledWith("publication-route", {
+      locale: "fr", path: "/services", languageVersion: 2,
+    })
   })
 
   test("an enabled locale prefix owns the first segment before publication lookup", async () => {

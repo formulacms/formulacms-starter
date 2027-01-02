@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config"
+import { relative } from "node:path"
 import { fileURLToPath } from "node:url"
 import wasmModule from "vite-plugin-wasm-module"
+import { BaseSequencer, type TestSpecification } from "vitest/node"
 
 // Mirror the `@/*` -> project-root path alias from tsconfig so tests can import
 // shared modules the same way app code does. Vitest projects each carry their
@@ -22,8 +24,31 @@ const revalidationEnv = {
   CONVEX_CLOUD_URL: "https://some-deployment.convex.cloud",
 }
 
+// The two longest test files of the last run start first, all others in
+// Vitest's own order. Vitest orders by project name before time, so the longest
+// file of the last project starts late and one worker ends alone. Only two: with
+// all long files at the start, tests ran into their time limits. Without an
+// earlier run the order is Vitest's own.
+class TwoLongestFirst extends BaseSequencer {
+  async sort(files: TestSpecification[]) {
+    const time = ({ project, moduleId }: TestSpecification) =>
+      this.ctx.cache.getFileTestResults(
+        `${project.name}:${relative(this.ctx.config.root, moduleId)}`
+      )?.duration ?? 0
+    const first = files
+      .filter((file) => time(file) > 0)
+      .sort((a, b) => time(b) - time(a))
+      .slice(0, 2)
+    return [
+      ...first,
+      ...(await super.sort(files.filter((file) => !first.includes(file)))),
+    ]
+  }
+}
+
 export default defineConfig({
   test: {
+    sequence: { sequencer: TwoLongestFirst },
     globalSetup: ["./scripts/test-support/temp-root.global-setup.ts"],
     // `environmentMatchGlobs` was removed in Vitest 4; the supported way to run
     // different files under different environments is `projects`. We split by

@@ -157,6 +157,7 @@
     "components/admin/fields/system-icon-picker-dialog.tsx",
     "components/admin/general-settings.tsx",
     "components/admin/help-availability.ts",
+    "components/admin/hidden-language-message.ts",
     "components/admin/import-markdown-dialog.tsx",
     "components/admin/language-transition.tsx",
     "components/admin/languages/default-migration-panel.tsx",

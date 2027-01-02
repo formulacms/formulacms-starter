@@ -780,6 +780,37 @@
         "block-registration",
         "tokens"
       ]
+    },
+    {
+      "id": "v0.7.0-to-v0.8.0",
+      "source": {
+        "tag": "v0.7.0",
+        "tagObjectOid": "69ad80cc7d54de5e6ded39a1944e8323491f4bd1",
+        "starterCommitOid": "b5178779c02d5b75aab72abac5b1feaa8e86727e",
+        "engineCommitOid": "ef21452dd5c8f795a4c1d938daa52e5028f69911",
+        "generatedTreeDigest": "21bff7b75227e42d46833952077619b9ea748255b4560363b16edc9c3edc854a"
+      },
+      "targetTag": "v0.8.0",
+      "class": "update",
+      "composable": false,
+      "rollback": {
+        "codeArtifact": "supported",
+        "boundary": "Restore the saved v0.7.0 code of the site; this hop changes no data, required configuration, or administrator state. Today's pages and messages stay. Read Go back to 0.7.0 in section 0.8.0 of CHANGELOG.md, and do its steps in their order while your live site still has 0.8.0. They say how to find the number of the version that had 0.7.0, what to copy, how to remove the blocks that this version does not have, and what to do about a language that 0.8.0 hides, because 0.7.0 cannot hide a language. The last step runs pnpm site:rollback with that number. When such a block is still there, the command stops and the live site stays as it is."
+      },
+      "migrationIds": [],
+      "configurationChanges": [],
+      "manualActionIds": [],
+      "requirements": {
+        "membershipReconciliation": false
+      },
+      "checks": [
+        "frozen-install",
+        "typecheck",
+        "lint",
+        "tests",
+        "block-registration",
+        "tokens"
+      ]
     }
   ]
 }

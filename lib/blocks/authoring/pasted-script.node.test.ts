@@ -17,7 +17,7 @@ import * as wiring from "@/lib/site/with-script"
 import { anchor, external, listOf, none, pair, rows, savedEntry } from "@/test-utils/link-blocks"
 import { aiBlockFrom } from "./code/answer-block"
 import { keepCss } from "./code/keep-css"
-import { buildableScript, fontFiles, keepScript } from "./code/keep-script"
+import { fontFiles, keepScript } from "./code/keep-script"
 import { duplicateBlock, duplicateRevision } from "./duplicate"
 import { deleteBlockType, persistBlockSpec } from "./persist"
 
@@ -181,7 +181,7 @@ test("questions with a script: each heading holds its button, and nothing on the
   if (!block.ok) throw new Error(JSON.stringify(block))
   expect([kept.lost, block.faults]).toEqual([[], []])
   const root = place("child")
-  await persistBlockSpec(block.spec, { root, rendererBody: block.body, styleSource: block.styleSource, bodyRules: "ai", script: { source: buildableScript(kept.script!, () => false).source, wiring: kept.script!.wiring } })
+  await persistBlockSpec(block.spec, { root, rendererBody: block.body, styleSource: block.styleSource, bodyRules: "ai", script: { source: kept.script!.source, wiring: kept.script!.wiring } })
   const { document } = new JSDOM(drawSaved(root, "questions", "Questions", sample)).window
   for (const [i, [question]] of items.entries()) {
     expect(document.querySelector(`#question-${i + 1} > h2 > button[data-opens="#answer-${i + 1}"]`)!.textContent).toBe(question)

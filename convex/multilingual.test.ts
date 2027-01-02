@@ -1317,6 +1317,19 @@ async function expectedAfterC1(
     expect(resumed.outcome).toEqual({ error: "INSTALLATION_BOOTSTRAP_STATE_INVALID" })
     resumed.outcome = { ok: { phase: "snapshot_active", revision: 1, onboardingCompletedAt: FIXED_NOW } }
   }
+  // A language is public from the first publication of its home page: visitors
+  // get `publicLocales`, read from the home selection of each other language.
+  // The menu of another language reads it once more.
+  const visitorReads = [
+    [(expected.gates as Record<string, unknown>).getSiteConfig, 1],
+    ...Object.entries((expected.operations as { publicPageRead: object }).publicPageRead).map(([locale, read]) => [read, locale === "fr" ? 6 : 5]),
+  ] as [{ reads: string[]; outcome: { ok: Record<string, unknown> } }, number][]
+  for (const [read, count] of visitorReads) {
+    const siteConfig = (read.outcome.ok.siteConfig ?? read.outcome.ok) as { enabledLocales: string[]; publicLocales?: string[] }
+    siteConfig.publicLocales = [...siteConfig.enabledLocales]
+    const other = `query pageLocalePublicationStates.by_pageId_and_locale [pageId Eq ${PAGE_ID}, locale Eq "fr"] asc +operators [{"limit":2}]`
+    if (key.startsWith("S2/")) read.reads = [...read.reads, ...Array<string>(count).fill(other)].sort()
+  }
   const previewGate = (
     expected.gates as Record<
       string,
@@ -1625,6 +1638,7 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/cms/listRows.ts#postsForList#assertPublicLanguageVersion": 1,
   "convex/cms/menus.ts#getResolvedForEditor#assertPublicLanguageVersion": 1,
   "convex/cms/menus.ts#getWithResolvedLinks#assertPublicLanguageVersion": 1,
+  "convex/cms/menus.ts#readResolvedMenu#.kind": 1,
   "convex/cms/menus.ts#readResolvedMenu#publicLocaleEligibility": 1,
   // M05 C6: menu text only for an enabled locale or the F09 target (P14).
   "convex/cms/menus.ts#saveCanonical#resolveDraftLocaleEligibility": 1,
@@ -1658,6 +1672,7 @@ const LANGUAGE_SOURCE_INVENTORY: Record<string, number> = {
   "convex/cms/publication.ts#discardLocaleDraft#resolveDraftLocaleEligibility": 1,
   // Duplicate requires an ordinary enabled locale before creating any state.
   "convex/cms/publication.ts#duplicatePage#assertOrdinaryLocale": 1,
+  "convex/cms/publication.ts#publishLocaleInTransaction#.kind": 1,
   "convex/cms/publication.ts#publishLocaleInTransaction#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#restoreSnapshotAsDraft#assertOrdinaryLocale": 1,
   "convex/cms/publication.ts#writeEditorDraft#assertOrdinaryLocale": 1,
@@ -4400,6 +4415,7 @@ describe("M05 P17 sealed preview mechanics", () => {
       { id: "news", label: { en: "News", fr: "Nouvelles" }, panel: { columns: 1, sections: [], blocks: { en: [block("english")], fr: [block("french"), block("second")] } } },
     ]
     const menuId = await seedMenu(site, "primary", nav)
+    await publishHome(site, "fr")
     const stored = async () => (await t.run((ctx) => ctx.db.get("menus", menuId)))!.nav
     const shown = async (locale: string) =>
       (await readMenu(t, locale, "primary"))!.nav.flatMap(({ panel }) => (panel && "blocks" in panel ? panel.blocks : [])?.map(({ id }) => id))
@@ -6051,6 +6067,7 @@ async function retainedSite(): Promise<RetainedSite> {
     api.cms.publication.publishLocale,
     await publishArgs(site.t, nlPageId, "nl")
   )
+  await publishPage(site, (await settingsRow(site.t)).homePageId!, "nl")
   await drain(site.t)
   const nlPath = (await localeState(site.t, nlPageId, "nl")).currentPath!
   await hideLocale(site.t, "nl")
@@ -6105,7 +6122,7 @@ async function rowsOutsideAddWriteSet(t: T) {
 const NOT_FOUND = { id: null, page: null }
 
 describe("M05 P4 add and independent publish", () => {
-  test("a plain add publishes Home, and other pages are public only once published", async () => {
+  test("a plain add drafts Home, and a page is public once it and Home are published", async () => {
     const site = await buildSite("S1", "absent")
     const { t, owner } = site
     await toggleMultilingual(site, true)
@@ -6120,7 +6137,7 @@ describe("M05 P4 add and independent publish", () => {
       operationKind: "add",
     })
     const { homePageId } = await settingsRow(t)
-    expect(await localeState(t, homePageId!, "fr")).toMatchObject({ hasCurrentSnapshot: true })
+    expect(await localeState(t, homePageId!, "fr")).toMatchObject({ hasCurrentSnapshot: false })
     expect(await lifecycleOf(site)).toBe("S4")
     expect(await t.query(api.cms.settings.getSiteConfig, {})).toMatchObject({
       defaultLocale: "en",
@@ -6147,6 +6164,11 @@ describe("M05 P4 add and independent publish", () => {
     )
     await drain(t)
     expect((await localeState(t, contactId, "fr")).currentPath).toBe("/contact")
+    expect(await publicRead(t, "fr", "contact")).toEqual(NOT_FOUND)
+    expect(await english()).toEqual(englishBefore)
+    // The first publication of its Home opens the language to visitors.
+    await publishPage(site, homePageId!, "fr")
+    expect(await authorityVersion(t)).toBe(version + 2)
     expect(await publicRead(t, "fr", "contact")).toMatchObject({
       id: contactId,
     })
@@ -6242,7 +6264,7 @@ describe("M05 P4 add and independent publish", () => {
       operationKind: "reveal",
     })
     const { homePageId } = await settingsRow(t)
-    expect(await localeState(t, homePageId!, "nl")).toMatchObject({ hasCurrentSnapshot: true })
+    expect(await localeState(t, homePageId!, "nl")).toMatchObject({ hasCurrentSnapshot: false })
     expect((await previewRow(t, previewId)).phase).toBe("consumed")
   }, 120_000)
 
@@ -6263,7 +6285,7 @@ describe("M05 P4 add and independent publish", () => {
     await reviewEveryPage(site, previewId)
     expect(await addLanguage(site, "nl", await previewClaim(t, previewId))).toMatchObject({ enabledLocales: ["en", "fr", "nl"], operationKind: "reveal" })
     const { homePageId } = await settingsRow(t)
-    expect(await localeState(t, homePageId!, "nl")).toMatchObject({ hasCurrentSnapshot: true })
+    expect(await localeState(t, homePageId!, "nl")).toMatchObject({ hasCurrentSnapshot: false })
     expect((await previewRow(t, previewId)).phase).toBe("consumed")
     await switchRedirects(site, true)
     expect(await t.run((ctx) => ctx.db.query("redirects").collect())).toEqual(before)
@@ -6279,7 +6301,7 @@ describe("M05 P4 add and independent publish", () => {
 
     const previewId = await reviewedReveal(site)
     expect((await previewRow(t, previewId)).count).toMatchObject({
-      publicPages: 2, // The newly added language also published its empty Home.
+      publicPages: 2, // The page and the Home of the language.
     })
     const rows = await rowsOutsideAddWriteSet(t)
     expect(
@@ -7270,6 +7292,7 @@ describe("M05 P5 remove", () => {
     await seedRedirects(site, [
       { fromPath: "/offer", toPath: "/y", locale: "en" },
     ])
+    await publishHome(site, "fr")
     const frPath = (await localeState(t, site.frPageId, "fr")).currentPath!
     expect(await publicRead(t, "fr", frPath)).toMatchObject({
       id: site.frPageId,
@@ -7284,7 +7307,7 @@ describe("M05 P5 remove", () => {
     const { preview } = await runPreview(t, previewId)
     expect(preview).toMatchObject({
       phase: "complete",
-      count: { publicPages: 1, manualRules: 1 },
+      count: { publicPages: 2, manualRules: 1 },
     })
     const items = (await previewPages(t, previewId)).flatMap(
       (page) => page.items
@@ -7977,7 +8000,7 @@ describe("M05 P8 disable and re-enable", () => {
   test("after a real removal and return, disable keeps the authority, its continuity pointer and every M9 row, and a reviewed reveal brings the translation back without republishing", async () => {
     const site = await previewSite()
     const { t } = site
-    await site.owner.mutation(internal.cms.publication.startEmptyHomeInLanguage, { locale: "fr" })
+    await publishHome(site, "fr")
     const indexedBefore = await localeState(t, site.frPageId, "fr")
     expect(indexedBefore.pageType).toBeDefined()
     expect(indexedBefore.publicSince).toBe(indexedBefore.currentPublishedAt)
@@ -8080,12 +8103,13 @@ describe("M05 P8 disable and re-enable", () => {
     expect(await publicRead(t, "fr", frPath)).toEqual(frPublic)
     expect(await rowsOutsideControlTables(t)).toEqual(outside)
     expect((await intentsOf(t)).map((intent) => intent.operationId)).toEqual([
-      "remove:v3",
-      "return_to_single:v4",
+      "reveal:v3", // The first publication of the French Home.
+      "remove:v4",
+      "return_to_single:v5",
       "module_toggle:c2",
       "module_toggle:c3",
-      "adopt:v5",
-      "reveal:v6",
+      "adopt:v6",
+      "reveal:v7",
     ])
   }, 240_000)
 })
@@ -8675,6 +8699,18 @@ async function migrationSite(): Promise<MigrationSite> {
     await ctx.db.patch("siteSettings", settings._id, { homePageId: homeFrId })
   })
   return { ...site, homeEnId, homeFrId: homeFrId! }
+}
+
+/** Selects the home page of the fixture in `locale` too, so visitors see it. */
+async function openFixtureLanguage(t: T, homeId: Id<"pages">, locale: string) {
+  await t.run(async (ctx) => {
+    const { _id, _creationTime, currentPath, ...row } = (await ctx.db
+      .query("pageLocalePublicationStates")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", homeId))
+      .first())!
+    void _id; void _creationTime; void currentPath
+    await ctx.db.insert("pageLocalePublicationStates", { ...row, locale })
+  })
 }
 
 /** `seedSelections` for any locale: one cloned Page per current path. */
@@ -13186,6 +13222,12 @@ async function redirectTo(
   }
 }
 
+/** Adds the home page in a language that has none yet, and publishes it. */
+async function publishHome(site: Pick<Site, "t" | "owner">, locale: string) {
+  await site.owner.mutation(internal.cms.publication.startEmptyHomeInLanguage, { locale })
+  await publishPage(site, (await settingsRow(site.t)).homePageId!, locale)
+}
+
 async function publishPage(
   site: Pick<Site, "t" | "owner">,
   pageId: Id<"pages">,
@@ -13309,6 +13351,7 @@ describe("M05 P6 default migration resolution", () => {
     const site = await resolverCorpus()
     const { t, aboutId, contactId, sameId, movedId } = site
     const migrationId = await migrateAndActivate(site, "fr")
+    await openFixtureLanguage(t, site.homeFrId, "en")
     expect(await authorityRow(t)).toMatchObject({
       currentLocale: "fr",
       continuityPointer: { migrationId, generation: 1 },
@@ -13423,12 +13466,14 @@ describe("M05 P6 default migration resolution", () => {
     const site = await resolverCorpus()
     const { t, contactId, frPageId } = site
     const firstId = await migrateAndActivate(site, "fr")
+    await openFixtureLanguage(t, site.homeFrId, "en")
     // The reverse needs an en home at `/` (start's home rule).
     await t.run(async (ctx) => {
       const settings = (await ctx.db.query("siteSettings").unique())!
       await ctx.db.patch("siteSettings", settings._id, { homePageId: site.homeEnId })
     })
     const reverseId = await migrateAndActivate(site, "en")
+    await openFixtureLanguage(t, site.homeEnId, "fr")
     expect(await authorityRow(t)).toMatchObject({
       currentLocale: "en",
       continuityPointer: { migrationId: reverseId, generation: 1 },
@@ -13686,6 +13731,7 @@ describe("M05 P16 complete enumeration (post-activation half)", () => {
     })
 
     const migrationId = await migrateAndActivate(site, "fr")
+    await openFixtureLanguage(t, site.homeFrId, "en")
     const rows = await routesByPath(t, migrationId, 1)
     const disclosed = (await migrationPages(t, migrationId, 1)).flatMap(
       (page) =>
@@ -13780,6 +13826,7 @@ describe("M05 C3d.1 resolver pointer branch", () => {
   test("under a multilingual authority only the pointed generation answers, only in the default URL space, and F09 routes are never read", async () => {
     const site = await previewSite()
     const { t, aboutId, frPageId } = site
+    await publishHome(site, "fr")
     await storeF09Continuity(site, "en", [
       { fromPath: "/ueber-uns", pageId: aboutId },
       { fromPath: "/in-both", pageId: frPageId },
@@ -14039,7 +14086,7 @@ async function p14Site(defaultLocale: string): Promise<P14Site> {
     )
   }
   await owner.mutation(api.cms.menus.createCanonical, { slug: P14_MENU })
-  await drain(t)
+  await publishHome({ t, owner }, "fr")
   return {
     t,
     owner,
@@ -14272,6 +14319,9 @@ describe("M05 P14 Menus present, Search absent (C6)", () => {
       })
       expect(await readMenu(site.t, "it")).toEqual({ slug: P14_MENU, nav: [] })
       await saveMenu(site, "it", withIt(p14Nav(site, true)))
+      // Visitors read it from the publication of its home page on.
+      expect(await readMenu(site.t, "it")).toEqual({ slug: P14_MENU, nav: [] })
+      await publishHome(site, "it")
       const it = await readMenu(site.t, "it")
       expect(it!.nav.map((item) => item.label)).toEqual(["it:Full"])
       // A dynamic list has no required label, so only its optional heading
@@ -14398,6 +14448,7 @@ describe("M05 P14 Menus present, Search absent (C6)", () => {
     ])
     expectNoTextFrom(fr, "en")
 
+    await openFixtureLanguage(t, site.homeFrId, "en")
     const en = await readMenu(t, "en")
     expect(en!.nav.map((item) => item.label)).toEqual(["en:Shared"])
     expect(legacyPanel(en!.nav[0]!.panel!).sections[0]).toMatchObject({
@@ -15047,6 +15098,7 @@ describe("M05 A4 addSiteLanguage", () => {
         defaultLocale: "en",
         enabledLocales: locales,
         operationKind: "add",
+        isPublic: false,
       })
       expect(await lifecycleOf(site)).toBe("S4")
       expect(await moduleEnabledNow(site.t)).toBe(true)
@@ -15088,7 +15140,7 @@ describe("M05 A4 addSiteLanguage", () => {
     60_000
   )
 
-  test("S2 adoption rolls back when Home has a retained private draft", async () => {
+  test("S2 adoption keeps a retained private Home draft, and the language hidden", async () => {
     const site = await onSite("S2")
     const { homePageId } = await settingsRow(site.t)
     await site.t.run(async (ctx) => {
@@ -15096,8 +15148,11 @@ describe("M05 A4 addSiteLanguage", () => {
       const shared = (await ctx.db.query("pageSharedDrafts").withIndex("by_pageId", (q) => q.eq("pageId", home._id)).unique())!
       await initializeSuccessorPageLocale(ctx, home, "nl", { title: "Private Home", blocks: [] }, shared.updatedBy, Date.now())
     })
-    expect(await refusalWritesNothing(site.t, async () => addSite(site, "nl", await commandTokens(site))))
-      .toEqual(refused("LANGUAGE_HOME_NOT_PUBLISHED"))
+    expect(await addSite(site, "nl", await commandTokens(site))).toMatchObject({ ok: true, isPublic: false })
+    const draft = await site.t.run((ctx) => ctx.db.query("pageLocaleDrafts")
+      .withIndex("by_pageId_and_locale", (q) => q.eq("pageId", homePageId!).eq("locale", "nl")).unique())
+    expect(draft!.content).toMatchObject({ title: "Private Home" })
+    expect((await site.t.query(api.cms.settings.getSiteConfig, {})).publicLocales).not.toContain("nl")
   })
 
   test("invalid language state refuses with no write in every command", async () => {

@@ -29,6 +29,9 @@ import {
   useState,
   type ReactNode,
 } from "react"
+import { useConvex } from "convex/react"
+import type { FunctionReturnType } from "convex/server"
+import { api } from "@/convex/_generated/api"
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction, AlertDialogCancel } from "@/components/ui/alert-dialog"
 import {
   readSampleSourceAction,
@@ -43,6 +46,7 @@ import {
   initialTweakState,
   spacingEdits,
   reducer,
+  stepOf,
   scopedEditCount,
   type Action,
   type AxisEdit,
@@ -72,7 +76,7 @@ import type {
 import type { ToolbarSpacingAxis } from "./visual-tweak-reducer"
 import { SITE_CORNER } from "@/lib/blocks/visual-tweak/map-target"
 import type { SiteColour } from "@/lib/blocks/authoring/style-values"
-import { paintColours } from "./colour-rows"
+import { paintColours, type PushedOut } from "./colour-rows"
 import type {
   TypographyPreviewEdits,
   TypographyStep,
@@ -99,6 +103,8 @@ import {
   type SimFrameBridge,
   type SimFrameInput,
 } from "./sim-frame-bridge"
+import { elementsOf } from "./part-element"
+import { judge, shownWith, togetherWith, type SavedChange } from "./visible-change"
 import {
   validSampleValue,
   canonicalSampleValue,
@@ -282,6 +288,9 @@ export interface VisualTweakContextValue {
   scope: TweakScope
   savedCheckpoint: { id: string; diffs: ClassTweakDiff[] } | null
   undoSaved: () => void
+  /** A change of the last Save that nobody sees in the fresh picture, and the Undo of that change alone. */
+  unseen: SavedChange | null
+  undoUnseen: () => void
   /** Number of unsaved axis edits across all elements. */
   editCount: number
   /** True while a spacing field holds a typed, valid value that would change
@@ -336,6 +345,19 @@ export function useVisualTweak(): VisualTweakContextValue {
 
 const NO_COLOURS: readonly SiteColour[] = []
 
+/** Where visitors see the block, after "Changes saved.". */
+function whereShown({ pages: count, inMenu }: NonNullable<FunctionReturnType<typeof api.cms.blockLibrary.getBlockPublicUse>>, fr: boolean): string {
+  if (count === 0) return inMenu
+    ? (fr ? " Ce bloc est dans le menu." : " This block is in the menu.")
+    : (fr ? " Ce bloc n’est encore sur aucune page publiée." : " This block is not on a published page yet.")
+  const pages = fr
+    ? `${count > 100 ? "plus de 100" : count} ${count === 1 ? "page publiée" : "pages publiées"}`
+    : `${count > 100 ? "more than 100" : count} published ${count === 1 ? "page" : "pages"}`
+  return fr
+    ? ` Ce bloc est sur ${pages}${inMenu ? " et dans le menu" : ""}.`
+    : ` This block is on ${pages}${inMenu ? " and in the menu" : ""}.`
+}
+
 export function VisualTweakProvider({
   type,
   view,
@@ -364,6 +386,7 @@ export function VisualTweakProvider({
   const sampleScope = JSON.stringify([type, presentation, locale])
   const sampleScopeRef = useRef(sampleScope)
   const adminLocale = typeof document === "undefined" ? "en" : document.documentElement.lang
+  const convex = useConvex() as ReturnType<typeof useConvex> | undefined
   const savedSampleDefaults = useRef(new Map<string, { before: SampleValues; values: SampleValues }>())
   const [recovered, setRecovered] = useState<string[]>([])
   const [batchHydratedType, setBatchHydratedType] = useState<string | null>(null)
@@ -674,6 +697,8 @@ export function VisualTweakProvider({
   }
 
   const scopedEdits = state.edits[scope]
+  // As long as the history: an Undo after a Save gives a part its own class back.
+  const pushedOut = useRef<PushedOut>(new Map())
 
   // The frame previews padding, margin, gap and text itself, not corners or colours.
   // Mirror admitted corner and colour edits on the connected canvas. Token removals
@@ -694,11 +719,11 @@ export function VisualTweakProvider({
       if (!doc) return
       const admitted = spacingEdits(state.edits).filter(({ edit }) => !edit.disabledReason &&
         bridge.targets.some((item) => item.loc === edit.target.loc && item.sourceHash === edit.target.sourceHash))
-      restore.push(paintColours(doc, admitted, siteColours), paintPicture(doc, admitted))
+      restore.push(paintColours(doc, admitted, siteColours, pushedOut.current), paintPicture(doc, admitted))
       for (const { axis, edit, scope: screen } of admitted) {
         if (screen !== scope || edit.remove) continue
         const properties = axis === SITE_CORNER ? Object.values(cornerProperties) : isCorner(axis) ? [cornerProperties[axis]] : []
-        const elements = [...doc.querySelectorAll<HTMLElement>("[data-tweak-loc]")].filter((element) => element.dataset.tweakLoc === edit.target.loc)
+        const elements = elementsOf(doc, edit.target)
         for (const property of properties) for (const element of elements) {
           const previous = element.style.getPropertyValue(property)
           const baseline = cornerBaselines.get(element) ?? new Map<string, string>()
@@ -744,6 +769,48 @@ export function VisualTweakProvider({
   useEffect(() => {
     editsRef.current = state.edits
   }, [state.edits])
+
+  /** What the last Save wrote, until the canvas with that source has shown it. `total`: how many changes stand in its receipt. */
+  const [written, setWritten] = useState<{ hash: string; changes: SavedChange[]; checkpointId: string; total: number; edits: SpacingBatchEdit[]; background?: BackgroundBatch } | null>(null)
+  const [unseen, setUnseen] = useState<SavedChange[] | null>(null)
+  const seen = useRef(new WeakSet<SavedChange>())
+  useEffect(() => {
+    if (!written || unseen) return
+    const since = new Map<SavedChange, number>()
+    const opened = Date.now()
+    let drawn = 0
+    let timer = 0
+    function look() {
+      const now = Date.now()
+      const bridge = bridgeRef.current
+      const doc = bridge?.current() ? Array.from(document.querySelectorAll("iframe")).find((frame) => currentSimBridge(frame.contentWindow) === bridge)?.contentDocument : undefined
+      if (doc && bridge!.targets.some(({ sourceHash }) => sourceHash === written!.hash)) {
+        drawn ||= now
+        // A draft draws over the saved look.
+        if (!scopedEditCount(editsRef.current)) {
+          const lost: SavedChange[] = []
+          let open = 0
+          const verdicts = written!.changes.filter((change) => !seen.current.has(change) && (isLook(change.axis) || change.scope === scope))
+            .map((change) => [change, judge(doc, change, bridge!.targets, siteColours, written!.changes)] as const)
+          for (const [change, verdict] of verdicts) if (verdict === "seen") shownWith(change, written!.changes).forEach((one) => seen.current.add(one))
+          for (const [change, verdict] of verdicts) {
+            if (!seen.current.has(change) && verdict !== "later") {
+              open += 1
+              if (verdict === "wait" && now - drawn < 20_000) { since.delete(change); continue }
+              // A part with a transition needs a moment for its new look.
+              if (!since.has(change)) since.set(change, now)
+              if (now - since.get(change)! >= 600) lost.push(change)
+            }
+          }
+          if (open > 0 && lost.length === open) return setUnseen(togetherWith(lost[0], written!.changes))
+          if (!open && now - drawn > 1_500) return
+        }
+      }
+      if (now - opened < 120_000) timer = window.setTimeout(look, 300)
+    }
+    timer = window.setTimeout(look, 300)
+    return () => window.clearTimeout(timer)
+  }, [written, unseen, scope, siteColours])
 
   // Rehydrate the batch on mount so a Fast Refresh / page reload that remounts
   // this provider doesn't silently destroy unsaved work (finding 2). Only the
@@ -978,13 +1045,17 @@ export function VisualTweakProvider({
       ({ ...row, edit: { ...edit, target: { ...edit.target, sourcePath: paths.get(edit.target.loc) ?? edit.target.sourcePath } } })) })
   }
 
-  async function save() {
+  const save = () => write()
+  /** Writes the draft, or the last Save again without the changes of `undone`. */
+  async function write(undone?: SavedChange[]) {
     if (!flushSample() || state.saving || blockedReason) return
     // Materialize the pending reducer state into the one typed operation protocol
     // used by the atomic writer. The reducer already owns last-write-wins; the
     // persistence engine receives at most one value per loc/scope/group.
-    const batch: SpacingBatchEdit[] = []
-    let background: (BackgroundBatch & { path: string; stablePath?: string }) | undefined
+    const back = undone ? written : null
+    const batch: SpacingBatchEdit[] = back ? back.edits.filter((edit) => !undone!.some(({ id }) => id === spacingBatchEditId(edit))) : []
+    const changes = new Map<string, SavedChange>()
+    let background: (BackgroundBatch & { path?: string; stablePath?: string }) | undefined = back?.background
     const submitted = new Map<
       string,
       {
@@ -996,7 +1067,7 @@ export function VisualTweakProvider({
         stablePath?: string
       }
     >()
-    for (const { scope: rawScope, path, axis, edit } of spacingEdits(state.edits)) {
+    for (const { scope: rawScope, path, axis, edit } of back ? [] : spacingEdits(state.edits)) {
       const spacingAxis = axis as ToolbarSpacingAxis
       const next = emitScopedSpacingUtility(
         spacingAxis,
@@ -1051,9 +1122,12 @@ export function VisualTweakProvider({
         sourceHash: edit.target.sourceHash,
         stablePath: edit.target.sourcePath,
       })
+      const stablePath = edit.target.sourcePath ?? edit.target.loc
+      const id = spacingBatchEditId(row)
+      changes.set(id, { id, step: stepOf(state, rawScope, stablePath, spacingAxis), stablePath, tag: edit.target.tag, axis: spacingAxis, scope: rawScope, suffix: edit.suffix, removed: edit.remove, was: row.expected })
     }
-    const sampleEdits = pendingSamples(stateRef.current)
-    if (batch.length === 0 && sampleEdits.length === 0 && !background) return
+    const sampleEdits = back ? [] : pendingSamples(stateRef.current)
+    if (!back && batch.length === 0 && sampleEdits.length === 0 && !background) return
     const sampleKey = sampleStorageKey(type, presentation, locale, "default")
     if (sampleEdits.some(edit => edit.expected === undefined)) {
       dispatch({ kind: "status", status: { kind: "error", message: appearanceError("save", "hash-mismatch", adminLocale) } })
@@ -1076,22 +1150,20 @@ export function VisualTweakProvider({
       }
       const draftHash = receipt?.ok ? receipt.sourceHash : ""
       const res = await applySpacingBatchAction({ type, edits: batch, ...(sampleEdits.length ? { samples: { sourceHash: draftHash, edits: sampleEdits } } : {}),
-        ...(background ? { background: { target: background.target, sourceHash: background.sourceHash, strength: background.strength } } : {}) })
+        ...(background ? { background: { target: background.target, sourceHash: background.sourceHash, strength: background.strength } } : {}), ...(back ? { instead: back.checkpointId } : {}) })
       if (res.ok) {
         if (res.files.length > 0) {
           window.dispatchEvent(new Event(SNAPSHOT_STALE_EVENT))
         }
-        rememberCheckpoints([...savedCheckpoints, { id: res.checkpointId, diffs: res.diffs, ...(sampleEdits.length ? { sampleDefaults: sampleDefaultsBefore, sampleScope } : {}) }])
-        const reconcile: Action = {
+        // An Undo of one change leaves one receipt of that Save: its file before is still the one from before the Save.
+        rememberCheckpoints(back ? [...savedCheckpoints.slice(0, -1), { ...savedCheckpoint!, id: res.checkpointId, diffs: res.diffs }] : [...savedCheckpoints, { id: res.checkpointId, diffs: res.diffs, ...(sampleEdits.length ? { sampleDefaults: sampleDefaultsBefore, sampleScope } : {}) }])
+        const fresh = res.targets?.map((target) => ({ ...target, label: "Container", path: target.sourcePath ?? target.loc }))
+        const reconcile: Action = back ? { kind: "sourceRestored", beforeHash: back.hash, afterHash: res.sourceHash, targets: fresh ?? [] } : {
           kind: "reconcileSave",
           sourceHash: res.sourceHash,
           diffs: res.diffs,
-          targets: res.targets?.map((target) => ({
-            ...target,
-            label: "Container",
-            path: target.sourcePath ?? target.loc,
-          })),
-          rows: [...(background ? [{ ...background, scope: "desktop" as const, axis: "picture" as const, suffix: background.strength, status: "applied" as const }] : []), ...res.results.flatMap((result) => {
+          targets: fresh,
+          rows: [...(background?.path ? [{ ...background, path: background.path, scope: "desktop" as const, axis: "picture" as const, suffix: background.strength, status: "applied" as const }] : []), ...res.results.flatMap((result) => {
             const row = submitted.get(result.id)
             return row
               ? [
@@ -1105,6 +1177,8 @@ export function VisualTweakProvider({
           })],
         }
         setWrittenReceipt(reconcile)
+        // Asked now, so the answer is mostly there when the picture is. Nothing waits for it: Convex can be slow or away.
+        const where = Promise.resolve(convex?.query(api.cms.blockLibrary.getBlockPublicUse, { type })).catch(() => null)
         // Keep Undo and another Save disabled until the shipped capture settles.
         // Source writes already succeeded, so capture failure must still reconcile them.
         const captureOk = await refreshSavedPicture(res.checkpointId)
@@ -1115,19 +1189,28 @@ export function VisualTweakProvider({
           savedSampleDefaults.current.set(sampleKey, { before: sampleDefaultsBefore.default ?? {}, values: Object.fromEntries(sampleEdits.map((edit) => [edit.path, edit.value])) })
         }
         if (res.files.length > 0) setSourceReloadRevision((revision) => revision + 1)
-        dispatch({
-          kind: "status",
-          status: {
+        setUnseen(null)
+        setWritten(res.sourceHash ? { hash: res.sourceHash, checkpointId: res.checkpointId, edits: batch, background,
+          total: back ? back.total - undone!.length : batch.length + sampleEdits.length + (background ? 1 : 0),
+          // What one Undo leaves is still to be looked at.
+          changes: back ? back.changes.filter((change) => !undone!.includes(change)) : res.results.flatMap(({ id, status }) => (status === "applied" && changes.get(id)) || []) } : null)
+        const said = (shown = ""): ToolbarStatus => {
+          const saved = `${adminLocale === "fr" ? "Modifications enregistrées." : "Changes saved."}${shown}`
+          return {
             kind: !captureOk || res.skipped ? "error" : "applied",
+            shown: true,
             message: res.skipped
               ? appearanceError("save", undefined, adminLocale)
               : captureOk
-                ? (adminLocale === "fr" ? "Modifications enregistrées. Image du bloc actualisée." : "Changes saved. Add block picture refreshed.")
-                : (adminLocale === "fr" ? "Modifications enregistrées. L’image du bloc n’a pas été actualisée. Si le problème persiste, contactez votre développeur." : "Changes saved. The block picture could not be refreshed. If this keeps happening, ask your developer for help."),
-          },
-        })
+                ? saved
+                : `${saved} ${adminLocale === "fr" ? "L’image du bloc n’a pas été actualisée. Si le problème persiste, contactez votre développeur." : "The block picture could not be refreshed. If this keeps happening, ask your developer for help."}`,
+          }
+        }
+        const first = said()
+        dispatch({ kind: "status", status: first })
+        void where.then((use) => { if (use) dispatch({ kind: "status", status: said(whereShown(use, adminLocale === "fr")), after: first }) })
       } else {
-        const message = appearanceError("save", saveErrorCode(res.code, batch), adminLocale)
+        const message = appearanceError(back ? "undo" : "save", saveErrorCode(res.code, batch), adminLocale)
         if (res.results) {
           dispatch({
             kind: "reconcileSave",
@@ -1166,6 +1249,13 @@ export function VisualTweakProvider({
   useLayoutEffect(() => {
     saveRef.current = save
   })
+
+  function undoUnseen() {
+    if (!unseen || !written) return
+    // The receipt of a Save with this change alone gives the file back as it was, letter for letter.
+    if (savedCheckpoint?.id === written.checkpointId && written.total === unseen.length) return undoSaved()
+    return write(unseen)
+  }
 
   const [sourceReloadRevision, setSourceReloadRevision] = useState(0)
   useEffect(() => {
@@ -1229,13 +1319,15 @@ export function VisualTweakProvider({
       }
       // The server restored this receipt; optional picture refresh cannot undo that.
       rememberCheckpoints(savedCheckpoints.slice(0, -1))
+      setWritten(null)
+      setUnseen(null)
       const captureOk = result.picturesRestored || await refreshSavedPicture()
       if (result.picturesRestored) {
         try { sessionStorage.setItem(`block-snapshot-version:${type}`, String(result.version)) } catch { /* Optional cache hint. */ }
         window.dispatchEvent(new CustomEvent<SnapshotUpdatedDetail>(SNAPSHOT_UPDATED_EVENT, { detail: { type, before: result.picturesBefore ?? { desktop: false, mobile: false }, version: result.version } }))
       }
       if (savedCheckpoint.sampleDefaults && savedCheckpoint.sampleScope === sampleScope)
-        dispatch({ kind: "samplesSaved", values: savedCheckpoint.sampleDefaults, scope: sampleScope })
+        dispatch({ kind: "samplesSaved", values: savedCheckpoint.sampleDefaults, scope: sampleScope, keepDraft: true })
       if (savedCheckpoint.sampleDefaults && savedCheckpoint.sampleScope) {
         const [savedType, savedPresentation, savedLocale] = JSON.parse(savedCheckpoint.sampleScope) as string[]
         const key = sampleStorageKey(savedType, savedPresentation, savedLocale, "default")
@@ -1320,6 +1412,8 @@ export function VisualTweakProvider({
     scope,
     savedCheckpoint,
     undoSaved,
+    unseen: unseen?.[0] ?? null,
+    undoUnseen,
     editCount,
     typedPending: typedKeys.length > 0,
     setTypedPending,

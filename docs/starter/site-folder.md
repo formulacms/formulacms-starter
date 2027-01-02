@@ -70,6 +70,8 @@ Files in `site/` can import each other, npm packages and the formulacms files th
 
 The site does not build without the parts that it came with: change them, but do not delete them. A part that you added is yours. When no file imports it any more, delete its file.
 
+A change in `site/parts/ui/` is for the whole site. To change a card or a button in one block only, select it in the Block editor: see "The look of a part" in `docs/starter/content-model-authoring.md`.
+
 ## Blocks and content types
 
 When `site/` is there, every block that you create gets a folder, `site/blocks/<type>/`:
@@ -94,6 +96,17 @@ To make a block, see [Authoring Blocks](../../README.md#authoring-blocks). To ch
 - The drawing of an icon (`<svg>`) in the section stays. When you add the block to a page, each drawing becomes a file in **My icons**, and you can choose another icon in its field. **Not copied** names a drawing that cannot be kept, such as one with a gradient: choose an icon in its field.
 - **Not copied** names what is left out: other pictures and the font files that the CSS loads, every linked style file, also one of the same page, and `position: fixed` or `sticky`. Only Google Fonts, Bunny Fonts and the style file of a library that the script loads stay. A picture that is named there cannot become a picture field, for example one that repeats, a part of a larger picture with many icons, another picture for phones or for dark, or a picture in a title. For a picture in a `style` or in a Tailwind class it can say only "Style". To have a field for a picture, put an `<img>` in the HTML in its place and paste the section again.
 - **From code** refuses a React section with CSS of its own. Paste its HTML and CSS.
+
+### A React section that uses parts of your site
+
+Many React sections import parts, such as a card, a badge, a button or questions that open and close. **From code** keeps every part that your site has in `site/parts/`. In the block it is the same part, with the look of your site.
+
+- **Kept:** the part, its choices such as `variant="outline"`, and the classes that the section gives to it. The words, pictures and icons inside it become fields. A part that only shows a picture, such as `AvatarImage`, becomes a picture field, and **Not copied** names it. A button becomes a link of which you choose the address on the page.
+- **Named:** a part that your site does not have. Add it with `npx shadcn@latest add <name>`, or put its file in `site/parts/`, and paste again. The `<name>` is the name of the file in the import, such as `tabs` for `TabsTrigger`. When two files have a part with the same name, the folder in the import decides. When that is not clear, **From code** names both files.
+- **Refused, with the name and the line of the part:** a prop that is not a plain text, number, `true` or `false`, such as `render={…}` or `onValueChange={…}`; a part that draws an input or a table; a button of a part that can neither be a link nor stand around one.
+- A word that stands in a prop, such as `title="New"`, stays as it was pasted. Change it in `site/blocks/<type>/renderer.tsx`.
+- A part that draws its own heading, such as a question, holds a text field, not a title. The part decides which heading it is.
+- When you change the file of a part, every block that uses it changes too. When you delete it, the build stops and names the block and the part.
 
 Hero, Rich text and Contact form are examples. Change them, or delete them in the admin under **Settings**, **Blocks**. A deleted example does not come back.
 

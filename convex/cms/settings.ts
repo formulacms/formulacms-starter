@@ -33,6 +33,7 @@ import { siteSettingsDocValidator } from "../schema"
 import { namedFields } from "../lib/namedFields"
 import {
   assertPublicLanguageVersion,
+  readPublicLocales,
   readPublicSiteLanguageState,
   readSiteLanguageState,
 } from "../lib/language/state"
@@ -147,6 +148,8 @@ export const getSiteConfig = query({
     onboardingCompletedAt: v.union(v.number(), v.null()),
     defaultLocale: v.string(),
     enabledLocales: v.array(v.string()),
+    /** The enabled languages that visitors can open (`readPublicLocales`). */
+    publicLocales: v.array(v.string()),
     homePageId: v.union(v.id("pages"), v.null()),
     siteUrl: v.string(),
     timezone: v.union(v.string(), v.null()),
@@ -164,17 +167,24 @@ export const getSiteConfig = query({
       authority === "snapshot_active" || authority === "legacy"
         ? (settings?.homePageId ?? null)
         : null
+    const defaultLocale = settings?.defaultLocale ?? FALLBACK_LOCALE
+    const enabledLocales =
+      authority !== "invalid" &&
+      settings?.enabledLocales &&
+      settings.enabledLocales.length > 0
+        ? settings.enabledLocales
+        : authority === "invalid"
+          ? []
+          : [FALLBACK_LOCALE]
     return {
       onboardingCompletedAt: settings?.onboardingCompletedAt ?? null,
-      defaultLocale: settings?.defaultLocale ?? FALLBACK_LOCALE,
-      enabledLocales:
-        authority !== "invalid" &&
-        settings?.enabledLocales &&
-        settings.enabledLocales.length > 0
-          ? settings.enabledLocales
-          : authority === "invalid"
-            ? []
-            : [FALLBACK_LOCALE],
+      defaultLocale,
+      enabledLocales,
+      publicLocales: await readPublicLocales(
+        ctx,
+        { enabledLocales, defaultLocale, homePageId },
+        authority
+      ),
       homePageId,
       // Absolute site origin for metadataBase / canonical / hreflang. Empty
       // until onboarding sets it; the public layer falls back to env then host.

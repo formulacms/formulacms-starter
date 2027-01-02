@@ -10,7 +10,7 @@ import type { PageHeadingContent } from "@/convex/lib/contentTypes/perLanguageFi
 import { readBlockDefinition } from "@/convex/lib/blocks"
 import { isMadeRow } from "@/convex/lib/blocks/listSettings"
 import { isRequiredField } from "@/convex/lib/blocks/requiredFields"
-import { isPrimitiveValueEmpty, isUploadedIconValue } from "@/convex/lib/blocks/primitives"
+import { isPrimitiveValueEmpty, isRemovedValue, isUploadedIconValue } from "@/convex/lib/blocks/primitives"
 import { readBlock } from "@/convex/lib/blocks/identity"
 import {
   atTitleLevel,
@@ -282,13 +282,13 @@ function collectPreviewTargets(
     }
     case "image": {
       const image = value as ImageField | undefined
-      if (image?.url) {
+      if (image?.url || isRemovedValue(def, image)) {
         targets.push({
           fieldPath,
           label,
           kind: "image",
-          url: image.url,
-          alt: image.alt,
+          url: image!.url,
+          alt: image!.alt,
         })
       }
       return

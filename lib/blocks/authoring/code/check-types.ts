@@ -48,8 +48,9 @@ export type ContentList = { items: ContentItem[]; elements: ContentElement[]; gr
 export type ContentListResult = { ok: true; list: ContentList } | { ok: false; refused: { code: "table" | "syntax" | "react" | "empty" | "several"; place?: Place } | Unread | Asked | PartAsked }
 /** The first form of a React paste that cannot be read: ".map", "&&", a component, a package. "#depth", "#rows" and "#tags": more than the reader's limits. */
 export type Unread = { code: "unread"; name: string; place: Place }
-/** A part that is imported and gets more than a picture: its code is needed. */
-export type PartAsked = { code: "part"; name: string; place: Place }
+/** Parts that are imported from the site of the paste. `name`: this site does not have it, and none of `others`. `kept`: it has the part, but a paste cannot keep it as it stands
+ * there. `several`: more than one of its files can be meant. */
+export type PartAsked = { code: "part"; place: Place } & ({ name: string; others?: { name: string; place: Place }[] } | { kept: string } | { several: string; files: string[] })
 /** What the section `name` needs from the page that uses it: each value that it draws and does not have, or which of several uses is meant. No `places`: the page has no use of it that is certain. */
 export type Asked = { code: "values"; name: string; values: { name: string; place: Place }[]; place: Place } | { code: "uses"; name: string; places: Place[]; place: Place }
 

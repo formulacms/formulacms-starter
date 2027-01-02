@@ -2,6 +2,7 @@ import { ConvexError } from "convex/values"
 import fr from "@/messages/admin/fr.json"
 import { expectLegacyPanel as legacyPanel } from "@/test-utils/menu-panel"
 import { sentenceOf } from "@/test-utils/fixture-blocks"
+import { NEW_STEPS_TYPE, stepsBlock } from "@/test-utils/icon-card-fixture"
 import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest"
 import { getFunctionName, type FunctionArgs } from "convex/server"
@@ -36,6 +37,11 @@ const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
 }))
 
+vi.mock("@/convex/lib/blocks", async (importOriginal) => {
+  const { withFixtureBlocks } = await import("@/test-utils/fixture-blocks")
+  const { NEW_STEPS_DEF, NEW_STEPS_TYPE } = await import("@/test-utils/icon-card-fixture")
+  return withFixtureBlocks(await importOriginal(), { definitions: { [NEW_STEPS_TYPE]: NEW_STEPS_DEF } })
+})
 vi.mock("@/components/providers/confirm-provider", () => ({
   useConfirm: () => mocks.confirm,
   usePrompt: () => vi.fn(async () => null),
@@ -1669,11 +1675,11 @@ test("menu expand and collapse buttons announce their state", () => {
   expect(localized).toHaveAttribute("aria-expanded", "true")
 })
 
-function openContact(fields: Partial<NavItem> = {}) {
+function openContact(fields: Partial<NavItem> = {}, adminLocale: "en" | "fr" = "en") {
   mocks.nav = [{ id: "contact", label: { en: "Contact", fr: "Écrire" },
     target: { type: "external", url: "https://example.com" }, ...fields }]
-  const view = renderEditor()
-  fireEvent.click(screen.getByRole("button", { name: "Expand item" }))
+  const view = renderEditor(adminLocale)
+  fireEvent.click(screen.getByRole("button", { name: (adminLocale === "fr" ? fr : en).menus.navigationItem.expand }))
   return view
 }
 
@@ -1935,6 +1941,95 @@ test("an item that is switched on again shows its block in both previews before 
   fireEvent.click(screen.getByRole("button", { name: "Disable item" }))
   expect(inPreviews(container, "Contact")).toEqual([1, 1])
   expect(container.querySelectorAll("header iframe")).toHaveLength(2)
+})
+
+/** Presses the three ways to lose a panel, answers No, and gives what each question adds. */
+async function lostWithPanel(words: typeof en = en) {
+  mocks.confirm.mockResolvedValue(false)
+  fireEvent.click(screen.getByRole("button", { name: words.menus.navigationItem.delete }))
+  fireEvent.click(screen.getByRole("button", { name: words.menus.navigationItem.removePanel }))
+  fireEvent.mouseDown(screen.getAllByRole("tab", { name: words.menus.link.none })[0]!)
+  const asked = (part: "title" | "description") => [...new Set(mocks.confirm.mock.calls.map(([question]) => question[part]))]
+  await waitFor(() => expect(asked("title")).toHaveLength(3))
+  return asked("description")
+}
+
+test("an owner who deletes an item or its panel is told which languages lose blocks", async () => {
+  openContact(newsPanel())
+  expect(await lostWithPanel()).toEqual(["Its blocks (English and French) are also deleted when you save the menu."])
+})
+
+test("the question names a language whose blocks are not on the screen, in the language of the admin", async () => {
+  openContact(newsPanel({ panel: { columns: 1, sections: [], blocks: { fr: [textBlock("c")] } } }), "fr")
+  expect(await lostWithPanel(fr as typeof en)).toEqual(["Ses blocs (français) seront aussi supprimés quand vous enregistrez le menu."])
+})
+
+test("a site with one language names none, and a panel without blocks adds nothing", async () => {
+  mocks.siteConfig = { enabledLocales: ["en"], defaultLocale: "en" }
+  const own = openContact(newsPanel({ panel: { columns: 1, sections: [], blocks: { en: [textBlock("b")] } } }))
+  expect(await lostWithPanel()).toEqual(["Its blocks are also deleted when you save the menu."])
+  own.unmount()
+  mocks.confirm.mockClear()
+  openContact(newsPanel({ panel: { columns: 1, sections: [] } }))
+  expect(await lostWithPanel()).toEqual([undefined])
+})
+
+const rename = (value: string) => fireEvent.change(screen.getByPlaceholderText(en.menus.navigationItem.labelPlaceholder), { target: { value } })
+const pressSave = () => fireEvent.click(screen.getByRole("button", { name: "Save menu" }))
+const sampleLinkText = (id: string) => ({ ...textBlock(id), primary: { body: JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [
+  { type: "text", text: "Our shop", marks: [{ type: "link", attrs: { href: "https://example.com/shop" } }] }] }] }) } })
+
+test("Save asks about the warnings of the blocks: Review first saves nothing, Save anyway saves, and the same list is asked once", async () => {
+  openContact(newsPanel({ panel: { columns: 1, sections: [], blocks: { en: [stepsBlock(NEW_STEPS_TYPE, [""]), sampleLinkText("b")] } } }))
+  rename("Steps")
+  mocks.confirm.mockResolvedValueOnce(false)
+  pressSave()
+  await waitFor(() => expect(mocks.confirm).toHaveBeenCalledTimes(1))
+  expect(mocks.confirm.mock.calls[0]![0]).toEqual({
+    title: "Save the menu with warnings?", confirmText: "Save anyway", cancelText: "Review first",
+    description: expect.stringMatching(/^[^\n]+: missing icon\.\n[^\n]+ still links to a sample address \(such as example\.com\)\. Replace it with your own link\.$/),
+  })
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save menu" })).toBeEnabled())
+  expect(mocks.save).not.toHaveBeenCalled()
+  pressSave()
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1))
+  await waitFor(() => expect(toast.success).toHaveBeenCalled())
+  rename("Our steps")
+  pressSave()
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2))
+  expect(mocks.confirm).toHaveBeenCalledTimes(2)
+})
+
+test("after a save without warnings Save anyway no longer counts: the next sample address is asked about again", async () => {
+  openContact(newsPanel({ panel: { columns: 1, sections: [], blocks: { en: [sampleLinkText("b")] } } }))
+  const save = async (times: number) => {
+    pressSave()
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(times))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(times))
+  }
+  rename("Shop")
+  await save(1)
+  expect(mocks.confirm).toHaveBeenCalledTimes(1)
+  // Nothing that visitors see has a sample address now.
+  fireEvent.click(screen.getByRole("button", { name: en.menus.navigationItem.disable }))
+  await save(2)
+  expect(mocks.confirm).toHaveBeenCalledTimes(1)
+  // The server of this test still has the item, so its sample address is back.
+  expect(screen.getByRole("button", { name: en.menus.navigationItem.disable })).toHaveAttribute("aria-pressed", "false")
+  rename("Our shop")
+  await save(3)
+  expect(mocks.confirm).toHaveBeenCalledTimes(2)
+})
+
+test.each<[string, object]>([
+  ["block", { panel: { columns: 1, sections: [], blocks: { en: [{ ...stepsBlock(NEW_STEPS_TYPE, [""]), enabled: false }] } } }],
+  ["item", { isDisabled: true, panel: { columns: 1, sections: [], blocks: { en: [stepsBlock(NEW_STEPS_TYPE, [""])] } } }],
+])("Save asks nothing about a %s that visitors do not see", async (_, fields) => {
+  openContact(newsPanel(fields))
+  rename("Steps")
+  pressSave()
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1))
+  expect(mocks.confirm).not.toHaveBeenCalled()
 })
 
 test("the crossed eye of a block means the same as that of its menu item: pressed is hidden", () => {

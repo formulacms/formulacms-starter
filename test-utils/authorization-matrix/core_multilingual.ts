@@ -61,6 +61,9 @@ async function setupAbsentIds(t: Site, state: MatrixState): Promise<Fixture> {
   })
 }
 
+/** The language version of the S4 fixture: publishing its French home page opens French and raises 1 to 2. */
+const OPEN_VERSION = 2
+
 async function setupS4(t: Site, redirects: "off" | "on"): Promise<Fixture> {
   await setupSnapshotActiveS4(t, redirects)
   const owner = t.withIdentity(OWNER)
@@ -91,7 +94,7 @@ async function setupS4(t: Site, redirects: "off" | "on"): Promise<Fixture> {
     const pair = { routeClaimVersion: 0, publicationSetVersion: 0 }
     const id = await ctx.db.insert("siteDefaultLanguageMigrations", {
       fromLocale: "en", toLocale: "fr", phase: "cancelled", generation: 1,
-      captured: { authorityVersion: 1, moduleConfigurationVersion: 1,
+      captured: { authorityVersion: OPEN_VERSION, moduleConfigurationVersion: 1,
         site: pair, from: pair, to: pair },
       counts: { rows: 0, shadowedByCurrent: 0, shadowedByHistorical: 0,
         manualRulesShadowed: 0, manualRulesShifted: 0,
@@ -155,7 +158,7 @@ async function setupMigration(t: Site, redirects: "off" | "on") {
   const fixture = await setupS4(t, redirects)
   const migrationId = (await t.withIdentity(OWNER).mutation(
     api.cms.multilingual.startDefaultLanguageMigration,
-    { toLocale: "fr", expectedAuthorityVersion: 1,
+    { toLocale: "fr", expectedAuthorityVersion: OPEN_VERSION,
       expectedModuleConfigurationVersion: 1 },
   )).migrationId
   return { ...fixture, migrationId }
@@ -230,7 +233,7 @@ const row = (
 export const coreMultilingualRows: AuthorizationRow[] = [
   row("cms/multilingual:startDefaultLanguageMigration", "mutation",
     (actor) => actor.mutation(api.cms.multilingual.startDefaultLanguageMigration, {
-      toLocale: "fr", expectedAuthorityVersion: 1,
+      toLocale: "fr", expectedAuthorityVersion: OPEN_VERSION,
       expectedModuleConfigurationVersion: 1,
     }),
     { check: (value) => expect(value).toMatchObject({ migrationId: expect.any(String) }) }),
@@ -238,10 +241,10 @@ export const coreMultilingualRows: AuthorizationRow[] = [
   // home in English and French, so the owner's change succeeds.
   row("cms/multilingual:setDefaultLanguage", "mutation",
     (actor) => actor.mutation(api.cms.multilingual.setDefaultLanguage, {
-      toLocale: "fr", expectedAuthorityVersion: 1,
+      toLocale: "fr", expectedAuthorityVersion: OPEN_VERSION,
       expectedModuleConfigurationVersion: 1,
     }),
-    { check: (value) => expect(value).toEqual({ ok: true, authorityVersion: 2 }) }),
+    { check: (value) => expect(value).toEqual({ ok: true, authorityVersion: OPEN_VERSION + 1 }) }),
   row("cms/multilingual:continueDefaultLanguageMigration", "mutation",
     (actor, fixture) => actor.mutation(api.cms.multilingual.continueDefaultLanguageMigration, {
       migrationId: fixture.migrationId, expectedGeneration: 1,
@@ -272,9 +275,9 @@ export const coreMultilingualRows: AuthorizationRow[] = [
     (actor, fixture) => actor.mutation(api.cms.multilingual.activateDefaultLanguageMigration, {
       migrationId: fixture.migrationId, expectedGeneration: fixture.generation ?? 1,
       expectedReadinessVersion: fixture.readinessVersion ?? 0,
-      expectedAuthorityVersion: 1,
+      expectedAuthorityVersion: OPEN_VERSION,
     }),
-    { value: { version: 2, locale: "fr" } },
+    { value: { version: OPEN_VERSION + 1, locale: "fr" } },
     setupReviewedMigration),
   row("cms/multilingual:cancelDefaultLanguageMigration", "mutation",
     (actor, fixture) => actor.mutation(api.cms.multilingual.cancelDefaultLanguageMigration, {
@@ -300,7 +303,7 @@ export const coreMultilingualRows: AuthorizationRow[] = [
       expectedDigest: fixture.previewDigest ?? "absent",
       expectedCount: fixture.previewCount ?? { publicPages: 0, routes: 0, manualRules: 0, menus: 0 },
     }),
-    { value: { version: 2, enabledLocales: ["en"], locale: "fr" } },
+    { value: { version: OPEN_VERSION + 1, enabledLocales: ["en"], locale: "fr" } },
     setupReviewedPreview),
   // A4 combined language commands: the same owner-only identity cases.
   row("cms/multilingual:needsReviewToAddLanguage", "query",
@@ -309,28 +312,28 @@ export const coreMultilingualRows: AuthorizationRow[] = [
   row("cms/multilingual:addSiteLanguage", "mutation",
     (actor) => actor.mutation(api.cms.multilingual.addSiteLanguage, {
       locale: "nl", expectedSettingsUpdatedAt: 1,
-      expectedModuleConfigurationVersion: 1, expectedAuthorityVersion: 1,
+      expectedModuleConfigurationVersion: 1, expectedAuthorityVersion: OPEN_VERSION,
     }),
     { check: (value) => expect(value).toMatchObject({
-      authorityVersion: 2, moduleConfigurationVersion: 1, defaultLocale: "en",
+      authorityVersion: OPEN_VERSION + 1, moduleConfigurationVersion: 1, defaultLocale: "en",
       enabledLocales: ["en", "fr", "nl"], operationKind: "add",
     }) }),
   row("cms/multilingual:prepareLanguageReview", "mutation",
     (actor) => actor.mutation(api.cms.multilingual.prepareLanguageReview, {
       locale: "nl", expectedSettingsUpdatedAt: 1,
-      expectedModuleConfigurationVersion: 1, expectedAuthorityVersion: 1,
+      expectedModuleConfigurationVersion: 1, expectedAuthorityVersion: OPEN_VERSION,
     }),
     { check: (value) => expect(value).toMatchObject({
-      authorityVersion: 1, moduleConfigurationVersion: 1,
+      authorityVersion: OPEN_VERSION, moduleConfigurationVersion: 1,
       enabledLocales: ["en", "fr"], cancelReturnsToOneLanguage: false,
     }) }),
   row("cms/multilingual:prepareLanguageChange", "mutation",
     (actor) => actor.mutation(api.cms.multilingual.prepareLanguageChange, {
       expectedSettingsUpdatedAt: 1,
-      expectedModuleConfigurationVersion: 1, expectedAuthorityVersion: 1,
+      expectedModuleConfigurationVersion: 1, expectedAuthorityVersion: OPEN_VERSION,
     }),
     { check: (value) => expect(value).toMatchObject({
-      authorityVersion: 1, moduleConfigurationVersion: 1,
+      authorityVersion: OPEN_VERSION, moduleConfigurationVersion: 1,
       enabledLocales: ["en", "fr"],
     }) }),
   row("cms/multilingual:removeLastExtraLanguage", "mutation",
@@ -339,6 +342,6 @@ export const coreMultilingualRows: AuthorizationRow[] = [
       expectedDigest: fixture.previewDigest ?? "absent",
       expectedCount: fixture.previewCount ?? { publicPages: 0, routes: 0, manualRules: 0, menus: 0 },
     }),
-    { value: { authorityVersion: 3, moduleConfigurationVersion: 1, locale: "en", removedLocale: "fr" } },
+    { value: { authorityVersion: OPEN_VERSION + 2, moduleConfigurationVersion: 1, locale: "en", removedLocale: "fr" } },
     setupReviewedPreview),
 ]

@@ -161,6 +161,8 @@ export interface ToolbarStatus {
   source?: "reapply"
   kind: "applied" | "error"
   message: string
+  /** A success that is also shown, until the next edit. Without it a screen reader alone says it. */
+  shown?: true
 }
 
 export interface BlockTweakToolbarProps {

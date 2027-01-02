@@ -1,7 +1,8 @@
 import { canAxisGoNegative } from "./capabilities"
 import { isSpacingSuffix } from "./write"
 import { mergeTailwindClasses } from "@/lib/design-system/tw-merge"
-import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, CORNER_AXES, LINE_AXES, PICTURE_AXES, RICH_TEXT_AXES, SITE_CORNER, SPACING_AXES, TEXT_AXES, type BorderAxis, type ColourAxis, type LineAxis, type PictureAxis, type RichTextAxis, type StyleAxis, type CornerAxis, type TextAxis } from "./map-target"
+import { BORDER_AXES, COLOUR_AXES, COLOUR_PREFIX, CORNER_AXES, LINE_AXES, PICTURE_AXES, RICH_TEXT_AXES, SITE_CORNER, SPACING_AXES, TEXT_AXES, THEME_AXIS, type BorderAxis, type ColourAxis, type LineAxis, type PictureAxis, type RichTextAxis, type StyleAxis, type CornerAxis, type TextAxis, type ThemeAxis } from "./map-target"
+import { CONTAINER_THEMES } from "@/lib/site/container-theme"
 import { SPACING_SCOPES, spacingScopePrefix, type SpacingScreen as TweakScope } from "./responsive-spacing"
 
 export const cornerProperties = {
@@ -45,11 +46,12 @@ export function isLine(axis: string): axis is LineAxis {
 export const isPicture = (axis: string): axis is PictureAxis => PICTURE_AXES.some((picture) => picture === axis)
 
 /** A look that the editor changes for all screen sizes at once. */
-export const isLook = (axis: string): axis is ColourAxis | LineAxis | PictureAxis => isColour(axis) || isLine(axis) || isPicture(axis)
+export const isLook = (axis: string): axis is ThemeAxis | ColourAxis | LineAxis | PictureAxis => axis === THEME_AXIS || isColour(axis) || isLine(axis) || isPicture(axis)
 
-/** `border`: 1, `border-dashed`: dashed. A `border-none` of one screen size takes nothing away that None could not. */
+/** `border`: 1, `border-dashed`: dashed, a `ring` without a number: ring. A `border-none` of one screen size takes nothing away that None could not. */
 function lineSuffix(token: string, axis: LineAxis): string | null {
   if (axis === "border-width") return token === "border" ? "1" : token === "border-0" ? "0" : null
+  if (axis === "ring") { const width = /^ring(?:-(\d+|\[[\d.]+px\]))?$/.exec(token); return width && (width[1] ?? "ring") }
   const prefix = axis.slice(0, -"style".length)
   const style = token.startsWith(prefix) ? token.slice(prefix.length) : ""
   return /^(?:solid|dashed|dotted|double)$/.test(style) || (style === "none" && axis === "border-style") ? style : null
@@ -87,6 +89,7 @@ export function textSuffix(axis: TextAxis | RichTextAxis, value: number): string
 }
 
 export function operationGroup(axis: StyleAxis) {
+  if (axis === THEME_AXIS) return `theme:${axis}` as const
   if (isColour(axis)) return `colour:${axis}` as const
   if (isLine(axis)) return `line:${axis}` as const
   if (isPicture(axis)) return `picture:${axis}` as const
@@ -102,6 +105,7 @@ export const TWEAK_SCOPE_LABELS: Record<TweakScope, string> = {
 }
 
 export function scopedSpacingSuffix(token: string, axis: StyleAxis, scope: TweakScope): string | null {
+  if (axis === THEME_AXIS) return scope === "desktop" ? CONTAINER_THEMES.find((theme) => theme === token) ?? null : null
   if (isColour(axis)) return scope === "desktop" ? colourSuffix(token, axis) : null
   if (isLine(axis)) return scope === "desktop" ? lineSuffix(token, axis) : null
   if (isPicture(axis)) return axis === "opacity" && scope === "desktop" ? /^opacity-(\d{1,2})$/.exec(token)?.[1] ?? null : null
@@ -144,8 +148,9 @@ export function emitScopedSpacingUtility(
   suffix: string,
   scope: TweakScope
 ): string {
+  if (axis === THEME_AXIS) return suffix
   if (isColour(axis)) return suffix.startsWith("hover:dark:") ? suffix : `${COLOUR_PREFIX[axis]}-${suffix}`
-  if (isLine(axis)) return axis === "border-width" ? suffix === "0" ? "border-0" : "border" : `${axis.slice(0, -"style".length)}${suffix}`
+  if (isLine(axis)) return axis === "border-width" ? suffix === "0" ? "border-0" : "border" : axis === "ring" ? suffix === "ring" ? suffix : `ring-${suffix}` : `${axis.slice(0, -"style".length)}${suffix}`
   if (isPicture(axis)) return `opacity-${suffix}`
   const prefix = spacingScopePrefix(scope, isRich(axis))
   if (isText(axis)) return `${prefix}${plainText(axis)}-[${suffix}${plainText(axis) === "text" ? "px" : ""}]${isRich(axis) ? "!" : ""}`
@@ -164,4 +169,12 @@ export function findExpectedSpacingUtility(
 ): string | null {
   const matches = classTokens.filter((token) => scopedSpacingSuffix(token, axis, scope) !== null)
   return matches.length === 1 ? matches[0] : null
+}
+
+/** Where the theme of a container writes its background and its text colour: directly behind its own class, the text colour
+ *  also behind a background that stands there. The number of classes before that place, without a theme undefined. */
+export function placeBehindTheme(classTokens: readonly string[], axis: StyleAxis): number | undefined {
+  const theme = classTokens.findIndex((token) => scopedSpacingSuffix(token, THEME_AXIS, "desktop") !== null) + 1
+  if (!theme || (axis !== "background-color" && axis !== "color")) return undefined
+  return axis === "color" && colourSuffix(classTokens[theme] ?? "", "background-color") !== null ? theme + 1 : theme
 }

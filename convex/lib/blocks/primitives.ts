@@ -45,6 +45,19 @@ export function isPlaceholderImage(value: unknown): boolean {
   return image.storageId === undefined && (!image.url || image.url === PLACEHOLDER_IMAGE_URL)
 }
 
+/** What Remove stores in a required icon that shows a placeholder: no icon, on purpose. */
+export const REMOVED_ICON = "none"
+
+/**
+ * The owner removed this picture or icon (owner 2027-01-01): visitors see nothing in its
+ * place, and Publish says nothing. Empty but never touched is another value: a
+ * picture without `url` or with the grey one, an icon `""`.
+ */
+export function isRemovedValue(def: Primitive, value: unknown): boolean {
+  if (def.kind === "icon") return def.config.showsPlaceholder === true && value === REMOVED_ICON
+  return def.kind === "image" && isPlaceholderImage(value) && (value as { url?: unknown } | null | undefined)?.url === ""
+}
+
 export interface Primitive<
   V extends GenericValidator = GenericValidator,
   K extends string = string,
@@ -137,7 +150,7 @@ export function isPrimitiveValueEmpty(def: Primitive, value: unknown): boolean {
       // A pasted drawing in a sample. `pastedIcon.ts` checks it where it is stored and where it is drawn.
       if (value && typeof value === "object" && "url" in value && typeof value.url === "string" && value.url.startsWith("data:image/svg+xml;")) return false
       return !isUploadedIconValue(value) &&
-        (typeof value !== "string" || value.trim().length === 0)
+        (typeof value !== "string" || value.trim().length === 0 || isRemovedValue(def, value))
     case "richText": {
       return isRichTextEmpty(value)
     }
@@ -193,6 +206,34 @@ export function isPrimitiveValueEmpty(def: Primitive, value: unknown): boolean {
     default:
       return false
   }
+}
+
+/**
+ * What a visitor sees of an empty value, for a comparison of two of them. Grey and
+ * removed are both empty, but a required picture or icon shows its placeholder until the
+ * owner removes it, and an optional one shows nothing unless it holds the grey
+ * picture. `undefined` is the ordinary empty value: undefined, null, "" and the like
+ * are all the same. Call it only for a value that `isPrimitiveValueEmpty` calls empty.
+ */
+function emptyValueLook(def: Primitive, value: unknown): unknown {
+  if (def.kind === "group") {
+    const bag = (value ?? {}) as Record<string, unknown>
+    const looks = Object.entries((def.config.fields ?? {}) as Record<string, Primitive>)
+      .map(([key, child]) => [key, emptyValueLook(child, bag[key])] as const)
+      .filter(([, look]) => look !== undefined)
+    return looks.length ? Object.fromEntries(looks) : undefined
+  }
+  if (def.validator.isOptional !== "optional") return isRemovedValue(def, value) ? "removed" : undefined
+  return def.kind === "image" && (value as { url?: unknown } | null | undefined)?.url === PLACEHOLDER_IMAGE_URL
+    ? "grey" : undefined
+}
+
+/**
+ * The value to compare: a filled one is itself, an empty one is what a visitor sees
+ * of it, so `undefined` stands for every ordinary empty value.
+ */
+export function comparableValue(def: Primitive, value: unknown): unknown {
+  return isPrimitiveValueEmpty(def, value) ? emptyValueLook(def, value) : value
 }
 
 // ============================================================

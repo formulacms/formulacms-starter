@@ -209,7 +209,7 @@ export function createCoverageFixtures(
       block,
       path,
       def.kind === "image"
-        ? { url: "", alt: "" }
+        ? { alt: "" }
         : def.kind === "link"
           ? { type: "none" }
           : def.kind === "richText"

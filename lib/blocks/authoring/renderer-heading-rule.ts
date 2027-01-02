@@ -1,5 +1,6 @@
 import ts from "typescript"
 import type { FieldContract } from "@/convex/lib/richtext/contracts"
+import { isNoted } from "./code/part-mark"
 import { withoutScriptStep } from "./script-files"
 
 /**
@@ -905,6 +906,9 @@ export function validateContractRendererHeadings(
     `${access.root}.${access.path.join(".")}`
 
   type Host = { name: string; attributes: ts.JsxAttributes }
+  // A part of a pasted section draws its own heading around its text, such as a question. What stands in it is no title of the page, also an icon.
+  const pastedParts = new Set(file.statements.flatMap((one) => ts.isImportDeclaration(one) && isNoted(source, one.end) &&
+    one.importClause?.namedBindings && ts.isNamedImports(one.importClause.namedBindings) ? one.importClause.namedBindings.elements.map((entry) => entry.name.text) : []))
   const hasKitAccordion = file.statements.some(
     (statement) =>
       ts.isImportDeclaration(statement) &&
@@ -1088,7 +1092,8 @@ export function validateContractRendererHeadings(
           "fields must not set headingLevel; the kit prints the saved heading level."
         )
       }
-      if (isHelper(host) && !outlineOwns(host, access, resolution)) {
+      if (isHelper(host) && !outlineOwns(host, access, resolution) &&
+        !(pastedParts.has(host.name) && resolution.state === "resolved" && !resolution.outlineHeading && resolution.contract !== "title")) {
         report(
           `<${host.name}> must use fieldHeadingLevel(ctx.outline, matching declared heading path).`
         )

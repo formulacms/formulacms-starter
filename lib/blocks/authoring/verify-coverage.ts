@@ -1,6 +1,7 @@
 import {
   cloneElement,
   createElement,
+  Fragment,
   isValidElement,
   type ReactNode,
 } from "react"
@@ -17,6 +18,7 @@ import { createSampleBlock } from "@/convex/lib/blocks/sample"
 import { isRichTextEmpty } from "@/convex/lib/richtext/emptiness"
 import { isPlaceholderImage } from "@/convex/lib/blocks/primitives"
 import { isPlaceholderImageSource } from "@/components/block-kit"
+import { openedByVisitor } from "./code/site-parts"
 import { renderSample } from "./render-sample"
 import { readRegisteredVerificationCatalog } from "./verification-catalog"
 import { richTextToPlainText } from "@/convex/lib/richtext/pmText"
@@ -50,6 +52,49 @@ const escape = (value: string) =>
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#x27;")
 const canonical = (path: string) => path.replace(/\[(\d+)\]/g, ".$1")
+const notDrawn = "missing emitted kit host"
+/** A field that the server may leave out, such as an answer that a visitor opens (`openedByVisitor`). */
+type Opened = (path: string) => boolean
+const never: Opened = () => false
+const publicPage = { locale: "en", defaultLocale: "en", pagePaths: {} } satisfies Partial<BlockRenderContext>
+
+/**
+ * Which of the fields that `opened` names stand in a closed part of this page, such as the second of two tabs: of the parts around the
+ * field, the last one that the server reached draws nothing, or only what stands `hidden`. A part that draws a tag in sight without the
+ * words of its field has lost them. The block is drawn once more, with a sign before and after each part that holds a field.
+ */
+function closedParts(opened: Opened, render: (ctx: Pick<BlockRenderContext, "placeBlock">) => ReactNode): Opened {
+  let html: string
+  const around = new Map<string, number[]>()
+  let count = 0
+  const Marked = ({ draw }: { draw: () => ReactNode }) => {
+    const read = (node: ReactNode, parts: number[], single: boolean): ReactNode => {
+      if (Array.isArray(node)) return node.map((one: ReactNode) => read(one, parts, single))
+      if (!isValidElement<Record<string, unknown>>(node)) return node
+      const { fieldPath, children, asChild, block, ctx } = node.props
+      if (typeof fieldPath === "string") around.set(canonical(fieldPath), parts)
+      // The renderer of the block is one function without state.
+      if (typeof node.type === "function" && block && ctx) return read((node.type as (props: object) => ReactNode)(node.props), parts, single)
+      if (children === undefined || fieldPath !== undefined) return node
+      const isPart = typeof node.type !== "string" && node.type !== Fragment, id = isPart ? count++ : 0
+      const inner = read(children as ReactNode, isPart ? [...parts, id] : parts, asChild === true)
+      const again = cloneElement(node, undefined, ...Array.isArray(inner) ? inner as ReactNode[] : [inner])
+      // A part with `asChild` takes one tag, so no sign can stand around that tag.
+      return !isPart || single ? again : createElement(Fragment, { key: node.key }, createElement("template", { "data-part-from": id }), again, createElement("template", { "data-part-to": id }))
+    }
+    return read(draw(), [], false)
+  }
+  return (path) => {
+    if (!opened(path)) return false
+    try {
+      html ??= renderSample(render({ placeBlock: (_, draw) => createElement(Marked, { draw }) }))
+    } catch {
+      return false
+    }
+    const drawn = (around.get(path) ?? []).flatMap((id) => new RegExp(`<template data-part-from="${id}"></template>(.*?)<template data-part-to="${id}"></template>`, "s").exec(html)?.[1] ?? []).at(-1)
+    return drawn !== undefined && (!drawn.replace(/<template data-part-[^>]*><\/template>/g, "") || /^<[^>]*\shidden=""/.test(drawn))
+  }
+}
 
 /** Concise machine-readable source inventory: exact catalog presentation,
  * source target, canonical path, field kind, reason and migration status. */
@@ -236,7 +281,7 @@ function inspectCoverageFixture(
       else fail(path, `the list does not show the words of its option`)
     }
     for (const path of expected)
-      if (!seen.has(path) && !inLists.has(path) && !defects.some((defect) => defect.path === path)) fail(path, `missing emitted kit host`)
+      if (!seen.has(path) && !inLists.has(path) && !defects.some((defect) => defect.path === path)) fail(path, notDrawn)
     for (const [path, tokens] of seen) {
       if (tokens.length !== 1)
         fail(path, `repeated binding emitted ${tokens.length} hosts`)
@@ -298,15 +343,17 @@ export function inspectConditionalContactCoverage(
 export function verifyCoverageFixture(
   fixture: CoverageFixture,
   descriptor: CoverageDescriptor,
-  render: (block: Block, ctx: BlockRenderContext) => ReactNode
+  render: (block: Block, ctx: BlockRenderContext) => ReactNode,
+  opened: Opened = never
 ): string[] {
   const { defects, renderError } = inspectCoverageFixture(
     fixture,
     descriptor,
     render
   )
+  const closed = closedParts(opened, (ctx) => render(structuredClone(fixture.block) as Block, { ...publicPage, ...ctx }))
   return [
-    ...defects.map(({ path, problem }) => `${path}: ${problem}`),
+    ...defects.filter(({ path, problem }) => problem !== notDrawn || !closed(path)).map(({ path, problem }) => `${path}: ${problem}`),
     ...(renderError === undefined ? [] : [`render threw: ${renderError}`]),
   ].map((failure) => `${fixture.block.type}/${fixture.id}: ${failure}`)
 }
@@ -322,7 +369,8 @@ export function verifyPreviewHosts(
   block: CoverageFixture["block"],
   expected: { hosts: readonly string[]; slots?: readonly string[] },
   render: (block: Block, ctx: BlockRenderContext) => ReactNode,
-  descriptor?: CoverageDescriptor
+  descriptor?: CoverageDescriptor,
+  opened: Opened = never
 ): string[] {
   // The words of an option in a list are changed as a text of the page: nothing in the preview can be pressed for them.
   const inLists = new Set<string>()
@@ -352,12 +400,13 @@ export function verifyPreviewHosts(
       `${label}: render threw in the editor preview: ${error instanceof Error ? error.message : String(error)}`,
     ]
   }
+  const closed = closedParts(opened, (ctx) => render(structuredClone(block) as Block, { ...publicPage, isPreview: true, ...ctx }))
   return [
     ...expected.hosts
-      .filter((path) => !seen.has(path) && !inLists.has(path))
+      .filter((path) => !seen.has(path) && !inLists.has(path) && !closed(path))
       .map((path) => `${label}: ${path}: required field host missing in the editor preview`),
     ...(expected.slots ?? [])
-      .filter((path) => seen.get(path) !== true && !inLists.has(path))
+      .filter((path) => seen.get(path) !== true && !inLists.has(path) && (seen.has(path) || !closed(path)))
       .map((path) => `${label}: ${path}: empty required field keeps no marked slot in the editor preview`),
   ]
 }
@@ -370,7 +419,8 @@ export function verifyPreviewHosts(
 export function verifyEmptyLooks(
   type: string,
   descriptor: CoverageDescriptor,
-  render: (block: Block, ctx: BlockRenderContext) => ReactNode
+  render: (block: Block, ctx: BlockRenderContext) => ReactNode,
+  opened: Opened = never
 ): string[] {
   // Validate old metadata for round-trip integrity only. No host or sample is exempted.
   const approvals = descriptor.emptyLookApproved ?? []
@@ -402,7 +452,8 @@ export function verifyEmptyLooks(
       coverageBlock,
       { hosts: requiredHostPaths(type, descriptor, coverageBlock) },
       render,
-      descriptor
+      descriptor,
+      opened
     )
   })
 }
@@ -450,7 +501,8 @@ export async function verifyFieldCoverage(
     .map(
       (fixture) => `field coverage ${type}: missing branch case ${fixture.id}`
     )
-  for (const presentation of presentations)
+  for (const presentation of presentations) {
+    const opened = openedByVisitor(presentation.rendererSource)
     for (const fixture of fixtures) {
       const recorded = {
         ...fixture.block,
@@ -461,23 +513,27 @@ export async function verifyFieldCoverage(
         ...verifyCoverageFixture(
           current,
           descriptor,
-          renderInBlockList(catalog, options.registry)
+          renderInBlockList(catalog, options.registry),
+          opened
         ).map(
           (failure) =>
             `field coverage presentation ${presentation.id}: ${failure}`
         )
       )
-      if (fixture.previewPaths?.length)
+      const previewPaths = fixture.previewPaths
+      if (previewPaths?.length)
         failures.push(
           ...verifyPreviewHosts(
             `field coverage presentation ${presentation.id}: ${fixture.block.type}/${fixture.id}`,
             recorded,
-            { hosts: fixture.previewPaths, slots: fixture.previewPaths },
+            { hosts: previewPaths, slots: previewPaths },
             renderInBlockList(catalog, options.registry),
-            descriptor
+            descriptor,
+            opened
           )
         )
     }
+  }
   return failures
 }
 
@@ -529,6 +585,8 @@ export function checkPresentationCoverage(
       descriptor,
       render
     )
+    const closed = closedParts(openedByVisitor(entry.rendererSource), (ctx) => render({ ...filled.block, presentationIdV1: entry.presentation } as Block, { ...publicPage, ...ctx }))
+    inspected.defects = inspected.defects.filter(({ path, problem }) => problem !== notDrawn || !closed(path))
     if (isContactBlock(descriptor) && entry.presentation === "default") {
       const conditional = inspectConditionalContactCoverage(filled, descriptor)
       inspected.defects.push(...conditional.defects)

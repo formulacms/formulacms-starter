@@ -398,6 +398,8 @@ test("an empty icon that shows a placeholder is a warning by the rules of the pi
   const photo = { url: PLACEHOLDER_IMAGE_URL }
   const pictureWarning = ["items.0.photo", "placeholder_image"]
   expect(codes({ icon: "", photo })).toEqual([["items.0.icon", "placeholder_icon"], pictureWarning])
+  // What Remove stores (owner 2027-01-01).
+  expect(codes({ icon: "none", photo: { url: "" } })).toEqual([])
   expect(codes({ icon: "Mail", photo })).toEqual([pictureWarning])
   expect(codes({ icon: "", photo, enabled: false })).toEqual([])
   // No stored value is not the owner's empty icon.
@@ -425,7 +427,7 @@ const primitiveCases = [
 
 describe("all exported primitive kinds have an explicit emptiness decision", () => {
   test("factory inventory includes every leaf and both containers", () => {
-    const helpers = ["isUploadedIconValue", "isConsentSentence", "isPrimitiveValueEmpty", "isPlaceholderImage", "isIconPlaceholder", "isEditorialTextPrimitive", "isTranslatableTextPrimitive", "hasUnsafeUrlCharacters", "isHttpSchemeWithoutSlashes", "safeMailtoHref", "safeTelHref", "isContactHref", "anchorHref", "isSiteRelativeAddress", "safeExternalHref", "safeMediaHref"]
+    const helpers = ["isUploadedIconValue", "isConsentSentence", "isPrimitiveValueEmpty", "comparableValue", "isPlaceholderImage", "isRemovedValue", "isIconPlaceholder", "isEditorialTextPrimitive", "isTranslatableTextPrimitive", "hasUnsafeUrlCharacters", "isHttpSchemeWithoutSlashes", "safeMailtoHref", "safeTelHref", "isContactHref", "anchorHref", "isSiteRelativeAddress", "safeExternalHref", "safeMediaHref"]
     const factories = Object.entries(primitives).filter(([name, value]) => typeof value === "function" && !helpers.includes(name)).map(([name]) => name).sort()
     expect(factories).toEqual([...primitiveCases.map((row) => row.name), "group", "list"].sort())
   })

@@ -62,6 +62,7 @@ import type { Locale } from "@/lib/i18n/config"
 import {
   localesWithMenuText,
   mergeLocale,
+  panelBlockLocales,
   projectLocale,
   replaceDefaultLocale,
   retainAuthoredAlt,
@@ -82,9 +83,10 @@ import {
 import { CanonicalNavItemEditor } from "./canonical-nav-item-editor"
 import { MenuBlocksPreview } from "./menu-blocks-preview"
 import { PanelBlocksEditor } from "./panel-blocks-editor"
-import { blockGapPath, publishBlockerMessage } from "@/components/admin/page-editor/lib/checklist"
+import { blockGapPath, blockWarningItems, checklistItemsKey, publishBlockerMessage } from "@/components/admin/page-editor/lib/checklist"
 import { useChecklistTarget } from "@/components/admin/page-editor/lib/checklist-target"
-import { ringNextFocusedTarget } from "@/components/admin/page-editor/lib/readiness"
+import { usePrePublishReadinessCopy } from "@/components/admin/page-editor/lib/pre-publish-readiness"
+import { languageNameInSentence, ringNextFocusedTarget } from "@/components/admin/page-editor/lib/readiness"
 import type { PrePublishChecklistItem } from "@/components/admin/page-editor/lib/types"
 import { MenuAddressField, MenuTargetField } from "./menu-target-field"
 
@@ -116,6 +118,8 @@ export function MenuEditor({ slug }: MenuEditorProps) {
   const adminLocale = useLocale()
   const caughtError = useCaughtError()
   const checklistTarget = useChecklistTarget()
+  const { itemMessage, copy: readinessCopy } = usePrePublishReadinessCopy()
+  const acknowledgedWarnings = useRef("")
   const tList = useTranslations("menus.list")
   const confirm = useConfirm()
   const router = useRouter()
@@ -237,6 +241,17 @@ export function MenuEditor({ slug }: MenuEditorProps) {
     })
   }
 
+  /** What a question adds when the panel of this item goes with its blocks. Only a site with one language has no language to name. */
+  function lostBlocks(item: LocaleNavItem): string | undefined {
+    if (!activeLocale) return
+    const languages = panelBlockLocales(canonicalNav.find(({ id }) => id === item.id), item, activeLocale)
+    if (!languages.length) return
+    if (new Set<string>([...enabledLocales, ...languages]).size === 1) return t("blocksDeleted")
+    return t("blocksDeletedIn", {
+      languages: new Intl.ListFormat(adminLocale).format(languages.map((code) => languageNameInSentence(code, adminLocale))),
+    })
+  }
+
   async function handleLocaleChange(next: Locale) {
     if (next === activeLocale) return
     if (hasChanges && !(await confirm({ title: t("discardConfirm") }))) return
@@ -325,12 +340,28 @@ export function MenuEditor({ slug }: MenuEditorProps) {
       assertRequiredBlockContent(submittedDraft.locale, {
         blocks: submittedDraft.values.flatMap(({ panel }) => panelBlocks(panel) ?? []).filter(({ type }) => readBlockDefinition(type)),
       }, "MENU_BLOCK_INCOMPLETE")
+      // Save shows the menu to visitors at once, so it asks what Publish of a page asks, once for the same list.
+      const warnings = submittedDraft.values
+        .flatMap(({ isDisabled, panel }) => (isDisabled ? [] : (panelBlocks(panel) ?? [])))
+        .filter(({ enabled }) => enabled !== false)
+        .flatMap((block) => blockWarningItems(block, submittedDraft.locale))
+      const warningsKey = checklistItemsKey(warnings)
+      if (warnings.length && warningsKey !== acknowledgedWarnings.current) {
+        if (!(await confirm({
+          title: t("warningsTitle"),
+          description: warnings.map(itemMessage).join("\n"),
+          confirmText: t("saveAnyway"),
+          cancelText: readinessCopy.reviewFirst,
+        }))) return
+        acknowledgedWarnings.current = warningsKey
+      }
       const saved = await saveMenu({
         slug,
         locale: submittedDraft.locale,
         nav: trimMenuTargetUrls(nextCanonical),
         expectedUpdatedAt: submittedDraft.expectedUpdatedAt,
       })
+      if (!warnings.length) acknowledgedWarnings.current = ""
       setDraft((current) =>
         current === submittedDraft || current === null
           ? null
@@ -513,6 +544,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
                 <CanonicalNavItemEditor
                   item={item}
                   withBlocks={withBlocks}
+                  lostBlocks={lostBlocks(item)}
                   dragHandle={handle(index)}
                   locale={activeLocale}
                   onChange={(updated) =>
@@ -526,6 +558,7 @@ export function MenuEditor({ slug }: MenuEditorProps) {
                     if (
                       await confirm({
                         title: t("deleteItemConfirm"),
+                        description: lostBlocks(item),
                         destructive: true,
                       })
                     )

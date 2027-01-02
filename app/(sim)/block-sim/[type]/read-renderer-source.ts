@@ -413,11 +413,14 @@ export async function applySpacingBatchAction({
   edits,
   samples,
   background,
+  instead,
 }: {
   type: string
   edits: SpacingBatchEdit[]
   samples?: SampleValueBatch
   background?: BackgroundBatch
+  /** The checkpoint of the last Save: these edits take the place of all that it wrote in the renderer. */
+  instead?: string
 }): Promise<ApplySpacingBatchResult> {
   try {
     const owner = await requireAppearanceOwner(
@@ -434,7 +437,7 @@ export async function applySpacingBatchAction({
         throw new AppearanceWriteError("invalid-sample", error.message)
       }
     }
-    if (edits.length === 0 && !samples?.edits.length && !background)
+    if (edits.length === 0 && !samples?.edits.length && !background && !instead)
       return { ok: false, code: "no-change", error: "No changes to save." }
 
     // The file/checkpoint helper owns the lock through promotion and rollback.
@@ -446,8 +449,10 @@ export async function applySpacingBatchAction({
         screenSizes: () => readSpacingScreenSizes(process.cwd()),
         samples,
         background,
+        instead,
       }
-      const applied = background
+      // The field of the picture is there since that Save, so only the renderer changes.
+      const applied = background && !instead
         ? await (await loadBackgroundSave()).saveBackground(batch, {
             backend: await backgroundBackend(type, owner.authId),
             runGate: (await import("@/lib/blocks/authoring/gate")).runBlockGate,

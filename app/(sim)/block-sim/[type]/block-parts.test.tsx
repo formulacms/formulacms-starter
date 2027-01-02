@@ -4,7 +4,7 @@ import { Slot } from "radix-ui"
 import { afterEach, beforeEach, expect, test, vi, type MockInstance } from "vitest"
 import { BlockTargetLayer } from "./block-target-layer"
 import { partName, readParts } from "./part-name"
-import { installSimTestBridge } from "./sim-frame-test-support"
+import { installSimTestBridge, simTestStamp } from "./sim-frame-test-support"
 import { tweakTargetsForSource } from "./tweak-target"
 
 const screens = { sm: 40, md: 50, lg: 68.75 }
@@ -14,9 +14,11 @@ const mark = (line: number) => ({ "data-tweak-loc": at(line), "data-tweak-source
 const words = (path: string, text: string) => <span data-sim-field={path}>{text}</span>
 type Target = ComponentProps<typeof BlockTargetLayer>["targets"][number]
 const target = (line: number, tag: string, more: Partial<Target> = {}): Target => ({
-  loc: at(line), tag, sourceHash: "hash", sourceClassTokens: [], editable: more.component !== "part", templateWide: false, ...more,
+  loc: at(line), tag, sourceHash: "hash", sourceClassTokens: [], editable: true, templateWide: false, ...more,
 })
 const part = { component: "part" as const }
+/** The class that the build adds to the tag of a part. */
+const look = (line: number) => `tweak-part-${line}-1-hash`
 const row = { templateWide: true }
 
 /** Parts of a site: one passes the marks on, one draws two elements, one passes on nothing. */
@@ -32,7 +34,7 @@ beforeEach(() => {
   post = vi.spyOn(window.parent, "postMessage").mockImplementation(() => {})
   vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([new DOMRect()] as unknown as DOMRectList)
 })
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); delete installSimTestBridge(window).readTargetPath })
 
 function show(children: ReactElement, targets: Target[], fields: string[]) {
   const entries = fields.map((path) => ({ path, fieldLabel: path.split(".").at(-1)!, text: path, kind: "text" as const }))
@@ -104,6 +106,51 @@ test("the link inside a Button of the site is the part, with the controls of the
   const link = view.click(view.getByText("Go"))
   expect(link).toMatchObject({ label: "Link", loc: at(3), editable: true })
   expect(link.component).toBeUndefined()
+})
+
+test("a part that takes the classes of its tag has the controls, in each row of a list", () => {
+  const view = show(<div {...mark(2)}>{[0, 1].map((index) =>
+    <Card key={index} {...mark(3)} className={look(3)} style={{ backgroundColor: "red" }} data-testid={`card-${index}`}><h3 {...mark(4)} data-sim-field={`primary.cards[${index}].title`}>Title</h3><p {...mark(5)} data-sim-field={`primary.cards[${index}].body`}>Body</p></Card>)}</div>,
+  [target(2, "div"), target(3, "Card", { ...part, ...row }), target(4, "h3", row), target(5, "p", row)], ["primary.cards[0].title", "primary.cards[1].title", "primary.cards[0].body", "primary.cards[1].body"])
+  const card = view.click(view.getByTestId("card-1"))
+  expect(card).toMatchObject({ label: "Card", component: "part", editable: true, templateWide: true, path: `${at(3)}#1` })
+  expect(card.twins).toHaveLength(1)
+})
+
+test("a Button round a link is the part: its classes dress the link", () => {
+  const view = show(<Button asChild {...mark(2)} className={look(2)}><a href="https://example.com" {...mark(3)}>{words("primary.linkLabel", "Go")}</a></Button>,
+    [target(2, "Button", part), target(3, "a")], ["primary.linkLabel"])
+  expect(view.click(view.getByText("Go"))).toMatchObject({ label: "Button", loc: at(2), component: "part", editable: true, path: "primary.linkLabel" })
+})
+
+test("a part that gives the classes to an element inside it is that element", () => {
+  const Answer = ({ className, children, ...props }: ComponentProps<"div">) => <div data-testid="outer" {...props}><div data-testid="inner" className={className}>{children}</div></div>
+  const view = show(<div {...mark(2)} style={{ backgroundColor: "red" }}><Answer {...mark(3)} className={look(3)}><p {...mark(4)}>One</p><p {...mark(5)}>Two</p></Answer></div>,
+    [target(2, "div"), target(3, "Answer", part), target(4, "p"), target(5, "p")], [])
+  expect(view.click(view.getByText("One"))).toMatchObject({ loc: at(4), parentLoc: at(3) })
+  expect(view.click(view.getByTestId("outer"))).toMatchObject({ loc: at(2) })
+  view.getByTestId("inner").style.backgroundColor = "blue"
+  expect(view.click(view.getByTestId("inner"))).toMatchObject({ loc: at(3), editable: true, className: look(3) })
+})
+
+test("the words of a part with one text take the size, on their own tag; a part with two texts has no size", () => {
+  const painted = { style: { backgroundColor: "red" } }
+  const view = show(<div {...mark(2)}><Card {...mark(3)} className={look(3)} {...painted} data-testid="badge"><i {...mark(4)} {...painted} /><i {...mark(5)} {...painted} /><span {...mark(6)} data-sim-field="primary.badge">New</span></Card>
+    <Card {...mark(7)} className={look(7)} {...painted} data-testid="card"><span {...mark(8)} data-sim-field="primary.one">One</span><span {...mark(9)} data-sim-field="primary.two">Two</span></Card></div>,
+  [target(2, "div"), target(3, "Badge", part), target(4, "i"), target(5, "i"), target(6, "Text"), target(7, "Card", part), target(8, "Text"), target(9, "Text")], ["primary.badge", "primary.one", "primary.two"])
+  view.getByTestId("badge").style.padding = "4px"
+  fireEvent.click(view.getByText("New"))
+  // From the words, the arrow goes to the part round them.
+  window.dispatchEvent(new MessageEvent("message", { origin: window.location.origin, source: window.parent, data: { ...simTestStamp(window), source: "formulacms-sim", type: "select-path", path: at(3) } }))
+  const selected = post.mock.calls.map(([message]) => message as Record<string, unknown>).findLast(({ type }) => type === "target-select")
+  expect(selected).toMatchObject({ label: "Badge", loc: at(3), ownText: true, textPart: { loc: at(6) } })
+  expect(view.click(view.getByTestId("card"))).toMatchObject({ loc: at(7), ownText: false })
+})
+
+test("a tag drawn on two elements takes no classes: nobody could say where they show", () => {
+  const view = show(<div {...mark(2)} style={{ backgroundColor: "red" }}><Pair {...mark(3)} className={look(3)}>words</Pair></div>,
+    [target(2, "div"), target(3, "Pair", part)], [])
+  expect(view.click(view.getAllByText("words")[0])).toMatchObject({ loc: at(2) })
 })
 
 test("a button in a part that passes on no mark is found by its words, as a part of the site", async () => {
@@ -200,7 +247,7 @@ test("an unsaved change from before the parts had marks still finds its tag", ()
   const source = `import { Card } from "@/components/ui/card"
 export const Example = () => <section className="p-1"><Card><p className="p-2">a</p></Card><h2 className="p-3">b</h2></section>`
   expect(tweakTargetsForSource(source, "site/blocks/example.tsx").map(({ tag, sourcePath, editable }) => [tag, sourcePath, editable])).toEqual([
-    ["section", "jsx.0", true], ["Card", "component.0", false], ["p", "jsx.1", true], ["h2", "jsx.2", true],
+    ["section", "jsx.0", true], ["Card", "component.0", true], ["p", "jsx.1", true], ["h2", "jsx.2", true],
   ])
 })
 

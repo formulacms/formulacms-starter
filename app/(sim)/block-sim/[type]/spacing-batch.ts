@@ -17,7 +17,7 @@ export function spacingBatchEditId(edit: SpacingBatchEdit): string {
  *  message that fits every kind of change. */
 export function saveErrorCode(code: string | undefined, edits: readonly SpacingBatchEdit[]) {
   const namesSpacing = ["unsafe-spacing", "operation-conflict", "overlapping-spans"].includes(code ?? "")
-  return namesSpacing && edits.some((edit) => /^(?:typography|colour):/.test(edit.group)) ? "merge-conflict" : code
+  return namesSpacing && edits.some((edit) => /^(?:typography|colour|theme):/.test(edit.group)) ? "merge-conflict" : code
 }
 
 export function appearanceError(intent: "save" | "undo", code: string | undefined, locale: string): string {

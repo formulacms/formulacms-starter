@@ -8,6 +8,7 @@ import {
 } from "@/test-utils/fixture-blocks"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { readFileSync } from "node:fs"
+import { openEveryLanguage } from "@/test-utils/public-languages"
 import { api } from "./_generated/api"
 import { convexTest } from "../convexTestWithExplicitAdmin"
 import { enableRedirectsForTest } from "../redirectsTestHelpers"
@@ -560,6 +561,7 @@ describe("F08a Published Snapshots", () => {
       expectedLifecycleGeneration: 1,
       expectedReleaseGeneration: 0,
     })
+    await t.run(openEveryLanguage)
     expect(
       await t.query(api.cms.pages.getLocalizedBreadcrumb, {
         languageVersion: 0,
@@ -976,7 +978,7 @@ describe("F08a Published Snapshots", () => {
       new URL("../app/(public)/[locale]/layout.tsx", import.meta.url),
       "utf8"
     )
-    expect(source).toContain('requiredCmsRead(readConfig, ["cms-config"]')
+    expect(source).toContain('requiredCmsRead(readPublicConfig, CONFIG_KEY')
   })
 
   test("public route and starter overlay keep default-locale fallback inside preview only", () => {
@@ -2269,6 +2271,7 @@ test("a page keeps its first publication time per language when it is published 
     }
 
     const first = await publish("en")
+    await t.run(openEveryLanguage)
     expect(await dates("en")).toEqual([first, first])
     const again = await publish("en")
     const french = await publish("fr")

@@ -2,7 +2,9 @@ import { useState } from "react"
 import { act, fireEvent, screen } from "@testing-library/react"
 import { beforeEach, expect, test, vi } from "vitest"
 import type { ImageField } from "@/convex/lib/blocks"
+import { image } from "@/convex/lib/blocks/primitives"
 import { render } from "@/test-utils/admin-i18n"
+import { FieldsEditor } from "./field-editor"
 import {
   ImageFieldEditor,
   ImageFieldLocaleProvider,
@@ -162,7 +164,8 @@ test.each([
   expect(thumbnail).toHaveAttribute("alt", "")
   expect(screen.getByText(description)).toHaveClass("text-amber-700")
   expect(seams.transform).not.toHaveBeenCalled()
-  expect(screen.getAllByRole("button")).toHaveLength(1)
+  // Choose and Remove.
+  expect(screen.getAllByRole("button")).toHaveLength(2)
   expect(changed).not.toHaveBeenCalled()
   fireEvent.click(button)
   const picker = seams.picker.mock.lastCall![0]
@@ -170,4 +173,17 @@ test.each([
   act(() => picker.onSelect({ url: "/chosen.jpg", alt: "Chosen" }))
   expect(changed).toHaveBeenCalledOnce()
   expect(value.url).toBe("/block-placeholders/placeholder.png")
+})
+
+test("a grey picture has Remove, and a removed picture says that visitors see nothing", () => {
+  function Harness() {
+    const [value, setValue] = useState<Record<string, unknown>>({ logo: image().default })
+    return <FieldsEditor fields={{ logo: image() }} value={value} onChange={setValue} basePath="primary" locale="en" />
+  }
+  render(<Harness />)
+  expect(screen.queryByText("Removed: visitors see nothing here.")).toBeNull()
+  fireEvent.click(screen.getByRole("button", { name: "Remove image" }))
+  expect(screen.getByRole("button", { name: "Choose image" })).toHaveAccessibleDescription("Removed: visitors see nothing here.")
+  expect(screen.queryByText("Placeholder image: choose a real one")).toBeNull()
+  expect(screen.queryByRole("button", { name: "Remove image" })).toBeNull()
 })

@@ -24,7 +24,7 @@ vi.mock("@/lib/blocks/public-site-chrome.server", () => ({
 vi.mock("@/lib/cms/versioned-read", () => ({
   readFreshConfig: vi.fn(),
   withVersionPinnedConfig: ({ run }: { run: (config: object) => unknown }) =>
-    run({ defaultLocale: "en", enabledLocales: ["en"] }),
+    run({ defaultLocale: "en", enabledLocales: ["en"], publicLocales: ["en"] }),
 }))
 vi.mock("sonner", () => ({
   Toaster: ({ theme }: { theme: string }) => <i data-testid="messages" data-theme={theme} />,

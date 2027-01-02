@@ -220,7 +220,8 @@ export function isCurrentSourceRecovery(
     const editable = Object.fromEntries(
       Object.entries(fields).filter(([key]) => !owned.has(key))
     )
-    if (Object.keys(values).some((key) => !(key in editable))) return false
+    // An empty field that the type no longer has holds nothing to lose.
+    if (Object.keys(values).some((key) => !(key in editable) && values[key] !== undefined)) return false
     return Object.entries(editable).every(([key, field]) =>
       validate(field.validator, values[key])
     )
@@ -316,6 +317,19 @@ function encodeRetainedRecovery(bytes: string[]): string {
   return bytes.length === 1 ? bytes[0] : JSON.stringify(bytes)
 }
 
+/**
+ * JSON drops a key that holds `undefined`, which is what an emptied optional
+ * field holds. It is stored as `null`, so that it stays apart from a field that
+ * the draft does not have: that one may never have been loaded, and Save must
+ * not delete it.
+ */
+function withRemovedStored(values: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value === undefined ? null : value]))
+}
+function withRemovedRead(values: Record<string, unknown>) {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value === null ? undefined : value]))
+}
+
 function parseRecoveryDraft(raw: string, locale: Locale): StoredRecoveryDraft | null {
   try {
     const parsed: unknown = JSON.parse(raw)
@@ -370,6 +384,8 @@ function parseRecoveryDraft(raw: string, locale: Locale): StoredRecoveryDraft | 
       ...parsed,
       base: parsed.base === null ? null : parseRecoveryBase(parsed.base),
       blocks: adopted.value,
+      sharedFieldValues: withRemovedRead(parsed.sharedFieldValues),
+      localizedFieldValues: withRemovedRead(parsed.localizedFieldValues),
       ...(adopted.reports.length ? { removedTitleLinks: adopted.reports } : {}),
     }
   } catch {
@@ -504,7 +520,12 @@ export function writeRecoveryDraft(
   draft: RecoveryDraftWrite
 ): void {
   if (typeof window === "undefined") return
-  const payload = { ...draft, version: RECOVERY_SCHEMA_VERSION }
+  const payload = {
+    ...draft,
+    sharedFieldValues: withRemovedStored(draft.sharedFieldValues),
+    localizedFieldValues: withRemovedStored(draft.localizedFieldValues),
+    version: RECOVERY_SCHEMA_VERSION,
+  }
   try {
     window.sessionStorage.setItem(
       recoveryKey(pageId, draft.locale),

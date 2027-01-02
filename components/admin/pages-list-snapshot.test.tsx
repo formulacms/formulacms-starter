@@ -75,6 +75,7 @@ const HOME = "home-page"
 const siteConfig = (extra: Record<string, unknown> = {}) => ({
   defaultLocale: "en",
   enabledLocales: ["en", "fr"],
+  publicLocales: ["en", "fr"],
   homePageId: HOME,
   timezone: "UTC",
   ...extra,
@@ -762,9 +763,9 @@ describe("Pages list row menu", () => {
 })
 
 describe("Pages list row Publish", () => {
-  async function chooseFrenchPublish() {
+  async function chooseFrenchPublish(opts?: Parameters<typeof mount>[0]) {
     rows.push(about())
-    mount()
+    mount(opts)
     fireEvent.change(
       screen.getByRole("combobox", { name: copy.filters.locale }),
       {
@@ -774,6 +775,14 @@ describe("Pages list row Publish", () => {
     openMenu(/Actions for À propos/)
     fireEvent.click(await screen.findByRole("menuitem", { name: "Publish" }))
   }
+
+  it("says when visitors will see a page whose language waits for its home page", async () => {
+    mutations["cms/publication:publishLocale"] = vi.fn().mockResolvedValue({ snapshotId: "s", publicGeneration: 6, publishedAt: 1 })
+    await chooseFrenchPublish({ config: { publicLocales: ["en"] } })
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Published. Visitors see it once the French home page is published.")
+    )
+  })
 
   it("re-queries the checklist, then publishes with the row's whole captured token tuple", async () => {
     const publish = (mutations["cms/publication:publishLocale"] = vi

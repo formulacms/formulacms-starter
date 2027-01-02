@@ -26,6 +26,7 @@ import {
 import { pageSaveErrorMessage } from "@/components/admin/page-editor/hooks/use-page-save"
 import { publishBlockerMessage } from "@/components/admin/page-editor/lib/checklist"
 import { useCaughtError } from "@/lib/i18n/use-caught-error"
+import { usePublishedInHiddenLanguage } from "./hidden-language-message"
 import { duplicateOpeningLocale } from "./pages-list-locales"
 import { rowErrorKind } from "./pages-list-errors"
 import { useChecklistTarget } from "./page-editor/lib/checklist-target"
@@ -114,6 +115,7 @@ export function usePageRowActions() {
   const displayError = useCaughtError()
   const translationOffMessage = useTranslationOffMessage()
   const config = useQuery(api.cms.settings.getSiteConfig)
+  const publishedInHiddenLanguage = usePublishedInHiddenLanguage(config)
   const addressMessages = usePageAddressMessages(config?.defaultLocale ?? "en")
   const readiness = usePrePublishReadinessCopy()
   const resolveTarget = useChecklistTarget()
@@ -268,7 +270,8 @@ export function usePageRowActions() {
         })
         await revalidatePagePaths(target.pageId).catch(() => undefined)
         toast.success(
-          t("toast.published", { locale: target.locale.toUpperCase() })
+          publishedInHiddenLanguage(target.pageId, target.locale) ??
+            t("toast.published", { locale: target.locale.toUpperCase() })
         )
         router.refresh()
       }

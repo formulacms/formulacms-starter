@@ -9,6 +9,7 @@ import { pastedForm } from "./form-inputs"
 import { isReactPaste } from "./is-react-paste"
 import { classParts, ownName } from "./paint-containment"
 import { parseBlockHtml } from "./parse-html"
+import { partMark, rowsMark } from "./part-mark"
 import { closedAttrs, closedPart, looseControl } from "./parts"
 import { isChanged, packageSign, pastedIcon, sizeOf, type Drawn } from "./pasted-icon"
 import { display, hidesWords, isSyntaxError, type TreeNode } from "./tree"
@@ -164,6 +165,8 @@ type Node = {
   classes: string[]; wordClasses: string[]
   /** The item that holds screen-reader words among its words. */
   hiddenIn?: string
+  /** The parts of the site in the rows of the lists that stood in it, as those lists write them. */
+  listed?: string
 }
 type Around = { link?: ContentItem; level?: ContentItem["level"]; hidden?: boolean; wrap?: string[] }
 type Part = NonNullable<ContentItem["parts"]>[number]
@@ -201,7 +204,9 @@ export const iconFont = /^(?:icon(?:ify)?$|icon[-[]|iconify--|material-(?:icons|
 /** A tag that has a place in the list also without words: an icon, a picture or a link. */
 export const hasPlace = (node: Element) => /^(?:a|button|img|svg)$/.test(node.tag) || (node.tag === "i" && node.attrs.length > 0) ||
   classesOf(node).some(name => iconFont.test(name))
-const inSentence = (node: Element) => inlineTags.has(node.tag) && !classesOf(node).some(name => iconFont.test(name))
+/** A part of the site stands on its own, as an icon does: no text field can draw it. */
+const isSitePart = (node: Element) => node.attrs.some(({ name }) => name === partMark)
+const inSentence = (node: Element) => inlineTags.has(node.tag) && !isSitePart(node) && !classesOf(node).some(name => iconFont.test(name))
 /** Nothing but links and buttons. */
 export const onlyLinks = (node: TreeNode): boolean => node.kind === "text" ? !/\S/.test(node.value) : /^(?:a|button)$/.test(node.tag) || node.children.every(onlyLinks)
 /** A paragraph or a heading of styled words alone, such as a bold start and a link: one text, as if words of its own stood there. */
@@ -368,7 +373,7 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, sentences,
     const fonts = classes.filter(name => iconFont.test(name))
     // What a class takes off the page (`hidden`, `invisible`) is a content like any other. In a link, it stands beside the label.
     const inner: Around = { ...around, wrap, hidden: around.hidden || ((around.link || classes.includes("sr-only")) && hidesWords(classes)),
-      level: /^h[1-6]$/.test(tag) ? Number(tag[1]) as ContentItem["level"] : around.level }
+      level: /^h[1-6]$/.test(tag) ? Number(tag[1]) as ContentItem["level"] : isSitePart(node) ? undefined : around.level }
     if (tag === "svg" || fonts.length || (tag === "i" && node.attrs.length && !hasWords(node) && !flat(node.children).some(hasPlace))) readIcon(node, me, around, wrap, fonts)
     else if (tag === "img") {
       const value = (name: string) => node.attrs.find(attr => attr.name === name)?.value
@@ -416,7 +421,7 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, sentences,
     let text: ContentItem | undefined
     let inside: ContentElement[] = []
     let waiting = elements.length
-    /** The text has a word in sight, and an icon or a picture stands after it. */
+    /** The text has a word in sight, and an icon, a picture or a part of the site stands after it. */
     let [worded, parted] = [false, false]
     let goesOn: string | undefined
     const begin = (start: number) => text ??= add("text", place(start, start), me, around, {
@@ -458,7 +463,7 @@ export function listContents({ roots, leftOut, hasForm, place, svgOf, sentences,
           const [at, first] = [all.words.length, items.length]
           visit(node, host, inner)
           // An icon in a link of the sentence belongs to that link. A heading is one title, so its words stay together.
-          parted ||= worded && !inner.level && inner.link === around.link && items.slice(first).some(({ kind }) => /^(?:icon|drawing|image)$/.test(kind))
+          parted ||= worded && !inner.level && inner.link === around.link && items.slice(first).some(({ kind }) => isSitePart(node) || /^(?:icon|drawing|image)$/.test(kind))
           const { id: element, classes } = elements.at(-1)!
           // A break among words that nobody sees, or that is always hidden, is none.
           if (node.tag === "br" && !inner.hidden && ![classes, ...open.map(part => part.classes)].some(hidesWords))
@@ -639,8 +644,10 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
     return slots
   }
 
-  function compare(rows: Row[]): RowDifference[] {
+  /** `marks`: the parts of the site in the rows, each as one list writes it; none: no one list can write them all. */
+  function compare(rows: Row[]): { differences: RowDifference[]; marks?: string } {
     const differences: RowDifference[] = []
+    const marks: (string | undefined)[] = []
     const note = (kind: RowDifference["kind"], detail: string, elementsAt: (string | undefined)[], has: boolean[]) =>
       differences.push({ kind, detail, rows: has.map((value, row) => ({ row, ...(elementsAt[row] && { element: elementsAt[row] }), has: value })) })
     const same = (all: Content[][]) => new Set(all.map(contents => contents.map(({ key }) => key).sort().join())).size === 1
@@ -653,6 +660,9 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
       for (const slot of slotsOf(lists)) {
         const ids = slot.map(node => node?.element.id)
         const first = slot.find(Boolean)!
+        const marked = slot.map(node => node && (node.element.attrs.find(({ name }) => name === partMark)?.value ?? "")), inner = slot.flatMap(node => node ? [node.listed ?? ""] : [])
+        // The lists in the rows have one code, which counts their own rows only.
+        marks.push(rowsMark(marked), inner.every(one => one === inner[0]) ? inner[0] : undefined)
         if (slot.some((node, r) => !node && lists[r])) {
           const has = slot.map(Boolean)
           const { holds, tag } = first.element
@@ -684,15 +694,16 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
       if (held.includes(undefined))
         note("content", held.find(Boolean)!, held.map(id => id && byId.get(id)!.element), held.map(Boolean))
     }
-    return differences
+    return { differences, ...(!marks.includes(undefined) && { marks: marks.filter(Boolean).join("\n") }) }
   }
 
+  const marksOf = ({ element, children, listed = "" }: Node): string => [element.attrs.find(({ name }) => name === partMark)?.value ?? "", listed, ...children.map(marksOf)].join()
   const visit = (node: Node) => {
     node.children.forEach(visit)
     around = node.element.place
     const parts = node.children
     for (const rows of runsOf(node)) {
-      const differences = compare(rows)
+      const { differences, marks } = compare(rows)
       const likeness = differences.some(({ kind }) => kind === "content") ? "content-differs" : differences.length ? "small-difference" : "same"
       const running = rows.length > 2 && rows.every(({ nodes, contents }) =>
         nodes[0]!.element.tag === "p" && contents.length === 1 && contents[0]!.key === "text p")
@@ -702,8 +713,10 @@ function findGroups(root: Node, items: ContentItem[], elements: ContentElement[]
         parts.some(part => !members.has(part) && !part.classes.some(name => name === "absolute" || name === "fixed"))
       const group: ContentGroup = {
         id: "", element: node.element.id, rows: rows.map(row => ({ element: row.nodes[0]!.element.id, items: row.items })), likeness, differences,
-        accepts: likeness === "content-differs" ? "separate" : likeness === "same" && !running && !beside && rows.length > 1 ? "list" : "either",
+        accepts: likeness === "content-differs" || marks === undefined ? "separate" : likeness === "same" && !running && !beside && rows.length > 1 ? "list" : "either",
       }
+      // Rows that are no list keep their own marks: another row around them has to have the same.
+      node.listed = [node.listed, marks ?? rows.map(row => row.nodes.map(marksOf).join()).join()].filter(Boolean).join("\n")
       found.push(group)
       for (const id of rows.flatMap(row => row.items)) inGroup.set(id, { group, tag: rows[0]!.nodes[0]!.element.tag })
       // The group is now one part of the row around it.

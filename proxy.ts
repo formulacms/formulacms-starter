@@ -141,7 +141,7 @@ type SiteConfigValue = Extract<
  */
 function createIntlMiddleware(config: SiteConfigValue) {
   return createMiddleware({
-    locales: [...config.enabledLocales],
+    locales: [...config.publicLocales],
     defaultLocale: config.defaultLocale,
     localePrefix: "as-needed",
     alternateLinks: false,
@@ -235,15 +235,16 @@ async function handleProxy(
 
   const segments = pathname.split("/").filter(Boolean)
   const firstSegment = segments[0]
-  const isKnownDisabledLocale =
+  const isKnownClosedLocale =
     firstSegment !== undefined &&
     (SUPPORTED_LOCALES as readonly string[]).includes(firstSegment) &&
-    !config.enabledLocales.includes(firstSegment)
+    !config.publicLocales.includes(firstSegment)
 
   // Preserve the locale segment so the localized route can return its normal
   // not-found response. Rewriting it under the sole/default locale would let a
   // disabled-locale URL resolve by leaf slug and redirect to default content.
-  if (isKnownDisabledLocale) {
+  // The same answer covers a language that waits for its home page.
+  if (isKnownClosedLocale) {
     if (mayRefreshVersion) {
       const refreshed = await refreshSiteConfigState()
       if (refreshed.status === "unavailable") {
@@ -264,7 +265,7 @@ async function handleProxy(
   // peel the locale off before lookup.
   const { locale: currentLocale, path: lookupPath } = splitLocale(
     pathname,
-    config.enabledLocales,
+    config.publicLocales,
     config.defaultLocale
   )
 

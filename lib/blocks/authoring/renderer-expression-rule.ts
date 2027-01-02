@@ -4,6 +4,7 @@ import type { RichTextContractConfig } from "../../../convex/lib/richtext/contra
 import type { AllowedCodeResult } from "./code/check-types"
 import { drawingAttribute, shapes } from "./code/drawing"
 import { holdsPaintContainment, ownName } from "./code/paint-containment"
+import { isPartMark, partMark } from "./code/part-mark"
 import { containers, hidesWords, linkWrappers, wrapperAttribute } from "./code/tree"
 import { isPlainArbitraryClass } from "./renderer-source-lint"
 
@@ -63,6 +64,8 @@ const kinds: Readonly<Record<string, string>> = { Text: "text", RichText: "richT
 const iconPlaces = new Set(["left", "right", "tile", "pasted"])
 const aiAttribute = /^(?:id|role|(?:aria|data)-[\w-]+)$/
 const address = /\/\/|^\s*(?:javascript|data):/i
+/** A part of the site stands on any plain tag, also on a link and around one. */
+const marksPart = (name: string, value: string | undefined) => name === partMark && value !== undefined && isPartMark(value)
 const complexDrawing = new Set(["defs", "linearGradient", "radialGradient", "stop", "clipPath", "mask", "pattern", "use"])
 const listTags = new Set(["ul", "ol", "li"])
 const linkKeys = ["target", "rel", "download"]
@@ -213,7 +216,7 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
   // Away from links, a block of an AI keeps its own names and roles, as plain strings.
   function strings(host: ts.JsxElement | ts.JsxSelfClosingElement, allowed: (name: string, value: string) => boolean) {
     return literals(ts.isJsxElement(host) ? host.openingElement : host, (name, value) =>
-      allowed(name, value) || (aiAttribute.test(name) && !holdsLink(host)))
+      allowed(name, value) || (name === partMark ? marksPart(name, value) : aiAttribute.test(name) && !holdsLink(host)))
   }
 
   // In a row, only `primary.<list>[${index0}].<child>` with the row's own indexes and a
@@ -307,12 +310,12 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
         const tag = tagName(child)
         if (tag === "Text" || tag === "KitIcon") return kit(child, tag, row, true)
         if (wrapper(tag))
-          return literals(child, name => name === "className" || wrapperAttribute.test(name))
+          return literals(child, (name, value) => name === "className" || wrapperAttribute.test(name) || marksPart(name, value))
       } else if (ts.isJsxElement(child)) {
         const tag = tagName(child.openingElement)
         if (tag === "svg") return drawing(child, true)
         if (wrapper(tag))
-          return literals(child.openingElement, name => name === "className" || wrapperAttribute.test(name)) &&
+          return literals(child.openingElement, (name, value) => name === "className" || wrapperAttribute.test(name) || marksPart(name, value)) &&
             linkContent(child.children, row)
       }
       return refuse(child, "unsupported link content")
@@ -323,7 +326,7 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
   // In a row, the link is the row's own field and its one label is that link's pair, beside any other texts.
   function anchor(node: ts.JsxElement, standalone: boolean, row?: Row): string | undefined {
     const props = jsxProps(node.openingElement)
-    if (!props || [...props.keys()].some(name => name !== "className" && name !== "href" && !linkKeys.includes(name)) ||
+    if (!props || [...props.keys()].some(name => name !== "className" && name !== "href" && !linkKeys.includes(name) && !marksPart(name, literal(props.get(name)))) ||
         (props.has("className") && literal(props.get("className")) === undefined)) {
       refuse(node, "unsupported link props")
       return
@@ -412,7 +415,7 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
       return refuse(callback, "unsupported list row")
     const li = callback.body.expression
     const props = jsxProps(li.openingElement)
-    if (!props || [...props.keys()].some(name => name !== "key" && name !== "className") ||
+    if (!props || [...props.keys()].some(name => name !== "key" && name !== "className" && !marksPart(name, literal(props.get(name)))) ||
         (props.has("className") && literal(props.get("className")) === undefined) ||
         expression(props.get("key"))?.getText(file) !== fromCodeRowKey.replace(/\b(item|index)0\b/g, `$1${depth}`))
       return refuse(li, "unsupported list row")
@@ -500,7 +503,7 @@ export function aiRendererResult(body: string, fields: FromCodeFields, doubleBut
     if (row) return refuse(node, "a part of a form in a list")
     const props = jsxProps(ts.isJsxElement(node) ? node.openingElement : node)
     const own = { KitForm: ["fields", "ctx", "aria-label"], KitInput: ["fields", "ctx", "name", "option", "rows"], label: ["htmlFor"], button: ["type"] }[tag]!
-    const odd = props ? [...props.keys()].find(name => name !== "className" && !own.includes(name)) : ""
+    const odd = props ? [...props.keys()].find(name => name !== "className" && !own.includes(name) && !(tag === "button" && marksPart(name, literal(props.get(name))))) : ""
     if (!props || odd !== undefined || !isText(props.get("className")) || !isText(props.get("aria-label"))) return refuse(node, `unsupported props of <${tag}>${odd ? `: ${odd}` : ""}`)
     if (tag === "KitForm") {
       if (!ts.isJsxElement(node) || !named(props.get("fields"), "fields") || !named(props.get("ctx"), "ctx")) return refuse(node, "unbound KitForm")

@@ -420,6 +420,12 @@ describe("external address locale projection", () => {
       expectedModuleConfigurationVersion: commandTokens.moduleConfigurationVersion,
       expectedAuthorityVersion: commandTokens.authorityVersion,
     })
+    // Visitors can open French once its home page is published.
+    const { homePageId } = await owner.query(api.cms.settings.getSiteConfig, {})
+    await owner.mutation(api.cms.publication.publishLocale, {
+      pageId: homePageId!, locale: "fr", expectedDraftGeneration: 1, expectedSharedDraftGeneration: 1, expectedPublicGeneration: 0,
+      expectedReleaseGeneration: 0, expectedLifecycleGeneration: 1,
+    })
     await t.run((ctx) => ctx.db.insert("menus", { slug: "primary", nav: canonical, updatedAt: 1 }))
     const stored = await owner.query(api.cms.menus.getCanonical, { slug: "primary" })
     await owner.mutation(api.cms.menus.saveCanonical, { slug: "primary", locale: "fr", nav: reloaded, expectedUpdatedAt: stored!.updatedAt })

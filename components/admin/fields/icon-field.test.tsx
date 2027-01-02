@@ -152,11 +152,12 @@ describe("icon field", () => {
     expect(screen.getByRole("button", { name: "Choose icon" })).toBeInTheDocument()
   })
 
-  it("a required icon that shows a placeholder offers Remove, which stores the explicit empty value", () => {
+  it("a required icon that shows a placeholder offers Remove, which stores that the owner removed it", () => {
     const onChange = vi.fn()
     render(<Harness required showsPlaceholder initial="Mail" onChange={onChange} />)
     fireEvent.click(screen.getByRole("button", { name: "Remove" }))
-    expect(onChange).toHaveBeenLastCalledWith({ glyph: "" })
+    expect(onChange).toHaveBeenLastCalledWith({ glyph: "none" })
+    expect(screen.getByText("Removed: visitors see nothing here.")).toBeInTheDocument()
     expect(screen.queryByRole("button", { name: "Remove" })).toBeNull()
   })
 

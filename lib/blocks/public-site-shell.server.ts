@@ -2,6 +2,7 @@ import { cache } from "react"
 import { fetchQuery } from "convex/nextjs"
 import { api } from "@/convex/_generated/api"
 import { cachedCmsRead, CMS_TAGS } from "@/lib/cms/cache"
+import { readPreviewMenu } from "@/lib/cms/preview-menu"
 import { readPublicMenu } from "@/lib/cms/public-menu"
 import {
   collectDynamicListSources,
@@ -31,15 +32,22 @@ export async function loadPublicSiteShell(
   config: {
     defaultLocale: string
     enabledLocales: string[]
+    publicLocales: string[]
     languageVersion: number
     timezone?: string | null
   },
   isPagePreview = false
 ): Promise<{ header: PublicHeaderProps; footer: PublicFooterProps }> {
+  // The languages that visitors can open; the preview of a hidden language shows
+  // that language too, as the site will look once it is open.
+  const languages = config.enabledLocales.filter(
+    (code) => code === locale || config.publicLocales.includes(code)
+  )
+  const readMenu = isPagePreview ? readPreviewMenu : readPublicMenu
   const [mainMenu, branding, footerMenu, chrome, homes] = await Promise.all([
-    readPublicMenu("primary", locale, config.languageVersion),
+    readMenu("primary", locale, config.languageVersion),
     loadPublicBranding(),
-    readPublicMenu("footer", locale, config.languageVersion),
+    readMenu("footer", locale, config.languageVersion),
     cachedCmsRead(
       () => fetchQuery(api.cms.settings.getPublicChrome, {}),
       ["cms-chrome"],
@@ -47,7 +55,7 @@ export async function loadPublicSiteShell(
       [CMS_TAGS.settings]
     ),
     // The switcher's links for visitors without JavaScript.
-    config.enabledLocales.length > 1
+    languages.length > 1
       ? cachedCmsRead(
           () =>
             fetchQuery(api.cms.pages.getPublicHomeLocaleAlternates, {
@@ -90,7 +98,7 @@ export async function loadPublicSiteShell(
   const cardsBySource = Object.fromEntries(dynamicEntries) as MenuCardsBySource
   const menuBlocks = await drawPublicMenuBlocks(mainMenu?.nav ?? [], locale, config, isPagePreview)
 
-  const { defaultLocale, enabledLocales, languageVersion } = config
+  const { defaultLocale, languageVersion } = config
   const shared = {
     locale,
     homeHref: defaultLocale === locale ? "/" : `/${locale}`,
@@ -103,7 +111,7 @@ export async function loadPublicSiteShell(
       menu: publicMenu(mainMenu?.nav ?? [], cardsBySource, menuBlocks),
       siteName: chrome?.siteName,
       defaultLocale,
-      enabledLocales,
+      enabledLocales: languages,
       languageVersion,
       homeLinks: homes,
     },

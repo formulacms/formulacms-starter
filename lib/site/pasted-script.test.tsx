@@ -69,6 +69,61 @@ test("a script that stops with an error leaves the block on the page, and the lo
   expect([...container.querySelectorAll("section, li, p")].every(part => !part.hasAttribute("hidden"))).toBe(true)
 })
 
+test("the script waits for its package, and without the package it does not start: the block and the page stay", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {})
+  const start = vi.fn<(page: unknown, loaded: unknown[]) => void>()
+  const There = pastedScript(start, { libraries: [{ package: "there", load: async () => ({ animate: 1 }) }] })
+  const Missing = pastedScript(start, { libraries: [{ package: "missing", load: async () => { throw new Error("Cannot find module") } }] })
+  const { container } = render(<><Block name="a"><Missing><p>Stays</p></Missing></Block><Block name="b"><There><p>Moves</p></There></Block></>)
+  await settle()
+  expect(start).toHaveBeenCalledOnce()
+  expect(start.mock.calls[0]![1]).toEqual([{ animate: 1 }])
+  expect(container).toHaveTextContent("StaysMoves")
+  expect(error).toHaveBeenCalledWith('The script of the block "a" stopped.', expect.any(Error))
+})
+
+test("a package that never arrives holds only its own block, and the page keeps its own way to listen", async () => {
+  const listen = [window.addEventListener, document.addEventListener], during: unknown[] = [], heard = vi.fn()
+  const look = () => { during.push(window.addEventListener, document.addEventListener); window.addEventListener("load", heard, { once: true }) }
+  const start = vi.fn(), started = vi.fn<(page: unknown, loaded: unknown[]) => void>()
+  const Waits = pastedScript(start, { libraries: [{ package: "never", load: () => { look(); return new Promise(() => {}) } }] })
+  const Works = pastedScript(started, { libraries: [{ package: "arrives", load: async () => { look(); return { go: 1 } } }] })
+  const page = (shown: boolean) => <>{shown && <Block name="a"><Waits><p>Waits</p></Waits></Block>}<Block name="b"><Works><p>Works</p></Works></Block></>
+  const { rerender } = render(page(true))
+  await settle()
+  expect(start).not.toHaveBeenCalled()
+  expect(started).toHaveBeenCalledOnce()
+  expect(started.mock.calls[0]![1]).toEqual([{ go: 1 }])
+  rerender(page(false))
+  await settle()
+  // What other code of the page adds meanwhile stays a listener of the page: heard once, when the event comes.
+  expect(heard).not.toHaveBeenCalled()
+  window.dispatchEvent(new Event("load"))
+  expect(heard).toHaveBeenCalledOnce()
+  expect([...during, window.addEventListener, document.addEventListener]).toEqual([...listen, ...listen, ...listen])
+})
+
+test("the start line of a package runs in each copy of the block, also in one that comes back: one press opens, one press closes", async () => {
+  const load = vi.fn(async () => ({
+    init: () => document.querySelectorAll("[data-opens]").forEach(button => button.addEventListener("click", () => button.toggleAttribute("data-open"))),
+  }))
+  const Opens = pastedScript((_page, loaded) => (loaded[0] as { init: () => void }).init(), { libraries: [{ package: "opens", load }] })
+  const copies = (...names: string[]) => <>{names.map(name => <Block key={name} name="faq"><Opens><button data-opens="">{name}</button></Opens></Block>)}</>
+  const { rerender, getByText } = render(copies("first", "second"))
+  await settle()
+  rerender(copies("first"))
+  await settle()
+  rerender(copies("first", "second"))
+  await settle()
+  for (const name of ["first", "second"]) {
+    getByText(name).click()
+    expect(getByText(name)).toHaveAttribute("data-open")
+    getByText(name).click()
+    expect(getByText(name)).not.toHaveAttribute("data-open")
+  }
+  expect(load).toHaveBeenCalledOnce()
+})
+
 test("two blocks that start together each find their own part, and React draws on in between", async () => {
   const found: string[] = []
   const Reader = script(() => { found.push(document.querySelector(".name")!.textContent) })

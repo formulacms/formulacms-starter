@@ -25,7 +25,7 @@ const guarded = new Set([
     "transitionLifecycle",
     "publishLocale",
     "publishLocaleInTransaction",
-    "publishEmptyHomeInNewLanguage",
+    "draftHomeInNewLanguage",
     "publishPreparedTargetLocale",
     "selectFrozenPublication",
     "createTransitionTargetDraft",

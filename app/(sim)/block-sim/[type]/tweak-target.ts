@@ -9,6 +9,8 @@ export type TweakTargetMetadata = {
   sourceHash: string
   sourceClassTokens: string[]
   originalSourceClassTokens?: string[]
+  /** Only of a `cn()`: how many of `sourceClassTokens` stand in each of its strings. */
+  stringClassCounts?: number[]
   /** Classes behind a condition: they are drawn or not, and never changed. */
   conditionalClassTokens?: string[]
   editable: boolean
@@ -47,6 +49,7 @@ export function tweakTargetsForSource(
         : entry.className.kind === "cn"
           ? entry.className.literals
           : []
+    const classes = literals.map(({ value }) => value.split(/\s+/).filter(Boolean))
     const conditional = entry.className.kind === "cn"
       ? entry.className.conditionalClassValues.flatMap((value) => value.split(/\s+/).filter(Boolean)) : []
     return {
@@ -54,9 +57,8 @@ export function tweakTargetsForSource(
       sourcePath: isPicture ? "background" : entry.component ? `component.${component}` : `jsx.${host}${entry.attribute === "className" ? "" : ".button"}`,
       tag: entry.tag,
       sourceHash,
-      sourceClassTokens: literals.flatMap((literal) =>
-        literal.value.trim() ? literal.value.trim().split(/\s+/) : []
-      ),
+      sourceClassTokens: classes.flat(),
+      ...(entry.className.kind === "cn" ? { stringClassCounts: classes.map(({ length }) => length) } : {}),
       ...(originals?.length === count && original?.tag === entry.tag
         ? { originalSourceClassTokens: original.sourceClassTokens } : {}),
       ...(conditional.length ? { conditionalClassTokens: conditional } : {}),

@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 import { ConvexError } from "convex/values"
+import { openEveryLanguage } from "@/test-utils/public-languages"
 import { api } from "./_generated/api"
 import type { Id } from "./_generated/dataModel"
 import { convexTest } from "../convexTestWithExplicitAdmin"
@@ -163,6 +164,7 @@ async function site() {
   )
   const s = { t, owner, homeId }
   await publish(s, homeId, "en")
+  await t.run(openEveryLanguage)
   await t.run(async (ctx) => {
     for (const row of await ctx.db.query("cmsModuleState").collect()) {
       await ctx.db.delete("cmsModuleState", row._id)

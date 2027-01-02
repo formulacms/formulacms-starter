@@ -113,6 +113,7 @@ import {
   BOTH_FRESHNESS_DOMAINS,
   recordPublicChange,
 } from "../lib/language/freshness"
+import { openLanguageToVisitorsInTransaction } from "../lib/language/multilingual"
 import { retireContinuityRowForClaim } from "../lib/language/retirement"
 import {
   collectDocumentReferences,
@@ -3808,11 +3809,12 @@ export async function publishLocaleInTransaction(
 ): Promise<Infer<typeof publicationResultValidator>> {
     // F09 invariant 3: the locale gate runs before any draft or generation
     // check, so a hidden target is refused even when a target draft exists.
-    const { settings } = await assertOrdinaryLocale(
+    const languageState = await assertOrdinaryLocale(
       ctx,
       args.locale,
       "PUBLICATION_LOCALE_CONFIG_INVALID"
     )
+    const { settings } = languageState
 
     const page = await ctx.db.get("pages", args.pageId)
     if (!page) throw new ConvexError("PAGE_NOT_FOUND")
@@ -4258,6 +4260,14 @@ export async function publishLocaleInTransaction(
       })
     }
     if (addressChanged) await schedulePublishedDescendantMove(ctx, args.pageId, args.locale)
+    if (
+      !localeState.hasCurrentSnapshot &&
+      languageState.kind === "multilingual" &&
+      settings.homePageId === args.pageId &&
+      args.locale !== languageState.locale
+    ) {
+      await openLanguageToVisitorsInTransaction(ctx, languageState, args.locale)
+    }
     return {
       pageId: args.pageId,
       locale: args.locale,
@@ -4268,8 +4278,11 @@ export async function publishLocaleInTransaction(
     }
 }
 
-/** Publish only a newly introduced home language; retained content belongs to the owner. */
-export async function publishEmptyHomeInNewLanguage(
+/**
+ * Gives a new language its home page, as a draft: the language opens to visitors
+ * with the first publication of that page. Content that was kept stays as it is.
+ */
+async function draftHomeInNewLanguage(
   ctx: MutationCtx,
   owner: OwnerPrincipal,
   locale: string
@@ -4300,34 +4313,21 @@ export async function publishEmptyHomeInNewLanguage(
     .withIndex("by_pageId", (q) => q.eq("pageId", home._id))
     .take(2)
   if (sharedRows.length !== 1) throw new ConvexError("LANGUAGE_HOME_NOT_PUBLISHED")
-  if (states[0]?.hasCurrentSnapshot && states[0].currentSnapshotId) return
-  // Kept private content belongs to the owner; never publish it on language add.
-  if (states.length > 0 || drafts.length > 0) {
-    throw new ConvexError("LANGUAGE_HOME_NOT_PUBLISHED")
-  }
-  const shared = sharedRows[0]!
+  if (states.length > 0) return
+  // A draft without its publication state is broken: the language could not open.
+  if (drafts.length > 0) throw new ConvexError("LANGUAGE_HOME_NOT_PUBLISHED")
   const addressPlan = await allocatePageAddress(ctx, {
     pageId: home._id,
     pageType: home.pageType,
     locale,
     slug: home.slug,
-    parentId: shared.system.parentId,
+    parentId: sharedRows[0]!.system.parentId,
     homePageId: home._id,
   })
   await initializeSuccessorPageLocale(
     ctx, home, locale, { title: settings.siteName, blocks: [] },
     ownerAttribution(owner), Date.now(), addressPlan
   )
-  const state = await oneLocaleState(ctx, home._id, locale)
-  await publishLocaleInTransaction(ctx, owner, {
-    pageId: home._id,
-    locale,
-    expectedDraftGeneration: state.draftGeneration,
-    expectedSharedDraftGeneration: shared.generation,
-    expectedPublicGeneration: state.publicGeneration,
-    expectedLifecycleGeneration: pageStates[0]!.lifecycleGeneration,
-    expectedReleaseGeneration: state.releaseGeneration,
-  })
 }
 
 export const startEmptyHomeInLanguage = internalMutation({
@@ -4336,7 +4336,7 @@ export const startEmptyHomeInLanguage = internalMutation({
   handler: async (ctx, args) => {
     await requireSnapshotAuthority(ctx)
     const owner = await requireOperationAccess(ctx)
-    await publishEmptyHomeInNewLanguage(ctx, owner, args.locale)
+    await draftHomeInNewLanguage(ctx, owner, args.locale)
     return null
   },
 })

@@ -28,9 +28,10 @@ import { checkBlockName, diagnostic, linkReason, pasteRefusals, reasonOf, sizeWa
 import { pasteRefusal, undrawnNames } from "./paste-refusal"
 import { differences, type FromReact } from "./react-paste"
 import { readRichText } from "./read-block"
-import { codeFaults, pasteFaults, repairFault, type RepairFault } from "./repair"
+import { codeFaults, pasteFaults, repairFault, tagAt, type RepairFault } from "./repair"
 import { sampleFitsPublication, tooLargeToPublish } from "./sample-publication"
 import { reachedButtons } from "./script-reach"
+import { partFaults } from "./site-parts"
 import { withTitleFont } from "./site-styles"
 import { withClasses } from "./tag-styles"
 import { insideBody, preparedPaste, takeOut } from "./take-out"
@@ -256,7 +257,8 @@ export async function aiBlockFrom(paste: string, name: string, given: AiAnswer, 
     const checked = block ? !block.ok && "refusedCode" in block ? block.refusedCode : undefined : tried(() => finish(made, false))
     const code = checked && !checked.ok ? codeFaults(checked) : []
     if (block && !block.ok && !code.length && !("unsaved" in block)) return final(block)
-    const differences = [...ofForm, ...(result ? pasteFaults(result) : [])]
+    const ofParts = partFaults(body, root).map(({ at, what }) => repairFault(["site-part", "the jsx", "the part as in the paste", what], `${tagAt(body, at)} ${what}`))
+    const differences = [...ofForm, ...ofParts, ...(result ? pasteFaults(result) : [])]
     if (block?.ok && !answered.wrong.length) return { ...block, faults: differences, notCopied: notCopied(lost, result!.allowed) }
     const texts = answered.wrong
       // The comparison names the address of a text that is drawn.
@@ -315,7 +317,7 @@ export async function aiBlockWithoutPaste(
 export function heldSpec(paste: string, { spec: stored, body, styleSource }: AiBlock): BlockSpec | undefined {
   const spec = parseBlockSpecJson(JSON.stringify(stored), { newBlock: true })
   const read = readContentList(preparedPaste(paste))
-  if (!read.ok || ![false, true].some(held => styleOf(spec.type, held, hasPastedCss(read.list)) === styleSource) || aiRendererResult(body, spec.primary.fields).refused.length) return
+  if (!read.ok || ![false, true].some(held => styleOf(spec.type, held, hasPastedCss(read.list), body) === styleSource) || aiRendererResult(body, spec.primary.fields).refused.length) return
   // The parse removes the marks of the links without a name: they come from our own comparison only.
   return withUnnamedLinks(spec, compared(read.list, spec, body).unnamed ?? [])
 }

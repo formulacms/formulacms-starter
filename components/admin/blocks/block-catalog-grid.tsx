@@ -69,12 +69,12 @@ function inCategoryOrder(items: BlockCatalogTile[]): BlockCatalogTile[] {
 
 export function BlockCatalogGrid({
   items,
-  initialTab = "system",
+  initialTab,
   canShip = false,
   isEngine = false,
 }: {
   items: BlockCatalogTile[]
-  /** From the address (`?tab=`), so a full reload and an old link open the right tab. */
+  /** From the address (`?tab=`), so a full reload and an old link open the right tab. Without it: the first tab with a block. */
   initialTab?: Tab
   /** Engine-only: the ship-list resolves *and* this is a local dev server. */
   canShip?: boolean
@@ -85,7 +85,9 @@ export function BlockCatalogGrid({
 }) {
   const t = useTranslations("blocks.catalog")
   const [query, setQuery] = useState("")
-  const [tab, setTab] = useState<Tab>(initialTab)
+  const has = (origin: Origin) => items.some((item) => !item.archived && item.origin === origin)
+  const firstTab: Tab = !has("system") && has("user") ? "user" : "system"
+  const [tab, setTab] = useState<Tab>(initialTab ?? firstTab)
   const router = useRouter()
   const { states } = useBlockStates()
   // A block that another tab made: once for each new answer, until the server sends its card.
@@ -103,7 +105,7 @@ export function BlockCatalogGrid({
   function openTab(next: Tab) {
     setTab(next)
     const address = new URL(window.location.href)
-    if (next === "system") address.searchParams.delete("tab")
+    if (next === firstTab) address.searchParams.delete("tab")
     else address.searchParams.set("tab", next)
     window.history.replaceState(null, "", address)
   }
@@ -147,24 +149,26 @@ export function BlockCatalogGrid({
   }
 
   // Core / Custom count what you can still add (not archived); Archived counts
-  // the archived blocks of both origins. Search narrows only what is shown.
+  // the archived blocks of both origins. The search looks in every block.
   const belongsTo = (item: BlockCatalogTile, t: Tab) =>
     t === "archived" ? !!item.archived : !item.archived && item.origin === t
   const countFor = (t: Tab) => items.filter((item) => belongsTo(item, t)).length
-  const inTab = items.filter((item) => belongsTo(item, tab))
-  const shown = inCategoryOrder(inTab.filter(matchesQuery))
+  const found = items.filter(matchesQuery)
+  const shown = q
+    ? [false, true].flatMap((archived) => inCategoryOrder(found.filter((item) => item.archived === archived)))
+    : inCategoryOrder(items.filter((item) => belongsTo(item, tab)))
 
   // Owner-authored blocks: invite the first one, but only where authoring one
   // would actually land here. In the engine every block authored is part of
   // what formulacms ships, so the invitation would promise something that
   // never happens.
-  const invitesFirstOwn = tab === "user" && !q && !isEngine
+  const invitesFirstOwn = tab === "user" && !isEngine
 
   return (
     <div className="space-y-6">
       <CatalogSearch query={query} onQueryChange={setQuery} />
 
-      <Tabs value={tab} onValueChange={(value) => openTab(value as Tab)}>
+      {!q && <Tabs value={tab} onValueChange={(value) => openTab(value as Tab)}>
         <TabsList aria-label={t("originTabs")}>
           <TabsTrigger value="system" aria-controls={RESULTS_ID}>
             {t("system")} <CountBadge count={countFor("system")} />
@@ -176,16 +180,14 @@ export function BlockCatalogGrid({
             {t("archived")} <CountBadge count={countFor("archived")} />
           </TabsTrigger>
         </TabsList>
-      </Tabs>
+      </Tabs>}
 
       <div id={RESULTS_ID} className="space-y-6">
         {shown.length > 0 ? (
-          <TileGrid items={shown} caps={caps} states={states} showOrigin={tab === "archived"} />
-        ) : inTab.length > 0 ? (
+          <TileGrid items={shown} caps={caps} states={states} showOrigin={!!q || tab === "archived"} />
+        ) : q ? (
           <p className="text-sm text-muted-foreground">
-            {tab === "archived"
-              ? t("noArchivedMatch", { query })
-              : t("noMatch", { query })}
+            {t("noMatch", { query })}
           </p>
         ) : tab === "archived" ? (
           <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed bg-muted/20 px-6 py-10 text-center">
@@ -195,10 +197,6 @@ export function BlockCatalogGrid({
               {t("emptyArchiveHint")}{" "}
             </p>
           </div>
-        ) : q ? (
-          <p className="text-sm text-muted-foreground">
-            {t("noMatch", { query })}
-          </p>
         ) : invitesFirstOwn ? (
           <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed bg-muted/20 px-6 py-10 text-center">
             <Sparkles className="size-6 text-muted-foreground/60" />
@@ -263,7 +261,7 @@ function TileGrid({
   /** Omitted where the archive authority failed to load — tiles stay readable
    *  but carry no lifecycle actions. */
   caps?: TileCapabilities
-  /** Archived tab only: mixes both origins, so each card names its own. */
+  /** The Archived tab and a search mix both origins, so each card names its own. */
   showOrigin?: boolean
 }) {
   return (

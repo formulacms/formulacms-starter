@@ -195,6 +195,14 @@ describe("refusals, one plain message each", () => {
     expect(result.refusals[0]).toContain("lib/site/import-allowlist.json")
   })
 
+  test("a part that a pasted section uses and that the owner removed", () => {
+    const root = cleanChild()
+    put(root, "site/blocks/prices/renderer.tsx", `import { Badge } from "@/site/parts/ui/badge" // from the pasted section\nexport const Prices = () => <Badge>New</Badge>\n`)
+    expect(checkSite({ root }).refusals).toEqual(["site/blocks/prices/renderer.tsx uses Badge from site/parts/ui/badge.tsx, and this file is gone. Put the file back, for example from Git, or delete this block in the admin, on the Blocks page."])
+    put(root, "site/parts/ui/badge.tsx", `export const Badge = ({ children }) => <span>{children}</span>\n`)
+    expect(checkSite({ root }).refusals).toEqual([])
+  })
+
   test("a look field", () => {
     const root = cleanChild()
     put(root, "site/blocks/promo/descriptor.ts", `import { select, text } from "@/convex/lib/blocks/primitives"\nexport const promo = { title: text({}), backgroundColor: select({}) }\n`)

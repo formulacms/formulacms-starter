@@ -12,10 +12,10 @@ import { currentPage, hasBlockBody } from "../pages/blockBodyContent"
 import { type Block } from "../blocks"
 import { walkFieldMap, walkValue } from "../blocks/walk"
 import { formatDescriptorField, missingFieldItem } from "./entryFields"
+import { richTextLinks, sampleLinkHost } from "./sampleLinks"
 import { withoutHandRows, type ListSetting } from "../blocks/listSettings"
 import { visitPageLeaves } from "../mediaReferences"
 import { isTypeHiddenByTranslationSwitch } from "./translationSwitch"
-import { visitProseMirrorNodes } from "@/lib/blocks/links"
 import { richTextImageSources } from "../media/richTextImages"
 import { readBlockModuleAvailability } from "../modules/state"
 import {
@@ -315,47 +315,6 @@ function walkDescriptorFieldMapForChecklist(
   })
 }
 
-const EXAMPLE_DOMAINS = ["example.com", "example.net", "example.org"]
-/** The link types whose stored `url` is the rendered destination. */
-const URL_LINK_TYPES = new Set(["external", "media"])
-
-/** The host of an http(s) url on a reserved example domain (RFC 2606 §3),
- * itself or a subdomain; never a substring match (`notexample.com`). */
-function exampleLinkHost(url: unknown): string | undefined {
-  if (typeof url !== "string") return
-  let parsed: URL
-  try {
-    parsed = new URL(url.trim())
-  } catch {
-    return
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return
-  const host = parsed.hostname.toLowerCase().replace(/\.$/, "")
-  return EXAMPLE_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))
-    ? host
-    : undefined
-}
-
-/** The destination of each link mark of a rich-text document. */
-function richTextLinks(value: unknown): Array<{ href?: unknown; pageId?: unknown }> {
-  let document = value
-  if (typeof value === "string") {
-    try {
-      document = JSON.parse(value)
-    } catch {
-      return []
-    }
-  }
-  const links: Array<{ href?: unknown; pageId?: unknown }> = []
-  visitProseMirrorNodes(document, (node) => {
-    if (!Array.isArray(node.marks)) return
-    for (const mark of node.marks as Array<{ type?: unknown; attrs?: { href?: unknown; pageId?: unknown } }>) {
-      if (mark?.type === "link") links.push(mark.attrs ?? {})
-    }
-  })
-  return links
-}
-
 const isFilled = (value: unknown) => typeof value === "string" && value.trim() !== ""
 
 function formatBlockField(locale: string, block: Block, path: string): string {
@@ -544,14 +503,7 @@ function inspectBlockForChecklist(
       }
 
       // One warning per field: the item key is code, locale, block and field.
-      // External and Media links both render their `url` (lib/blocks/links.ts);
-      // a Media link keeps the External address when the owner switches type.
-      const sampleHost =
-        def.kind === "link" && value && typeof value === "object"
-          ? URL_LINK_TYPES.has((value as { type?: string }).type ?? "")
-            ? exampleLinkHost((value as { url?: unknown }).url)
-            : undefined
-          : textLinks.map((link) => exampleLinkHost(link.href)).find(Boolean)
+      const sampleHost = sampleLinkHost(def, value)
       if (sampleHost) {
         const { type: blockType, id: blockId } = readBlock(block)
         const fieldName = blockFieldName(locale, block, at)

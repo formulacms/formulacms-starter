@@ -43,9 +43,16 @@ function layerOrder(root: CssRoot): string[] {
 }
 // Specificity of one selector as a number: (ids, classes/attributes/pseudo-classes, types).
 function specificity(selector: string): number {
-  let rest = selector.replace(/:where\([^)]*\)/g, "")
-  // :is() and :not() take their argument's specificity.
-  rest = rest.replace(/:(?:is|not)\(([^)]*)\)/g, (_m, arg: string) => ` ${arg} `)
+  let rest = selector
+  // :where() counts for nothing, with all the brackets inside it: the rule for `dark:` has some.
+  for (let at = rest.indexOf(":where("); at >= 0; at = rest.indexOf(":where(")) {
+    let end = at + ":where".length
+    for (let open = 0; end === at + ":where".length || open > 0; end += 1) open += rest[end] === "(" ? 1 : rest[end] === ")" ? -1 : 0
+    rest = rest.slice(0, at) + rest.slice(end)
+  }
+  // :is() and :not() take the specificity of the heaviest selector in their list, from the inside out.
+  const list = /:(?:is|not)\(([^()]*)\)/g
+  while (rest.search(list) >= 0) rest = rest.replace(list, (_m, one: string) => ` ${one.split(",").toSorted((a, b) => specificity(b) - specificity(a))[0]} `)
   const ids = (rest.match(/#[\w-]+/g) ?? []).length
   const classes = (rest.match(/\.(?:\\.|[\w-])+|\[[^\]]*\]|(?<!:):[\w-]+/g) ?? []).length
   return ids * 10000 + classes * 100

@@ -16,8 +16,9 @@
  * Typography joins preview history; exact token persistence belongs to the workspace.
  */
 
-import { BORDER_AXES, CORNER_AXES, SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type PictureAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
+import { BORDER_AXES, CORNER_AXES, SITE_CORNER, type BorderAxis, type ColourAxis, type CornerAxis, type LineAxis, type PictureAxis, type ThemeAxis, type RichTextAxis, type TextAxis } from "@/lib/blocks/visual-tweak/map-target"
 import { borderProperties, cornerProperties, isBorder, isCorner, isLook, isText, plainText, findExpectedSpacingUtility, scopedSpacingSuffix, textSuffix } from "@/lib/blocks/visual-tweak/spacing-operation"
+import { elementsOf } from "./part-element"
 import { currentSimBridge } from "./sim-frame-bridge"
 import { cornerBaselines, useVisualTweak } from "./visual-tweak-store"
 import {
@@ -55,6 +56,7 @@ export interface TweakTarget {
   originalSourceClassTokens?: string[]
   editable: boolean
   templateWide: boolean
+  component?: "link" | "part"
   label: string
   path: string
   classAnchor: ClassAnchorVerdict
@@ -136,8 +138,7 @@ function siteCornerRem(loc: string): number {
 const SIDE_PROPERTIES = { ...cornerProperties, ...borderProperties, pt: "padding-top", pr: "padding-right", pb: "padding-bottom", pl: "padding-left", mt: "margin-top", mr: "margin-right", mb: "margin-bottom", ml: "margin-left", gap: "gap", "gap-x": "column-gap", "gap-y": "row-gap" } as const
 function cornerValues(target: TweakTarget, scope: TweakScope) {
   const frame = canvasFrame(target.loc)
-  const element = Array.from(frame?.contentDocument?.querySelectorAll<HTMLElement>("[data-tweak-loc]") ?? [])
-    .find((node) => node.dataset.tweakLoc === target.loc)
+  const element = frame?.contentDocument ? elementsOf(frame.contentDocument, target)[0] : undefined
   const style = element && frame?.contentWindow?.getComputedStyle(element)
   const baseline = element && cornerBaselines.get(element)
   const values: Partial<Record<CornerAxis, number>> = {}
@@ -156,7 +157,7 @@ function baselineValues(target: TweakTarget, scope: TweakScope) {
   const frame = canvasFrame(target.loc)
   const doc = frame?.contentDocument
   const win = frame?.contentWindow
-  const element = Array.from(doc?.querySelectorAll<HTMLElement>("[data-tweak-loc]") ?? []).find((element) => element.dataset.tweakLoc === target.loc)
+  const element = doc ? elementsOf(doc, target)[0] : undefined
   if (!target.originalSourceClassTokens || !element || !win) return { baselineValues: current }
   const classes = element.getAttribute("class")
   const inline = element.getAttribute("style")
@@ -196,7 +197,7 @@ function autoMarginAxes(target: TweakTarget, scope: TweakScope) {
   })
 }
 
-type CellAxis = Exclude<ToolbarSpacingAxis, ColourAxis | LineAxis | PictureAxis | RichTextAxis | typeof SITE_CORNER>
+type CellAxis = Exclude<ToolbarSpacingAxis, ThemeAxis | ColourAxis | LineAxis | PictureAxis | RichTextAxis | typeof SITE_CORNER>
 
 export interface TextCell {
   shown: string
@@ -298,6 +299,7 @@ export function useBlockTweak({
       ...(current.originalSourceClassTokens ? { originalSourceClassTokens: current.originalSourceClassTokens } : {}),
       editable: current.editable,
       templateWide: current.templateWide,
+      ...(current.component ? { component: current.component } : {}),
       label: current.label,
       path: current.path,
     }

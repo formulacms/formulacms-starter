@@ -298,6 +298,32 @@ test.each(["Enter", "blur"] as const)(
   }
 )
 
+test.each([
+  ["padding top", "1,5", 2, "pt"],
+  ["padding top", "2rem", 32, "pt"],
+  ["padding top", "1,25 rem", 20, "pt"],
+  ["padding top", "24px", 24, "pt"],
+  ["margin top", "-4", -4, "mt"],
+] as const)("%s: an owner types %s and the block gets %i px", blockProfile([]), (label, typed, px, axis) => {
+  render(<VisualTweakProvider type="hero" view="desktop"><Harness /></VisualTweakProvider>)
+  const input = screen.getByRole("textbox", { name: label })
+  input.focus()
+  fireEvent.change(input, { target: { value: typed } })
+  act(() => input.blur())
+  expect(spacingSet).toHaveBeenCalledWith(axis, px / 16)
+  expect(input).toHaveValue(String(px))
+})
+
+test.each(["50%", "2em", "1,5,5", "12 24"])("%s is no size of a space: the field keeps the old value", blockProfile([]), (typed) => {
+  render(<VisualTweakProvider type="hero" view="desktop"><Harness /></VisualTweakProvider>)
+  const input = screen.getByRole("textbox", { name: "padding top" })
+  input.focus()
+  fireEvent.change(input, { target: { value: typed } })
+  act(() => input.blur())
+  expect(spacingSet).not.toHaveBeenCalled()
+  expect(input).toHaveValue("16")
+})
+
 
 test.each([["stack", 16], ["section", 96]] as const)("named %s resolves in the active canvas, not the first iframe", (name, px) => {
   const unrelated = document.createElement("iframe")

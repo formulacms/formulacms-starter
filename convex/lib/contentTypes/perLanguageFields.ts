@@ -1,6 +1,6 @@
 import { v, type ObjectType } from "convex/values"
 import {
-  isPrimitiveValueEmpty,
+  comparableValue,
   richText,
   type Primitive,
 } from "../blocks/primitives"
@@ -255,7 +255,8 @@ function withoutBlankValues(
  * to what a Publish of them would carry today, so that two sides compare equal
  * when the owner could not tell them apart: the moved per-language values are
  * dropped, only the descriptor fields that the content type has now are kept,
- * and an empty value counts as absent (a value that was set and then cleared).
+ * and an empty value counts as absent (a value that was set and then cleared),
+ * except a removed picture: visitors see the grey one until Publish.
  * The caller serializes both sides with `canonicalJson` and compares them
  * (`sharedValuesDiffer` in `publishing/localeCandidate`, which cannot be
  * imported here: it would close an import cycle through the content types).
@@ -270,8 +271,8 @@ export function comparableSharedValues(
   const owned = stripMovedSharedValues(shared)
   const descriptor: Record<string, unknown> = {}
   for (const [key, field] of Object.entries(sharedFields)) {
-    const value = owned.descriptor[key]
-    if (!isPrimitiveValueEmpty(field, value)) descriptor[key] = value
+    const value = comparableValue(field, owned.descriptor[key])
+    if (value !== undefined) descriptor[key] = value
   }
   return { system: withoutBlankValues(owned.system), descriptor }
 }

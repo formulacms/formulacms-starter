@@ -220,8 +220,8 @@ describe("FieldsEditor", () => {
   })
 
   it.each([
-    // The grey box, the image field's definition default (Q5).
-    ["required", false, image().default],
+    // Not the grey box: visitors would see it (owner 2027-01-01).
+    ["required", false, { url: "" }],
     ["optional", true, undefined],
   ] as const)(
     "a removed %s image leaves a value the draft can save",

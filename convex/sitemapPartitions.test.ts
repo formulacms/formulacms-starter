@@ -146,7 +146,7 @@ type Site = {
 /**
  * Version 0 with snapshot authority and no language-authority row (F09 rows
  * 5 and 37): `locales` enabled from the settings row. The home is published in
- * the default locale only.
+ * each of them, so visitors can open them all.
  */
 async function snapshotSite(locales: readonly string[]): Promise<Site> {
   const t = convexTest({
@@ -169,7 +169,7 @@ async function snapshotSite(locales: readonly string[]): Promise<Site> {
     })
   )
   const site = { t, owner, homeId, locales: [...locales] }
-  await publish(site, homeId, locales[0]!)
+  for (const locale of locales) await publish(site, homeId, locale)
   await drain(t)
   return site
 }
@@ -1396,7 +1396,7 @@ describe("M05 P13b SEO sitemap", () => {
     const template = await publishedPage(site, "tmplpage", LOCALES)
     const quiet = await publishedPage(site, "quiet", LOCALES)
     await publishNoIndex(site, quiet, "ja")
-    // The removed reader capped each locale at 500 rows. `fr` holds 503.
+    // The removed reader capped each locale at 500 rows. `fr` holds 504, the home too.
     const clones = 501
     await cloneVerifiedPages(site, template, "tmplpage", ["fr"], clones)
     await requestBuild(site.t)
@@ -1405,12 +1405,12 @@ describe("M05 P13b SEO sitemap", () => {
     // Every `fr` row lies in exactly one partition of the ready manifest.
     const frCoverage = await coverage(site.t, 1, "fr")
     expect(frCoverage).toMatchObject({
-      rows: clones + 2,
+      rows: clones + 3,
       missing: 0,
       duplicated: 0,
       chained: true,
     })
-    expect(frCoverage.covered).toBe(clones + 2)
+    expect(frCoverage.covered).toBe(clones + 3)
 
     // Proof method (execution log FR1b, interpretation 13): every child of
     // the other 14 locales is rendered; `fr` renders its first, middle and
@@ -1450,7 +1450,7 @@ describe("M05 P13b SEO sitemap", () => {
             partition.highCreationTime,
             CEILING + 1
           )
-        ).map((row) => `/fr${row.currentPath}`)
+        ).map((row) => (row.currentPath === "/" ? "/fr" : `/fr${row.currentPath}`))
       )
       const rendered = await child(site.t, {
         languageVersion: 0,
@@ -1471,11 +1471,11 @@ describe("M05 P13b SEO sitemap", () => {
     expect(urls("en")).toEqual(["/", "/quiet", "/tmplpage"])
     // The `noIndex` locale is absent from the sitemap and from every other
     // locale's alternates, while the Page's other locales stay listed.
-    expect(urls("ja")).toEqual(["/ja/tmplpage"])
+    expect(urls("ja")).toEqual(["/ja", "/ja/tmplpage"])
     for (const locale of LOCALES.filter(
       (l) => !["en", "fr", "ja"].includes(l)
     )) {
-      expect(urls(locale)).toEqual([`/${locale}/quiet`, `/${locale}/tmplpage`])
+      expect(urls(locale)).toEqual([`/${locale}`, `/${locale}/quiet`, `/${locale}/tmplpage`])
     }
     const entry = (locale: string, url: string) =>
       byLocale[locale]!.find((candidate) => candidate.url === url)!
@@ -1496,7 +1496,7 @@ describe("M05 P13b SEO sitemap", () => {
     expect(lastClone?.alternates).toEqual([
       { locale: "fr", url: "/fr/tmplpage-c500" },
     ])
-    expect(entry("en", "/").alternates).toEqual([{ locale: "en", url: "/" }])
+    expect(localesOf(entry("en", "/"))).toEqual(LOCALES)
     expect(entry("en", "/").priority).toBe(1)
     // No URL appears twice anywhere in the rendered sitemap.
     const all = Object.values(byLocale).flatMap((entries) =>
@@ -1541,6 +1541,7 @@ describe("M05 C5 reachable sitemap alternates", () => {
       const cfg = {
         defaultLocale: "en",
         enabledLocales: ["en", "fr"],
+        publicLocales: ["en", "fr"],
         homePageId: site.homeId,
       }
       return {
@@ -1713,14 +1714,15 @@ describe("M05 P22 transaction metrics", () => {
       return publishedPage(site, `${slug}two`, LOCALES, one, kib)
     }
     const profile = await build("prof", 22)
-    // `fr` rows: the three templates plus depth-2 clones, CEILING + 1 in all.
-    await cloneVerifiedPages(site, profile, "proftwo", LOCALES, CEILING - 2)
+    // `fr` rows: the home, the three templates and depth-2 clones, CEILING + 1 in all.
+    await cloneVerifiedPages(site, profile, "proftwo", LOCALES, CEILING - 3)
     const measured = await site.t.run(async (ctx) => {
       const { renderSitemapRows } = await import("./cms/pages")
       const rows = await readSitemapRange(ctx, "fr", null, null, CEILING + 2)
       const cfg = {
         defaultLocale: "en",
         enabledLocales: LOCALES,
+        publicLocales: LOCALES,
         homePageId: site.homeId,
       }
       const entries = await renderSitemapRows(ctx, rows, "fr", cfg)
@@ -1750,7 +1752,7 @@ describe("M05 P22 transaction metrics", () => {
     // Above the profile: 64 KiB pages exhaust the reserve before CEILING rows.
     const heavy = await snapshotSite(LOCALES)
     const heavyTop = await publishedPage(heavy, "heavy", LOCALES, undefined, 64)
-    await cloneVerifiedPages(heavy, heavyTop, "heavy", LOCALES, CEILING - 1)
+    await cloneVerifiedPages(heavy, heavyTop, "heavy", LOCALES, CEILING - 2)
     expect(
       await child(heavy.t, {
         languageVersion: 0,

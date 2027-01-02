@@ -74,7 +74,8 @@ export function ImageFieldEditor({
   const t = useTranslations("editor.imageField");
   const placeholderDescriptionId = useId();
   const imageIsEmpty = isPlaceholderImage(value);
-  const hasPlaceholder = Boolean(value) && imageIsEmpty;
+  const isRemoved = imageIsEmpty && value?.url === "";
+  const hasPlaceholder = Boolean(value) && imageIsEmpty && !isRemoved;
   const [pickerOpen, setPickerOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const contextLocale = use(ImageFieldLocaleContext);
@@ -83,6 +84,17 @@ export function ImageFieldEditor({
     cropped: t("cropped"),
     focal: (position) => t("focal", { position }),
   });
+
+  const removeButton = (
+    <button
+      type="button"
+      onClick={() => onChange(undefined)}
+      title={t("remove")}
+      className="absolute top-1 right-1 p-0.5 rounded bg-black/60 text-white hover:bg-black/80 transition-colors"
+    >
+      <X className="size-3" />
+    </button>
+  );
 
   return (
     <div className="space-y-1.5">
@@ -99,14 +111,7 @@ export function ImageFieldEditor({
               frame="cover"
               sizes="7rem"
             />
-            <button
-              type="button"
-              onClick={() => onChange(undefined)}
-              title={t("remove")}
-              className="absolute top-1 right-1 p-0.5 rounded bg-black/60 text-white hover:bg-black/80 transition-colors"
-            >
-              <X className="size-3" />
-            </button>
+            {removeButton}
           </div>
           <div className="flex-1 space-y-1.5">
             <input
@@ -179,12 +184,13 @@ export function ImageFieldEditor({
                 frame="cover"
                 sizes="7rem"
               />
+              {removeButton}
             </div>
           )}
-          <div className={hasPlaceholder ? "flex-1 space-y-1.5" : undefined}>
+          <div className={hasPlaceholder ? "flex-1 space-y-1.5" : isRemoved ? "space-y-1.5" : undefined}>
             <button
               type="button"
-              aria-describedby={hasPlaceholder ? placeholderDescriptionId : undefined}
+              aria-describedby={hasPlaceholder || isRemoved ? placeholderDescriptionId : undefined}
               onClick={() => setPickerOpen(true)}
               className="flex items-center gap-2 px-3 py-2 rounded-md border border-dashed text-sm text-muted-foreground hover:bg-accent/50 transition-colors w-full justify-center"
             >
@@ -192,6 +198,7 @@ export function ImageFieldEditor({
               {t("choose")}
             </button>
             {hasPlaceholder && <p id={placeholderDescriptionId} className="text-xs text-amber-700 dark:text-amber-300">{t("placeholder")}</p>}
+            {isRemoved && <p id={placeholderDescriptionId} className="text-xs text-muted-foreground">{t("removed")}</p>}
           </div>
         </div>
       )}

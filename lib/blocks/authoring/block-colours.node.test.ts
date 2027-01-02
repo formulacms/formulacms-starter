@@ -157,4 +157,8 @@ it("takes None on a button of the site in both modes", async () => {
   const line = (next: string) => refusedColour([{ target: "jsx.1", tag: "div", sourceHash: "", scope: "desktop", group: operationGroup("border-style"),
     kind: "class.replace", expected: null, next, postcondition: { kind: "class-token", value: next } }], "border-dotted", "", css)
   expect(["border-none", "border-dotted", "border-dashed"].filter(line)).toEqual(["border-dashed"])
+  // None on a card of the site, whose line is a ring.
+  const ring = (next: string) => refusedColour([{ target: "component.0", tag: "Card", sourceHash: "", scope: "desktop", group: operationGroup("ring"),
+    kind: "class.replace", expected: null, next, postcondition: { kind: "class-token", value: next } }], "w-full", "", css)
+  expect(["ring-0", "ring-4"].filter(ring)).toEqual(["ring-4"])
 })

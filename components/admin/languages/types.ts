@@ -196,6 +196,10 @@ export type LanguagesQueries = {
       | "skip"
   ): DisclosurePageResult | undefined
   useDefaultReadiness(locale: string | null): DefaultReadiness | undefined
+  /** The languages that visitors can open, and the home page that opens one. */
+  usePublicLanguages():
+    | { publicLocales: string[]; homePageId: string | null }
+    | undefined
   /** Menu items with no text yet, per language: a quiet status, never a block. */
   useMenuTextMissing(
     locales: string[]

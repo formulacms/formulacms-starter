@@ -32,6 +32,8 @@ interface CanonicalNavItemEditorProps {
   isLast: boolean
   canEditStructure?: boolean
   withBlocks?: boolean
+  /** Says which blocks go with the panel. */
+  lostBlocks?: string
   dragHandle?: ReactNode
 }
 
@@ -46,6 +48,7 @@ export function CanonicalNavItemEditor({
   isLast,
   canEditStructure = true,
   withBlocks,
+  lostBlocks,
   dragHandle,
 }: CanonicalNavItemEditorProps) {
   const t = useTranslations("menus.navigationItem")
@@ -170,6 +173,7 @@ export function CanonicalNavItemEditor({
             confirmLeavePanel={(type) =>
               confirm({
                 title: t("leavePanelConfirm", { type }),
+                description: lostBlocks,
                 destructive: true,
               })
             }
@@ -200,6 +204,7 @@ export function CanonicalNavItemEditor({
                           if (
                             await confirm({
                               title: t("removePanelConfirm"),
+                              description: lostBlocks,
                               destructive: true,
                             })
                           )

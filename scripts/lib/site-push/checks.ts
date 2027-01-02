@@ -2,7 +2,7 @@ import { ConvexHttpClient } from "convex/browser"
 import { makeFunctionReference } from "convex/server"
 import { backendUrl } from "./target"
 
-export type PublicConfig = { defaultLocale: string; enabledLocales: string[]; siteUrl: string; onboardingCompletedAt?: number | null }
+export type PublicConfig = { defaultLocale: string; enabledLocales: string[]; publicLocales?: string[]; siteUrl: string; onboardingCompletedAt?: number | null }
 export type PageCheckOptions = {
   backendUrl: string
   env: NodeJS.ProcessEnv
@@ -42,7 +42,8 @@ export async function checkPages(options: PageCheckOptions): Promise<void> {
   let site: string
   try { site = backendUrl(config.siteUrl || options.deploymentUrl || options.env.NEXT_PUBLIC_SITE_URL) }
   catch (error) { throw new PageCheckError("public-site", (error as Error).message) }
-  for (const locale of new Set(config.enabledLocales)) {
+  // A language without a published home page answers "not found" to visitors. A backend from before 0.8 has no such list.
+  for (const locale of new Set(config.publicLocales ?? config.enabledLocales)) {
     const first = new URL(locale === config.defaultLocale ? "/" : `/${locale}`, site)
     await checkPublicHome(first, locale, options.fetchPage, notSetUp)
   }

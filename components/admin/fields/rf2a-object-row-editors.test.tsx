@@ -120,8 +120,8 @@ describe("RF2a object-row editor identity", () => {
     )
 
     fireEvent.click(screen.getByRole("button", { name: "Clear image" }))
-    // A required image's Remove puts back the grey box (Q5), keeping the row identity.
-    expect(onChange).toHaveBeenCalledWith({ images: [{ ...image().default, itemId: "image-row" }] })
+    // A required image's Remove stores that it is removed, keeping the row identity.
+    expect(onChange).toHaveBeenCalledWith({ images: [{ url: "", itemId: "image-row" }] })
   })
 
   test("clearing an ID-less image row keeps later image rows mounted", () => {
@@ -150,7 +150,7 @@ describe("RF2a object-row editor identity", () => {
 
     expect(onChange).toHaveBeenLastCalledWith({
       images: [
-        { ...image().default, itemId: expect.any(String) },
+        { url: "", itemId: expect.any(String) },
         { url: "/remaining.png" },
         { itemId: "identified-image", url: "/identified.png" },
       ],
@@ -158,7 +158,7 @@ describe("RF2a object-row editor identity", () => {
     const emitted = onChange.mock.lastCall?.[0]
     expect(emitted).toEqual({
       images: [
-        { ...image().default, itemId: expect.any(String) },
+        { url: "", itemId: expect.any(String) },
         { url: "/remaining.png" },
         { itemId: "identified-image", url: "/identified.png" },
       ],
@@ -177,7 +177,7 @@ describe("RF2a object-row editor identity", () => {
     const after = screen.getAllByTestId("mock-image")
     expect(after).toHaveLength(3)
     expect(after.map((node) => node.getAttribute("data-url"))).toEqual([
-      image().default!.url,
+      "",
       "/remaining.png",
       "/identified.png",
     ])

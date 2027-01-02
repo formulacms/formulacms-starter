@@ -203,6 +203,7 @@ import type * as lib_publishing_publicationContributions from "../lib/publishing
 import type * as lib_publishing_publicationPolicy from "../lib/publishing/publicationPolicy.js";
 import type * as lib_publishing_publishGate from "../lib/publishing/publishGate.js";
 import type * as lib_publishing_revisions from "../lib/publishing/revisions.js";
+import type * as lib_publishing_sampleLinks from "../lib/publishing/sampleLinks.js";
 import type * as lib_publishing_scheduling from "../lib/publishing/scheduling.js";
 import type * as lib_publishing_search from "../lib/publishing/search.js";
 import type * as lib_publishing_snapshots from "../lib/publishing/snapshots.js";
@@ -432,6 +433,7 @@ declare const fullApi: ApiFromModules<{
   "lib/publishing/publicationPolicy": typeof lib_publishing_publicationPolicy;
   "lib/publishing/publishGate": typeof lib_publishing_publishGate;
   "lib/publishing/revisions": typeof lib_publishing_revisions;
+  "lib/publishing/sampleLinks": typeof lib_publishing_sampleLinks;
   "lib/publishing/scheduling": typeof lib_publishing_scheduling;
   "lib/publishing/search": typeof lib_publishing_search;
   "lib/publishing/snapshots": typeof lib_publishing_snapshots;

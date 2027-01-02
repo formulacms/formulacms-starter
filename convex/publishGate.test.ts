@@ -201,7 +201,10 @@ async function fixture(en: TestBlock, options: { fr?: TestBlock; description?: s
   await f.owner.mutation(api.cms.publication.initializeEmptySnapshotAuthority, {})
   const homePageId = await f.owner.mutation(api.cms.pages.create, {
     pageType: "page", status: "draft", slug: "home", title: "Home",
-    content: { en: { title: "Home", blocks: [] } },
+    content: {
+      en: { title: "Home", blocks: [] },
+      ...(options.fr ? { fr: { title: "Accueil", blocks: [] } } : {}),
+    },
   })
   await f.t.run((ctx) => ctx.db.insert("siteSettings", {
     siteName: "Publish gate", siteUrl: "", defaultLocale: "en",
@@ -821,6 +824,26 @@ describe("server Publish gate", () => {
     params: { blockType: NEW_STEPS_TYPE, blockId: "steps-1", fieldName: `steps[${row}].icon` },
   })
 
+  test("a page with a removed picture and a removed icon publishes without a word about them; a picture without an address still blocks", async () => {
+    const f = await fixture(steps(NEW_STEPS_TYPE, "Mail"))
+    const withPhoto = (photo: object, icon = "none") => {
+      const block = steps(NEW_STEPS_TYPE, icon) as unknown as { primary: { photo: object } }
+      block.primary.photo = photo
+      return block as unknown as Block
+    }
+    const empty = await saveBlock(f, f.pageId, withPhoto({}), 1)
+    await refusesWithoutWrites(f.t, () => publish(f, f.pageId, { expectedDraftGeneration: empty.draftGeneration }), "en", [{
+      code: "missing_required_block_field",
+      field: `content.en.blocks.${NEW_STEPS_TYPE}.primary.photo`,
+      params: { blockType: NEW_STEPS_TYPE, blockId: "steps-1", fieldName: "photo", variant: "image" },
+    }])
+    const saved = await saveBlock(f, f.pageId, withPhoto({ url: "" }), empty.draftGeneration!)
+    const checklist = await f.owner.query(api.cms.pages.getPrePublishChecklist, { pageId: f.pageId, locale: "en" })
+    expect([...checklist.blockers, ...checklist.warnings].filter((item) => item.params?.blockId)).toEqual([])
+    await publish(f, f.pageId, { expectedDraftGeneration: saved.draftGeneration })
+    expect(await publicIcons(f, "en")).toEqual(["none"])
+  })
+
   // Empty icons, case 1: D3 saved with empty icons, reopened, a row added and
   // an icon removed.
   test("a page whose steps have empty icons saves them as empty, warns for each one and publishes", async () => {
@@ -845,6 +868,8 @@ describe("server Publish gate", () => {
     const french = await publish(f, f.pageId, {
       locale: "fr", expectedReleaseGeneration: (await publicationState(f, "fr"))?.releaseGeneration ?? 0,
     })
+    const { homePageId } = await f.t.query(api.cms.settings.getSiteConfig, {})
+    await publish(f, homePageId!, { locale: "fr" })
     expect([await publicIcons(f, "en"), await publicIcons(f, "fr")]).toEqual([["Mail"], [""]])
 
     const saved = await saveBlock(f, f.pageId, steps(NEW_STEPS_TYPE, "Star", ""), 1, "fr")
@@ -1614,7 +1639,7 @@ describe("server Publish gate", () => {
     await selectedHome(f, "en")
   })
 
-  test("add-language publishes the empty FR Home through startEmptyHomeInLanguage", async () => {
+  test("add-language leaves the empty FR Home a draft, and the owner can publish it", async () => {
     const f = app()
     await f.owner.mutation(api.cms.settings.bootstrapInstallation, {
       siteName: "Publish gate", timezone: "UTC", defaultLocale: "en",
@@ -1628,6 +1653,9 @@ describe("server Publish gate", () => {
       expectedAuthorityVersion: tokens.authorityVersion,
       expectedModuleConfigurationVersion: tokens.moduleConfigurationVersion,
     })).resolves.toMatchObject({ ok: true })
+    const { homePageId, publicLocales } = await f.t.query(api.cms.settings.getSiteConfig, {})
+    expect(publicLocales).toEqual(["en"])
+    await publish(f, homePageId!, { locale: "fr" })
     await selectedHome(f, "fr")
     await selectedHome(f, "en")
   })

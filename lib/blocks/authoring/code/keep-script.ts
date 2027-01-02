@@ -6,6 +6,7 @@ import ts from "typescript"
 import { numberIn, type Counter, type Wiring } from "../../../site/with-script"
 import { pastedForm } from "./form-inputs"
 import type { Lost } from "./not-copied"
+import { isPackageName, packageOf } from "../package-name"
 import { undeclared } from "./script-names"
 import { reachedButtons } from "./script-reach"
 import { display } from "./tree"
@@ -39,9 +40,6 @@ export const packageAt = (text: string) => /(?:\/npm\/|unpkg\.com\/|esm\.sh\/|sk
 
 /** Numbers beside the one that a counter counts to. */
 const notCounted = /-(?:start|from|duration|delay|speed|step|interval|time|decimals?|index|id)$/
-
-/** `motion` of `motion/react`, and `@gsap/react` of `@gsap/react/x`. */
-const packageOf = (from: string) => /^(?:@[^/]+\/)?[^/]+/.exec(from)![0]
 
 type Edit = { start: number; end: number; by: string }
 /** One script of the paste: its text, and what it imports. */
@@ -353,21 +351,23 @@ ${fontLine(fonts)}
 })
 ` })
 
-function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string } | { module: string })[], known: ReadonlyMap<string, string>, styles: string[], counters: Counter[], handlers: string[], fonts: readonly string[] = []) {
-  const libraries = [...tags], installed: string[] = [], packages: string[] = [], body: string[] = []
+/** `package`: one from npm. Each is an optional import, asked for in the browser: a missing one stops only this script, never the build of the site. */
+type Library = { script: string; integrity?: string } | { module: string } | { package: string }
+const libraryLine = (library: Library) => "package" in library ? `{ package: ${JSON.stringify(library.package)}, load: () => import(/* turbopackOptional: true */ ${JSON.stringify(library.package)}) }`
+  : "module" in library ? `{ module: ${JSON.stringify(library.module)} }`
+  : `{ script: ${JSON.stringify(library.script)}${library.integrity ? `, integrity: ${JSON.stringify(library.integrity)}` : ""} }`
+
+function scriptSource(parts: Part[], tags: Library[], known: ReadonlyMap<string, string>, styles: string[], counters: Counter[], handlers: string[], fonts: readonly string[] = []) {
+  const libraries = [...tags], packages: string[] = [], body: string[] = []
   for (const part of parts) {
     const taken: string[] = []
     for (const one of part.imports) {
       const from = known.get(one.from) ?? one.from
-      if (isAddress(from)) {
-        let i = libraries.findIndex(library => "module" in library && library.module === address(from))
-        if (i < 0) i = libraries.push({ module: address(from) }) - 1
-        if (one.names) taken.push(...takenFrom(one, `pastedLibraries[${i}]`))
-      } else {
-        installed.push(`import ${one.names ? `${one.names} from ` : ""}${JSON.stringify(from)}`)
-        const name = packageOf(from)
-        if (!packages.includes(name)) packages.push(name)
-      }
+      const library = isAddress(from) ? { module: address(from) } : { package: from }
+      let i = libraries.findIndex(other => libraryLine(other) === libraryLine(library))
+      if (i < 0) i = libraries.push(library) - 1
+      if (one.names) taken.push(...takenFrom(one, `pastedLibraries[${i}]`))
+      if (!isAddress(from) && !packages.includes(packageOf(from))) packages.push(packageOf(from))
     }
     // Each module has names of its own. Classic scripts share theirs.
     const own = part.isModule && parts.length > 1
@@ -376,9 +376,9 @@ function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string
     body.push(...taken.map(line => `${own ? "    " : "  "}${line}`), `${/^(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*[([`+-]/.test(part.code) ? "  ;\n" : ""}${part.code.replace(/^\s*\n|\s+$/g, "")}`)
     if (own) body.push("  }")
   }
+  const commanded = packages.filter(isPackageName)
   const settings = [
-    ...(libraries.length ? [`  libraries: [\n${libraries.map(library => `    ${"module" in library ? `{ module: ${JSON.stringify(library.module)} }`
-      : `{ script: ${JSON.stringify(library.script)}${library.integrity ? `, integrity: ${JSON.stringify(library.integrity)}` : ""} }`},`).join("\n")}\n  ],`] : []),
+    ...(libraries.length ? [`  libraries: [\n${commanded.length ? `    // From npm. Without it only this script does not run: pnpm add ${commanded.join(" ")}\n` : ""}${libraries.map(library => `    ${libraryLine(library)},`).join("\n")}\n  ],`] : []),
     ...(styles.length ? [`  styles: [${styles.map(style => JSON.stringify(style)).join(", ")}],`] : []),
     ...(fonts.length ? [fontLine(fonts)] : []),
     ...(counters.length ? [`  // The number of a counter is the text that you write in the block.`,
@@ -393,11 +393,11 @@ function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string
     ...(handlers.length ? [`  // What stood in the tags themselves, such as onclick.`, ...handlers] : []),
     `}`,
   ].join("\n")
-  const names = undeclared([...installed, written([])].join("\n"))
+  const names = undeclared(written([]))
   uses.push(...["$", "jQuery"].filter(name => names.read.has(name)))
   const start = written(names.set)
   // Only reads it. A name that stands twice, or what a module may not hold, would stop the build of the site.
-  new Script(`"use strict"; { ${parts.flatMap(({ imports }) => imports.filter(({ from }) => !isAddress(known.get(from) ?? from) && from).flatMap(one => one.names ? takenFrom(one, "0") : [])).join("; ")}\n${start} }`)
+  new Script(`"use strict"; { ${start} }`)
   const source = [
     `"use client"`,
     ``,
@@ -405,7 +405,6 @@ function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string
     `// Only what "document" itself looks up, and what a library looks up during the start, stays in this block.`,
     `// The rest, such as document.body, is the whole page, with the other copies of the block.`,
     `// A function that you return at the end of "start" runs when the visitor leaves the page.`,
-    ...[...new Set(installed)],
     `import { pastedScript } from "@/lib/site/pasted-script"`,
     ``,
     settings.length ? `export const BlockScript = pastedScript(start, {\n${settings.join("\n")}\n})` : `export const BlockScript = pastedScript(start)`,
@@ -416,7 +415,7 @@ function scriptSource(parts: Part[], tags: ({ script: string; integrity?: string
   return { source, packages }
 }
 
-export const isInstalled = (name: string) => existsSync(join(process.cwd(), "node_modules", name, "package.json"))
+export const isInstalled = (name: string) => isPackageName(name) && existsSync(join(process.cwd(), "node_modules", name, "package.json"))
 
 /** What the script looks for and the block does not draw. */
 export function marksWithoutPlace({ wiring }: Pick<PastedScript, "wiring">, body: string): Lost[] {
@@ -425,17 +424,4 @@ export function marksWithoutPlace({ wiring }: Pick<PastedScript, "wiring">, body
     const value = attributes.id ? `#${String(attributes.id)}` : names ? `.${names.split(" ")[0]}` : data && `[${data}]`
     return value ? [{ key: "script-part" as const, value, at: Infinity }] : []
   }))
-}
-
-/** The script file as it can be built now. The import of a package that is not installed waits as a comment, with the command:
- * until then only the script stops, and the block stands on the page. */
-export function buildableScript({ source, packages }: Pick<PastedScript, "source" | "packages">, isInstalled: (name: string) => boolean) {
-  const missing = packages.filter(name => !isInstalled(name))
-  const file = ts.createSourceFile("script.js", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
-  let text = source
-  for (const statement of [...file.statements].reverse()) {
-    const name = ts.isImportDeclaration(statement) && ts.isStringLiteral(statement.moduleSpecifier) && packageOf(statement.moduleSpecifier.text)
-    if (name && missing.includes(name)) text = `${text.slice(0, statement.getStart(file))}// Not installed. Run "pnpm add ${name}", then take the two slashes away from the next line.\n// ${text.slice(statement.getStart(file))}`
-  }
-  return { source: text, missing }
 }
